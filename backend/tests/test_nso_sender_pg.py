@@ -763,3 +763,44 @@ async def test_first_event_nso_rejected_does_not_count_as_first_sent(engine, mak
     rows = await _outbox(engine, sid)
     # Kept: the dead one (never purged), the first NSO took, and the newest.
     assert [r.payload["site"]["name"] for r in rows] == ["Queued", "Queued", "Renamed again"]
+
+
+# ── Lookup by system code ─────────────────────────────────────────────────
+
+
+async def _set_codes(engine, sid, *, code, ca_code=None):  # noqa: F811
+    async with engine.begin() as conn:
+        await conn.execute(text("update sites set code = :c, ca_code = :ca where id = :s"),
+                           {"c": code, "ca": ca_code, "s": sid})
+
+
+async def test_lookup_finds_a_site_without_a_ca_code_by_its_system_code(engine, maker):  # noqa: F811
+    tid, sid, _ = await _setup(engine, maker, ca_code=None, status="legal_review")
+    await _set_codes(engine, sid, code="BT-BEN-7K2Q")
+    async with maker() as db:
+        found = await svc.lookup_site(db, str(tid), " bt-ben-7k2q ")
+        with pytest.raises(HTTPException) as other_workspace:
+            await svc.lookup_site(db, str(uuid.uuid4()), "BT-BEN-7K2Q")
+    assert found["site"]["id"] == str(sid) and found["matched_by"] == "system_code"
+    assert found["site"]["code"] == "BT-BEN-7K2Q" and found["shareable"] is True
+    assert other_workspace.value.status_code == 404
+
+
+async def test_lookup_prefers_the_ca_code_and_reports_duplicate_system_codes(engine, maker):  # noqa: F811
+    tid, sid, _ = await _setup(engine, maker)
+    await _set_codes(engine, sid, code="BT-BEN-AAAA", ca_code="CA-77")
+    async with engine.begin() as conn:  # another site whose system code equals sid's CA code
+        uid = (await conn.execute(text("select id from users where tenant_id = :t"), {"t": tid})).scalar()
+        for name, code in (("Twin A", "CA-77"), ("Twin B", "BT-DUP-1111"), ("Twin C", "BT-DUP-1111")):
+            await conn.execute(text(
+                "insert into sites (id, tenant_id, name, city, submitted_by, code) values (:i, :t, :n, 'Pune', :u, :c)"
+            ), {"i": uuid.uuid4(), "t": tid, "n": name, "u": uid, "c": code})
+    async with maker() as db:
+        by_ca = await svc.lookup_site(db, str(tid), "ca-77")
+        by_old_code = await svc.lookup_site(db, str(tid), "BT-BEN-AAAA")
+        with pytest.raises(HTTPException) as twins:
+            await svc.lookup_site(db, str(tid), "BT-DUP-1111")
+    assert by_ca["site"]["id"] == str(sid) and by_ca["matched_by"] == "ca_code"  # the CA code wins
+    assert by_old_code["site"]["id"] == str(sid) and by_old_code["site"]["code"] == "CA-77"
+    assert twins.value.status_code == 409
+    assert "Twin B" in twins.value.detail and "Twin C" in twins.value.detail

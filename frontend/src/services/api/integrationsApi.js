@@ -6,7 +6,7 @@
 //   POST    /business-admin/integrations/nso/backfill      queue every eligible site
 //   GET     /business-admin/integrations/nso/dead          events that gave up
 //   POST    /business-admin/integrations/nso/dead/{id}/replay
-//   GET     /business-admin/integrations/nso/sites/lookup?ca_code=  find a site by CA code
+//   GET     /business-admin/integrations/nso/sites/lookup?ca_code=  find a site by CA code or system code
 //   POST    /business-admin/integrations/nso/sites/{id}/resend      send its current data again
 //   GET     /business-admin/integrations/nso/sites?q=&page=  one row per site sent, with its state
 //   GET     /business-admin/integrations/nso/sites/{id}/history every event for one site, what changed
