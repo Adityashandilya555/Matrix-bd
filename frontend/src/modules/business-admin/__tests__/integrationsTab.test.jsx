@@ -337,4 +337,18 @@ describe('IntegrationsTab', () => {
     await user.click(screen.getByRole('button', { name: 'Send to NSO' }));
     await waitFor(() => expect(api.resendNsoSite).toHaveBeenCalledWith('s7'));
   });
+
+  it('says when an old system code found a site that now has a CA code', async () => {
+    api.getNsoIntegration.mockResolvedValue(cfg({ configured: true, enabled: true, endpointUrl: 'https://x.example' }));
+    api.lookupNsoSite.mockResolvedValue({
+      site: { id: 's8', name: 'Saket', city: 'Delhi', code: 'CA-77', systemCode: 'BT-DEL-AAAA' },
+      matchedBy: 'system_code', shareable: true, reason: null, lastEvent: null,
+    });
+    const user = userEvent.setup();
+    render(<IntegrationsTab />);
+    await user.type(await screen.findByLabelText('CA code or system code'), 'BT-DEL-AAAA');
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    expect(await screen.findByText('Found by its system code BT-DEL-AAAA; its CA code is CA-77.')).toBeInTheDocument();
+    expect(screen.queryByText(/this site has no CA code yet/)).not.toBeInTheDocument();
+  });
 });

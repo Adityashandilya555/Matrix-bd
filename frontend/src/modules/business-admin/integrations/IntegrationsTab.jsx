@@ -395,7 +395,12 @@ function SendByCaCode({ actions }) {
             <SiteCell site={found.site} />
             {found.site.city && <span style={{ color: T.textMuted }}> · {found.site.city}</span>}
             {found.matchedBy === 'system_code' && (
-              <div style={{ color: T.textMuted, fontSize: 12.5, marginTop: 2 }}>Found by system code: this site has no CA code yet.</div>
+              <div style={{ color: T.textMuted, fontSize: 12.5, marginTop: 2 }}>
+                {/* `code` is the CA code once set, else the system code. */}
+                {found.site.code && found.site.code !== found.site.systemCode
+                  ? `Found by its system code ${found.site.systemCode}; its CA code is ${found.site.code}.`
+                  : 'Found by system code: this site has no CA code yet.'}
+              </div>
             )}
             <div style={{ color: T.textMuted, fontSize: 12.5, marginTop: 2 }}>
               {last
