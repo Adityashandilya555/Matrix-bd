@@ -341,7 +341,8 @@ function DeadList({ rows, onReplay, onView, busyId }) {
   );
 }
 
-// Send one site by its CA code: check it exists here and is shared with NSO
+// Send one site by its CA code, or its system code (BT-…) if it has no CA code
+// yet: check it exists here and is shared with NSO
 // (pushed to Legal, or Finance-approved), show when it was last sent, then send
 // its current data.
 function SendByCaCode({ actions }) {
@@ -359,7 +360,7 @@ function SendByCaCode({ actions }) {
       const found = await lookupNsoSite(term);
       if (mine === seq.current) setRes({ status: 'ready', found });
     } catch (err) {
-      if (mine === seq.current) setRes({ status: 'error', message: errText(err, 'Could not check that CA code.') });
+      if (mine === seq.current) setRes({ status: 'error', message: errText(err, 'Could not check that code.') });
     }
   };
   const { found } = res;
@@ -369,13 +370,14 @@ function SendByCaCode({ actions }) {
   };
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={{ fontWeight: 700, marginBottom: 4 }}>Send a site by CA code</div>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Send a site by code</div>
       <div style={{ fontSize: 12.5, color: T.textMuted, marginBottom: 10 }}>
-        Enter a CA code to check the site, then send its current data to NSO as a new event.
+        Enter the site&apos;s CA code, or its system code (like BT-MUM-A12C) if it has no CA code yet. Check it,
+        then send its current data to NSO as a new event.
       </div>
       <form onSubmit={check} style={{ display: 'flex', gap: 8 }}>
-        <label htmlFor="nso-ca-code" style={srOnly}>CA code</label>
-        <input id="nso-ca-code" style={inputStyle} placeholder="CA code, e.g. CA-400" value={code} maxLength={100}
+        <label htmlFor="nso-ca-code" style={srOnly}>CA code or system code</label>
+        <input id="nso-ca-code" style={inputStyle} placeholder="CA code or system code, e.g. CA-400 or BT-MUM-A12C" value={code} maxLength={100}
           onChange={(e) => {
             // A result belongs to the code that was checked: editing the code
             // clears it, so Send can never queue a different site than shown.
@@ -392,6 +394,9 @@ function SendByCaCode({ actions }) {
           <div style={{ flex: 1, minWidth: 220, fontSize: 13 }}>
             <SiteCell site={found.site} />
             {found.site.city && <span style={{ color: T.textMuted }}> · {found.site.city}</span>}
+            {found.matchedBy === 'system_code' && (
+              <div style={{ color: T.textMuted, fontSize: 12.5, marginTop: 2 }}>Found by system code: this site has no CA code yet.</div>
+            )}
             <div style={{ color: T.textMuted, fontSize: 12.5, marginTop: 2 }}>
               {last
                 ? `Last event #${last.seq}: ${STATUS_LABEL[last.status] || last.status}${last.lastHttpStatus ? ` (${last.lastHttpStatus})` : ''} · ${when(last.sentAt || last.createdAt)}`

@@ -292,21 +292,46 @@ async def _last_event(db: AsyncSession, tid: uuid.UUID, site_id: uuid.UUID) -> O
             "created_at": r.created_at, "sent_at": r.sent_at}
 
 
-async def lookup_site(db: AsyncSession, tenant_id: str, ca_code: str) -> dict[str, Any]:
-    """Find a site in this workspace by CA code and say whether NSO may get it."""
-    code = ca_code.strip()
+LOOKUP_AMBIGUOUS_SHOWN = 5
+
+
+async def lookup_site(db: AsyncSession, tenant_id: str, code_in: str) -> dict[str, Any]:
+    """Find a site in this workspace by its CA code, or by its system code
+    (``sites.code``, e.g. BT-MUM-A12C) when it has no CA code yet, and say
+    whether NSO may get it.
+
+    The CA code is unique per workspace (uq_sites_tenant_ca_code) and wins.
+    System codes are random and not enforced unique, so two matches are
+    reported instead of guessing.
+    """
+    code = code_in.strip()
     if not code:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter a CA code.")
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Enter a CA code or system code.")
     tid = uuid.UUID(str(tenant_id))
     s = models.Site
     site = (await db.execute(
         select(s).where(s.tenant_id == tid, func.upper(s.ca_code) == code.upper())
     )).scalar_one_or_none()
+    matched_by = "ca_code"
     if site is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No site in this workspace has CA code {code}.")
+        matched_by = "system_code"
+        matches = (await db.execute(
+            select(s).where(s.tenant_id == tid, func.upper(s.code) == code.upper())
+            .order_by(s.created_at).limit(LOOKUP_AMBIGUOUS_SHOWN)
+        )).scalars().all()
+        if len(matches) > 1:
+            names = ", ".join(f"{m.name or 'Unnamed site'} ({display_code(m)})" for m in matches)
+            raise HTTPException(status.HTTP_409_CONFLICT,
+                                f"System code {code} matches more than one site: {names}. Use the CA code instead.")
+        site = matches[0] if matches else None
+    if site is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND,
+                            f"No site in this workspace has CA code or system code {code}.")
     reason = _not_shareable_reason(site)
     return {
-        "site": {"id": str(site.id), "name": site.name, "city": site.city, "code": site.ca_code},
+        "site": {"id": str(site.id), "name": site.name, "city": site.city, "code": display_code(site),
+                 "system_code": site.code},
+        "matched_by": matched_by,
         "shareable": reason is None, "reason": reason,
         "last_event": await _last_event(db, tid, site.id),
     }

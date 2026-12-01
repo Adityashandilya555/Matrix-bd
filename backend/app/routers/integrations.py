@@ -68,7 +68,10 @@ async def list_dead(db: DbDep, _admin: AdminUser, tenant_id: TenantId) -> list[d
 async def lookup_site(
     db: DbDep, _admin: AdminUser, tenant_id: TenantId, ca_code: Annotated[str, Query(max_length=100)] = "",
 ) -> dict[str, Any]:
-    """Find a site by CA code and say whether it can be sent to NSO."""
+    """Find a site by CA code, or system code if it has none, and say whether it can be sent to NSO.
+
+    The parameter keeps its name ``ca_code`` so existing callers work; it also
+    accepts a system code (``sites.code``)."""
     return await svc.lookup_site(db, tenant_id, ca_code)
 
 

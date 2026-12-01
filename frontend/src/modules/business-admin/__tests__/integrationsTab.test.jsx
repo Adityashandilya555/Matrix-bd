@@ -258,7 +258,7 @@ describe('IntegrationsTab', () => {
     api.resendNsoSite.mockResolvedValue({ queued: true, site });
     const user = userEvent.setup();
     render(<IntegrationsTab />);
-    await user.type(await screen.findByLabelText('CA code'), 'ca-401');
+    await user.type(await screen.findByLabelText('CA code or system code'), 'ca-401');
     await user.click(screen.getByRole('button', { name: 'Check' }));
     expect(api.lookupNsoSite).toHaveBeenCalledWith('ca-401');
     expect(await screen.findByText('Rajouri Garden')).toBeInTheDocument();
@@ -276,7 +276,7 @@ describe('IntegrationsTab', () => {
     });
     const user = userEvent.setup();
     render(<IntegrationsTab />);
-    await user.type(await screen.findByLabelText('CA code'), 'CA-9');
+    await user.type(await screen.findByLabelText('CA code or system code'), 'CA-9');
     await user.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByText(/hasn't been sent to Legal yet/)).toBeInTheDocument();
     expect(screen.getByText('Never sent to NSO.')).toBeInTheDocument();
@@ -288,7 +288,7 @@ describe('IntegrationsTab', () => {
     api.lookupNsoSite.mockRejectedValue({ detail: 'No site in this workspace has CA code CA-0.' });
     const user = userEvent.setup();
     render(<IntegrationsTab />);
-    await user.type(await screen.findByLabelText('CA code'), 'CA-0');
+    await user.type(await screen.findByLabelText('CA code or system code'), 'CA-0');
     await user.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('No site in this workspace has CA code CA-0.');
   });
@@ -304,7 +304,7 @@ describe('IntegrationsTab', () => {
     await user.click(screen.getByRole('button', { name: /Koramangala/ }));
     expect(await screen.findByRole('button', { name: 'View data' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Send again' })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('CA code')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('CA code or system code')).not.toBeInTheDocument();
   });
 
   it('clears a checked CA code result when the code is edited', async () => {
@@ -314,12 +314,27 @@ describe('IntegrationsTab', () => {
     });
     const user = userEvent.setup();
     render(<IntegrationsTab />);
-    const input = await screen.findByLabelText('CA code');
+    const input = await screen.findByLabelText('CA code or system code');
     await user.type(input, 'CA-401');
     await user.click(screen.getByRole('button', { name: 'Check' }));
     expect(await screen.findByRole('button', { name: 'Send to NSO' })).toBeInTheDocument();
     await user.type(input, '2');
     expect(screen.queryByRole('button', { name: 'Send to NSO' })).not.toBeInTheDocument();
     expect(screen.queryByText('Rajouri Garden')).not.toBeInTheDocument();
+  });
+
+  it('finds a site with no CA code by its system code', async () => {
+    api.getNsoIntegration.mockResolvedValue(cfg({ configured: true, enabled: true, endpointUrl: 'https://x.example' }));
+    const site = { id: 's7', name: 'Sector 29', city: 'Gurugram', code: 'BT-GUR-7K2Q', systemCode: 'BT-GUR-7K2Q' };
+    api.lookupNsoSite.mockResolvedValue({ site, matchedBy: 'system_code', shareable: true, reason: null, lastEvent: null });
+    api.resendNsoSite.mockResolvedValue({ queued: true, site });
+    const user = userEvent.setup();
+    render(<IntegrationsTab />);
+    await user.type(await screen.findByLabelText('CA code or system code'), 'bt-gur-7k2q');
+    await user.click(screen.getByRole('button', { name: 'Check' }));
+    expect(api.lookupNsoSite).toHaveBeenCalledWith('bt-gur-7k2q');
+    expect(await screen.findByText(/Found by system code/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send to NSO' }));
+    await waitFor(() => expect(api.resendNsoSite).toHaveBeenCalledWith('s7'));
   });
 });
