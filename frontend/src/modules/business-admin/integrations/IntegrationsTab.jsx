@@ -166,6 +166,8 @@ const FIELD_LABEL = {
   'loi.uploaded': 'LOI uploaded', 'loi.uploaded_at': 'LOI date', 'licences.fssai_status': 'FSSAI',
   'dates.project_start': 'Project start', 'dates.handover': 'Handover to NSO',
   'dates.live_planned': 'Planned launch', 'dates.live_actual': 'Launched',
+  'scorecard.score': 'Score', 'scorecard.estimated_sales': 'Estimated sales',
+  'scorecard.nearest_starbucks_sales': 'Nearest Starbucks sales', 'scorecard.nearest_twc_sales': 'Nearest TWC sales',
 };
 // Derived fields that always change with another one: not worth a line each.
 const QUIET_FIELDS = new Set(['site.lat', 'site.lng', 'loi.uploaded']);

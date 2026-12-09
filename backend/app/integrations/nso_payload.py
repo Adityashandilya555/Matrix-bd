@@ -41,6 +41,7 @@ WATCHED: dict[type, frozenset[str]] = {
     models.SiteLicensing: frozenset({"fssai", "stage"}),
     models.ProjectReview: frozenset({"initialization_date", "initialization_status", "pushed_to_nso_at"}),
     models.NsoReview: frozenset({"launch_date"}),
+    models.SiteDetail: frozenset({"score", "estimated_monthly_sales", "nearest_starbucks_m", "nearest_twc_m"}),
 }
 
 _PIN = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
@@ -89,6 +90,11 @@ def eligible_clause():
         s.status.in_(PIPELINE_STATUSES),
         and_(s.ca_code.isnot(None), s.ca_code != "", s.finance_status == "approved"),
     )
+
+
+def _num(value: Any) -> Optional[float]:
+    """Numeric columns come back as Decimal, which JSON can't carry."""
+    return float(value) if value is not None else None
 
 
 def _iso(value: date | datetime | None) -> Optional[str]:
@@ -140,6 +146,14 @@ def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, A
     live_planned = session.execute(
         select(models.NsoReview.launch_date).where(models.NsoReview.site_id == site_id)
     ).scalar_one_or_none()
+    # LOI "Score + adjacency sales". The nearest_*_m columns hold monthly sales
+    # in rupees (the form was relabelled from distance), not metres.
+    score, est_sales, starbucks, twc = session.execute(
+        select(
+            models.SiteDetail.score, models.SiteDetail.estimated_monthly_sales,
+            models.SiteDetail.nearest_starbucks_m, models.SiteDetail.nearest_twc_m,
+        ).where(models.SiteDetail.site_id == site_id)
+    ).first() or (None, None, None, None)
 
     lat, lng = parse_pin(row.google_maps_pin)
     project_start = (
@@ -168,6 +182,12 @@ def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, A
         # Canonical licence status lives in site_licensing (legal module);
         # nso_reviews.fssai_status is never synced, so it is not used.
         "licences": {"fssai_status": fssai},
+        "scorecard": {
+            "score": _num(score),
+            "estimated_sales": _num(est_sales),
+            "nearest_starbucks_sales": _num(starbucks),
+            "nearest_twc_sales": _num(twc),
+        },
         "dates": {
             "project_start": _iso(project_start),
             "handover": _day(project.pushed_to_nso_at) if project else None,

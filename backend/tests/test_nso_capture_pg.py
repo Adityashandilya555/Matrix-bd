@@ -18,7 +18,7 @@ import uuid
 from datetime import date, datetime, timezone
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -160,6 +160,22 @@ async def test_related_tables_are_watched(engine, maker):
     assert payload["dates"] == {
         "project_start": "2026-10-01", "handover": "2026-11-15", "live_planned": "2026-12-01", "live_actual": None,
     }
+
+
+async def test_loi_scorecard_is_sent_and_its_edits_resend(engine, maker):
+    tid, _, sid = await _world(engine)
+    async with maker() as db:
+        db.add(models.SiteDetail(site_id=sid, tenant_id=tid, score=4.5, estimated_monthly_sales=1890000,
+                                 nearest_starbucks_m=450000, nearest_twc_m=3000000))
+        await db.commit()
+    async with maker() as db:
+        row = (await db.execute(select(models.SiteDetail).where(models.SiteDetail.site_id == sid))).scalar_one()
+        row.nearest_twc_m = 3200000
+        await db.commit()
+    first, second = [payload for (_, _, payload) in await _outbox(engine, sid)]
+    assert first["scorecard"] == {"score": 4.5, "estimated_sales": 1890000,
+                                  "nearest_starbucks_sales": 450000, "nearest_twc_sales": 3000000}
+    assert second["scorecard"]["nearest_twc_sales"] == 3200000
 
 
 async def test_project_start_hidden_until_approved(engine, maker):

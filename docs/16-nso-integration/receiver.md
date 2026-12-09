@@ -35,6 +35,8 @@ The body is always a **full snapshot**, never a diff. Here is an example:
   },
   "loi": { "uploaded": true, "uploaded_at": "2026-09-02T11:20:00Z" },
   "licences": { "fssai_status": "yes" },
+  "scorecard": { "score": 4.0, "estimated_sales": 1890000.0,
+                 "nearest_starbucks_sales": 450000.0, "nearest_twc_sales": 3000000.0 },
   "dates": { "project_start": "2026-10-01", "handover": "2026-11-15",
              "live_planned": "2026-12-01", "live_actual": null }
 }
@@ -47,6 +49,11 @@ The body is always a **full snapshot**, never a diff. Here is an example:
 | `site.lat`, `site.lng` | Parsed from `google_pin` when possible, otherwise `null` |
 | `site.work_email` | Always `null` in schema version 1 |
 | `licences.fssai_status` | `pending`, `yes`, `no` or `na`. It is `null` until Legal publishes the licensing checklist. |
+| `scorecard.score` | The site's 1–5 footfall and visibility score from the LOI details form. Decimals allowed. |
+| `scorecard.estimated_sales` | The site's estimated sales per month, in full rupees |
+| `scorecard.nearest_starbucks_sales`, `scorecard.nearest_twc_sales` | Monthly sales of the nearest Starbucks and Third Wave Coffee outlets, in full rupees |
+
+Each `scorecard` value is a number, or `null` until the executive fills in the LOI details.
 | `dates.project_start` | The approved project start date. `null` until it is approved. |
 | `dates.handover` | The date Project handed the site to NSO, in IST |
 | `dates.live_planned` | The launch date planned in Matrix's NSO module |
@@ -63,7 +70,7 @@ Dates are `YYYY-MM-DD` and timestamps are UTC ISO-8601.
 
 ## Which sites you receive
 
-A site is sent from the moment its LOI is approved and it is pushed to Legal (`site.status` becomes `legal_review`), or earlier if Finance has already approved its cafe code. From then on you get a fresh `site.updated` each time a field below changes, for example when Legal publishes FSSAI as positive (`licences.fssai_status: "yes"`), when Finance approves the cafe code, and at project start, handover and launch.
+A site is sent from the moment its LOI is approved and it is pushed to Legal (`site.status` becomes `legal_review`), or earlier if Finance has already approved its cafe code. From then on you get a fresh `site.updated` each time a field below changes, for example when Legal publishes FSSAI as positive (`licences.fssai_status: "yes"`), when Finance approves the cafe code (whenever that happens, before or after the Legal push), when the scorecard is edited, and at project start, handover and launch.
 
 A site stays shared while its status is `legal_review`, `legal_approved`, `pushed_to_payments` or `launched`, or while it has an approved cafe code. If it leaves (it is archived, rejected or rejected by Legal, and has no approved code), you get one last `site.updated` showing that status, and nothing more until it comes back.
 
