@@ -160,7 +160,7 @@ function StateCell({ state, latest, enabled }) {
 }
 
 const FIELD_LABEL = {
-  'site.cafe_code': 'CA code', 'site.status': 'Status', 'site.name': 'Name', 'site.city': 'City',
+  'site.cafe_code': 'CA code', 'site.previous_cafe_code': 'Previous CA code', 'site.status': 'Status', 'site.name': 'Name', 'site.city': 'City',
   'site.model': 'Model', 'site.archived': 'Archived', 'site.google_pin': 'Map pin', 'site.lat': 'Latitude',
   'site.lng': 'Longitude', 'site.google_maps_url': 'Maps link', 'company.name': 'Workspace name',
   'loi.uploaded': 'LOI uploaded', 'loi.uploaded_at': 'LOI date', 'licences.fssai_status': 'FSSAI',
@@ -345,7 +345,7 @@ function DeadList({ rows, onReplay, onView, busyId }) {
 
 // Send one site by its CA code, or its system code (BT-…) if it has no CA code
 // yet: check it exists here and is shared with NSO
-// (pushed to Legal, or Finance-approved), show when it was last sent, then send
+// (pushed to Legal, or CA code supervisor-approved), show when it was last sent, then send
 // its current data.
 function SendByCaCode({ actions }) {
   const [code, setCode] = React.useState('');
@@ -560,7 +560,7 @@ export default function IntegrationsTab() {
   return (
     <div>
       <SectionHeader icon={Icon.external} title="NSO platform"
-        description="Matrix sends each site to the NSO platform as a signed webhook from the moment it is pushed to Legal (or once Finance approves its CA code), and again whenever its details change."
+        description="Matrix sends each site to the NSO platform as a signed webhook from the moment it is pushed to Legal (or once a Finance supervisor approves its CA code), and again whenever its details change."
         onRefresh={load} />
 
       {!cfg.keyConfigured && (

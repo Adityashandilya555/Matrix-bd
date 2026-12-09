@@ -235,10 +235,22 @@ def test_dates_are_ist_calendar_days():
     assert nso._day(datetime(2026, 11, 20, 21, 0, tzinfo=timezone.utc)) == "2026-11-21"
 
 
-def test_cafe_code_needs_finance_approval():
+def test_cafe_code_needs_supervisor_approval():
     assert nso.shared_cafe_code("EX-1", "approved") == "EX-1"
+    assert nso.shared_cafe_code("EX-1", "awaiting_admin") == "EX-1"  # supervisor approved
+    assert nso.shared_cafe_code("EX-1", "awaiting_supervisor") is None
     assert nso.shared_cafe_code("EX-1", "pending") is None
     assert nso.shared_cafe_code(None, "approved") is None
+
+
+def test_previous_cafe_code_survives_a_send_back():
+    prev = nso.previous_cafe_code
+    assert prev({}, "A") is None  # first event
+    assert prev({"cafe_code": "A"}, None) == "A"  # sent back
+    assert prev({"cafe_code": None, "previous_cafe_code": "A"}, "B") == "A"  # corrected code approved
+    assert prev({"cafe_code": "B", "previous_cafe_code": "A"}, "B") == "A"  # later updates keep it
+    assert prev({"cafe_code": None, "previous_cafe_code": "A"}, "A") is None  # same code re-approved
+    assert prev({"cafe_code": "B", "previous_cafe_code": "A"}, "C") == "B"
 
 
 def test_config_rejects_zero_interval_and_timeout():

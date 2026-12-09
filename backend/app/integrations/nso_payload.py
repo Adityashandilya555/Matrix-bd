@@ -58,13 +58,35 @@ def parse_pin(raw: Optional[str]) -> tuple[Optional[float], Optional[float]]:
     return lat, lng
 
 
+# Finance statuses at which NSO may see the cafe code: from the supervisor's
+# approval (awaiting_admin) on. A business admin's send-back returns the site to
+# pending, which hides the code again.
+SHARED_FINANCE_STATUSES = frozenset({"awaiting_admin", "approved"})
+
+
 def shared_cafe_code(ca_code: Optional[str], finance_status: Optional[str]) -> Optional[str]:
-    """The cafe code NSO may see: only once Finance has approved it.
+    """The cafe code NSO may see: only once a supervisor has approved it.
 
     ``sites.ca_code`` is also written by executives' finance *drafts* while
-    ``finance_status`` is still pending, so the raw column must not leak.
+    ``finance_status`` is still pending or awaiting the supervisor, so the raw
+    column must not leak.
     """
-    return ca_code if ca_code and finance_status == "approved" else None
+    return ca_code if ca_code and finance_status in SHARED_FINANCE_STATUSES else None
+
+
+def previous_cafe_code(last_site: dict[str, Any], code: Optional[str]) -> Optional[str]:
+    """The cafe code NSO had for this site before ``code``, or ``None``.
+
+    Carried forward from the ``site`` block of the last payload NSO got, so it
+    survives a Finance send-back: A approved, sent back (``cafe_code`` null,
+    previous A), then B approved arrives as ``cafe_code`` B with previous A.
+    Re-approving the same code A leaves no previous code.
+    """
+    last_code = last_site.get("cafe_code")
+    if last_code and last_code != code:
+        return last_code
+    carried = last_site.get("previous_cafe_code")
+    return carried if carried != code else None
 
 
 # Statuses from the Legal push onward, while the site is still in the pipeline.
@@ -77,7 +99,7 @@ def is_eligible(site: dict[str, Any]) -> bool:
     """Whether a site is shared with the NSO platform, from its snapshot ``site`` dict.
 
     Shared from the moment it is pushed to Legal (status in ``PIPELINE_STATUSES``),
-    or earlier if Finance has already approved its cafe code (``shared_cafe_code``).
+    or earlier once a supervisor has approved its cafe code (``shared_cafe_code``).
     ``eligible_clause`` is the same rule as SQL; change both together, then backfill.
     """
     return bool(site.get("cafe_code")) or site.get("status") in PIPELINE_STATUSES
@@ -88,7 +110,7 @@ def eligible_clause():
     s = models.Site
     return or_(
         s.status.in_(PIPELINE_STATUSES),
-        and_(s.ca_code.isnot(None), s.ca_code != "", s.finance_status == "approved"),
+        and_(s.ca_code.isnot(None), s.ca_code != "", s.finance_status.in_(SHARED_FINANCE_STATUSES)),
     )
 
 
@@ -114,8 +136,13 @@ def _day(value: Optional[datetime]) -> Optional[str]:
     return value.astimezone(IST).date().isoformat() if value else None
 
 
-def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, Any]]:
+def build_snapshot(
+    session: Session, site_id: uuid.UUID, last: Optional[dict[str, Any]] = None,
+) -> Optional[dict[str, Any]]:
     """Full snapshot of one site for the payload, or ``None`` if the site is gone.
+
+    ``last`` is the last payload NSO got for the site (``previous_cafe_code``
+    is carried forward from it).
 
     Reads columns with plain SELECTs (after the caller has flushed), so it sees
     this transaction's own changes and never loads or expires ORM objects.
@@ -156,6 +183,7 @@ def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, A
     ).first() or (None, None, None, None)
 
     lat, lng = parse_pin(row.google_maps_pin)
+    code = shared_cafe_code(row.ca_code, row.finance_status)
     project_start = (
         project.initialization_date
         if project and project.initialization_status == "approved"
@@ -165,7 +193,8 @@ def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, A
         "company": {"id": str(row.tenant_id), "name": row.tenant_name},
         "site": {
             "id": str(row.id),
-            "cafe_code": shared_cafe_code(row.ca_code, row.finance_status),
+            "cafe_code": code,
+            "previous_cafe_code": previous_cafe_code((last or {}).get("site") or {}, code),
             "name": row.name,
             "city": row.city,
             "model": row.model,

@@ -28,7 +28,7 @@ The body is always a **full snapshot**, never a diff. Here is an example:
   "seq": 1042, "occurred_at": "2026-11-20T09:14:03Z",
   "company": { "id": "b1e…", "name": "Example Coffee Co" },
   "site": {
-    "id": "9a2…", "cafe_code": "EX-BLR-014", "name": "Indiranagar 100ft",
+    "id": "9a2…", "cafe_code": "EX-BLR-014", "previous_cafe_code": null, "name": "Indiranagar 100ft",
     "city": "Bengaluru", "model": "Cafe", "status": "nso", "archived": false,
     "google_pin": "12.9716, 77.6412", "lat": 12.9716, "lng": 77.6412,
     "google_maps_url": "https://maps.app.goo.gl/…", "work_email": null
@@ -45,7 +45,8 @@ The body is always a **full snapshot**, never a diff. Here is an example:
 | Field | Meaning |
 | --- | --- |
 | `company.id`, `site.id` | Stable keys. **Key your records on these**, never on names or the cafe code. |
-| `site.cafe_code` | The Finance-approved cafe code. `null` until Finance approves it (a site is usually sent first while it is with Legal), and `null` again if approval is withdrawn. It can change. Identify a site by `site.id`, not by this code. |
+| `site.cafe_code` | The cafe code, sent once a Finance supervisor approves it (before the business admin's final approval). `null` until then (a site is usually sent first while it is with Legal), and `null` again if the business admin sends it back. It can change. Identify a site by `site.id`, not by this code. |
+| `site.previous_cafe_code` | The cafe code you had for this site before the one in `cafe_code`, or `null` if it never changed. See "When the cafe code changes" below. |
 | `site.lat`, `site.lng` | Parsed from `google_pin` when possible, otherwise `null` |
 | `site.work_email` | Always `null` in schema version 1 |
 | `licences.fssai_status` | `pending`, `yes`, `no` or `na`. It is `null` until Legal publishes the licensing checklist. |
@@ -61,6 +62,18 @@ Each `scorecard` value is a number, or `null` until the executive fills in the L
 
 Dates are `YYYY-MM-DD` and timestamps are UTC ISO-8601.
 
+**When the cafe code changes**
+
+If the business admin sends the finance details back, the code is withdrawn until a supervisor approves it again, possibly as a corrected code. You get one event at each step:
+
+| Step | `cafe_code` | `previous_cafe_code` |
+| --- | --- | --- |
+| Supervisor approves `EX-BLR-9` | `EX-BLR-9` | `null` |
+| Business admin sends it back | `null` | `EX-BLR-9` |
+| Supervisor approves a corrected `EX-BLR-10` | `EX-BLR-10` | `EX-BLR-9` |
+
+To spot a change, compare `cafe_code` with the code you stored for the site. If they differ and `previous_cafe_code` is set, the code was replaced (or withdrawn, when `cafe_code` is `null`), and `previous_cafe_code` names the old one. `previous_cafe_code` stays on later events for that site. If the same code is approved again, it goes back to `null`.
+
 **Other event types**
 
 | Event type | Body | What to do |
@@ -70,7 +83,7 @@ Dates are `YYYY-MM-DD` and timestamps are UTC ISO-8601.
 
 ## Which sites you receive
 
-A site is sent from the moment its LOI is approved and it is pushed to Legal (`site.status` becomes `legal_review`), or earlier if Finance has already approved its cafe code. From then on you get a fresh `site.updated` each time a field below changes, for example when Legal publishes FSSAI as positive (`licences.fssai_status: "yes"`), when Finance approves the cafe code (whenever that happens, before or after the Legal push), when the scorecard is edited, and at project start, handover and launch.
+A site is sent from the moment its LOI is approved and it is pushed to Legal (`site.status` becomes `legal_review`), or earlier if a Finance supervisor has already approved its cafe code. From then on you get a fresh `site.updated` each time a field below changes, for example when Legal publishes FSSAI as positive (`licences.fssai_status: "yes"`), when a Finance supervisor approves the cafe code (whenever that happens, before or after the Legal push), when the scorecard is edited, and at project start, handover and launch.
 
 A site stays shared while its status is `legal_review`, `legal_approved`, `pushed_to_payments` or `launched`, or while it has an approved cafe code. If it leaves (it is archived, rejected or rejected by Legal, and has no approved code), you get one last `site.updated` showing that status, and nothing more until it comes back.
 

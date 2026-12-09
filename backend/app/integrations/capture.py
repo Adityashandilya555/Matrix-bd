@@ -153,10 +153,10 @@ def queue_site_snapshot(session: Session, site_id: uuid.UUID, *, force: bool = F
     ).scalar_one_or_none()
     if locked is None:
         return False
-    snapshot = nso.build_snapshot(session, site_id)
+    previous = _last_payload(session, locked, site_id)
+    snapshot = nso.build_snapshot(session, site_id, previous)
     if snapshot is None:
         return False
-    previous = _last_payload(session, locked, site_id)
     was_shared = bool(previous) and nso.is_eligible(previous.get("site") or {})
     if not nso.is_eligible(snapshot["site"]) and not was_shared:
         return False
