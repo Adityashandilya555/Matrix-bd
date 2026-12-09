@@ -74,6 +74,21 @@ def shared_cafe_code(ca_code: Optional[str], finance_status: Optional[str]) -> O
     return ca_code if ca_code and finance_status in SHARED_FINANCE_STATUSES else None
 
 
+def previous_cafe_code(last_site: dict[str, Any], code: Optional[str]) -> Optional[str]:
+    """The cafe code NSO had for this site before ``code``, or ``None``.
+
+    Carried forward from the ``site`` block of the last payload NSO got, so it
+    survives a Finance send-back: A approved, sent back (``cafe_code`` null,
+    previous A), then B approved arrives as ``cafe_code`` B with previous A.
+    Re-approving the same code A leaves no previous code.
+    """
+    last_code = last_site.get("cafe_code")
+    if last_code and last_code != code:
+        return last_code
+    carried = last_site.get("previous_cafe_code")
+    return carried if carried != code else None
+
+
 # Statuses from the Legal push onward, while the site is still in the pipeline.
 # legal_rejected, rejected and archived are outside it: a site that was shared
 # gets one last update showing that status, then nothing more.
@@ -121,8 +136,13 @@ def _day(value: Optional[datetime]) -> Optional[str]:
     return value.astimezone(IST).date().isoformat() if value else None
 
 
-def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, Any]]:
+def build_snapshot(
+    session: Session, site_id: uuid.UUID, last: Optional[dict[str, Any]] = None,
+) -> Optional[dict[str, Any]]:
     """Full snapshot of one site for the payload, or ``None`` if the site is gone.
+
+    ``last`` is the last payload NSO got for the site (``previous_cafe_code``
+    is carried forward from it).
 
     Reads columns with plain SELECTs (after the caller has flushed), so it sees
     this transaction's own changes and never loads or expires ORM objects.
@@ -163,6 +183,7 @@ def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, A
     ).first() or (None, None, None, None)
 
     lat, lng = parse_pin(row.google_maps_pin)
+    code = shared_cafe_code(row.ca_code, row.finance_status)
     project_start = (
         project.initialization_date
         if project and project.initialization_status == "approved"
@@ -172,7 +193,8 @@ def build_snapshot(session: Session, site_id: uuid.UUID) -> Optional[dict[str, A
         "company": {"id": str(row.tenant_id), "name": row.tenant_name},
         "site": {
             "id": str(row.id),
-            "cafe_code": shared_cafe_code(row.ca_code, row.finance_status),
+            "cafe_code": code,
+            "previous_cafe_code": previous_cafe_code((last or {}).get("site") or {}, code),
             "name": row.name,
             "city": row.city,
             "model": row.model,

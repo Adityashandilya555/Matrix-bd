@@ -160,7 +160,7 @@ function StateCell({ state, latest, enabled }) {
 }
 
 const FIELD_LABEL = {
-  'site.cafe_code': 'CA code', 'site.status': 'Status', 'site.name': 'Name', 'site.city': 'City',
+  'site.cafe_code': 'CA code', 'site.previous_cafe_code': 'Previous CA code', 'site.status': 'Status', 'site.name': 'Name', 'site.city': 'City',
   'site.model': 'Model', 'site.archived': 'Archived', 'site.google_pin': 'Map pin', 'site.lat': 'Latitude',
   'site.lng': 'Longitude', 'site.google_maps_url': 'Maps link', 'company.name': 'Workspace name',
   'loi.uploaded': 'LOI uploaded', 'loi.uploaded_at': 'LOI date', 'licences.fssai_status': 'FSSAI',

@@ -243,6 +243,16 @@ def test_cafe_code_needs_supervisor_approval():
     assert nso.shared_cafe_code(None, "approved") is None
 
 
+def test_previous_cafe_code_survives_a_send_back():
+    prev = nso.previous_cafe_code
+    assert prev({}, "A") is None  # first event
+    assert prev({"cafe_code": "A"}, None) == "A"  # sent back
+    assert prev({"cafe_code": None, "previous_cafe_code": "A"}, "B") == "A"  # corrected code approved
+    assert prev({"cafe_code": "B", "previous_cafe_code": "A"}, "B") == "A"  # later updates keep it
+    assert prev({"cafe_code": None, "previous_cafe_code": "A"}, "A") is None  # same code re-approved
+    assert prev({"cafe_code": "B", "previous_cafe_code": "A"}, "C") == "B"
+
+
 def test_config_rejects_zero_interval_and_timeout():
     from pydantic import ValidationError
     from app.core.config import Settings
