@@ -281,17 +281,33 @@ async def test_rolled_back_savepoint_delete_is_an_update_not_a_tombstone(engine,
 # ── Second review (PR 515) ───────────────────────────────────────────────
 
 
-async def test_draft_cafe_code_is_not_shared_until_finance_approves(engine, maker):
+async def test_draft_cafe_code_is_not_shared_until_the_supervisor_approves(engine, maker):
     _, _, sid = await _world(engine, ca_code=None, finance="pending")
     async with maker() as db:
         site = await db.get(models.Site, sid)
         site.ca_code = "EX-BLR-9"  # executive's finance draft
         await db.commit()
+        site.finance_status = "awaiting_supervisor"  # executive requests approval
+        await db.commit()
         assert await _outbox(engine, sid) == []
-        site.finance_status = "approved"  # business admin approves
+        site.finance_status = "awaiting_admin"  # supervisor approves
+        await db.commit()
+        site.finance_status = "approved"  # business admin approves: code unchanged, no new event
         await db.commit()
     (_, _, payload), = await _outbox(engine, sid)
     assert payload["site"]["cafe_code"] == "EX-BLR-9"
+
+
+async def test_admin_send_back_hides_the_cafe_code_again(engine, maker):
+    _, _, sid = await _world(engine, ca_code="EX-BLR-9", finance="awaiting_admin", status="legal_review")
+    async with maker() as db:
+        site = await db.get(models.Site, sid)
+        site.name = "Indiranagar 100ft"  # first event: code shared at awaiting_admin
+        await db.commit()
+        site.finance_status = "pending"  # business admin sends it back
+        await db.commit()
+    rows = await _outbox(engine, sid)
+    assert [r.payload["site"]["cafe_code"] for r in rows] == ["EX-BLR-9", None]
 
 
 async def test_never_sent_site_gets_no_tombstone(engine, maker):

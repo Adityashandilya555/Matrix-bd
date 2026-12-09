@@ -235,8 +235,10 @@ def test_dates_are_ist_calendar_days():
     assert nso._day(datetime(2026, 11, 20, 21, 0, tzinfo=timezone.utc)) == "2026-11-21"
 
 
-def test_cafe_code_needs_finance_approval():
+def test_cafe_code_needs_supervisor_approval():
     assert nso.shared_cafe_code("EX-1", "approved") == "EX-1"
+    assert nso.shared_cafe_code("EX-1", "awaiting_admin") == "EX-1"  # supervisor approved
+    assert nso.shared_cafe_code("EX-1", "awaiting_supervisor") is None
     assert nso.shared_cafe_code("EX-1", "pending") is None
     assert nso.shared_cafe_code(None, "approved") is None
 

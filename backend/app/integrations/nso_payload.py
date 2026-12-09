@@ -58,13 +58,20 @@ def parse_pin(raw: Optional[str]) -> tuple[Optional[float], Optional[float]]:
     return lat, lng
 
 
+# Finance statuses at which NSO may see the cafe code: from the supervisor's
+# approval (awaiting_admin) on. A business admin's send-back returns the site to
+# pending, which hides the code again.
+SHARED_FINANCE_STATUSES = frozenset({"awaiting_admin", "approved"})
+
+
 def shared_cafe_code(ca_code: Optional[str], finance_status: Optional[str]) -> Optional[str]:
-    """The cafe code NSO may see: only once Finance has approved it.
+    """The cafe code NSO may see: only once a supervisor has approved it.
 
     ``sites.ca_code`` is also written by executives' finance *drafts* while
-    ``finance_status`` is still pending, so the raw column must not leak.
+    ``finance_status`` is still pending or awaiting the supervisor, so the raw
+    column must not leak.
     """
-    return ca_code if ca_code and finance_status == "approved" else None
+    return ca_code if ca_code and finance_status in SHARED_FINANCE_STATUSES else None
 
 
 # Statuses from the Legal push onward, while the site is still in the pipeline.
@@ -77,7 +84,7 @@ def is_eligible(site: dict[str, Any]) -> bool:
     """Whether a site is shared with the NSO platform, from its snapshot ``site`` dict.
 
     Shared from the moment it is pushed to Legal (status in ``PIPELINE_STATUSES``),
-    or earlier if Finance has already approved its cafe code (``shared_cafe_code``).
+    or earlier once a supervisor has approved its cafe code (``shared_cafe_code``).
     ``eligible_clause`` is the same rule as SQL; change both together, then backfill.
     """
     return bool(site.get("cafe_code")) or site.get("status") in PIPELINE_STATUSES
@@ -88,7 +95,7 @@ def eligible_clause():
     s = models.Site
     return or_(
         s.status.in_(PIPELINE_STATUSES),
-        and_(s.ca_code.isnot(None), s.ca_code != "", s.finance_status == "approved"),
+        and_(s.ca_code.isnot(None), s.ca_code != "", s.finance_status.in_(SHARED_FINANCE_STATUSES)),
     )
 
 

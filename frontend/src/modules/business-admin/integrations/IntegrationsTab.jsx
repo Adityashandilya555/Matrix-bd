@@ -345,7 +345,7 @@ function DeadList({ rows, onReplay, onView, busyId }) {
 
 // Send one site by its CA code, or its system code (BT-…) if it has no CA code
 // yet: check it exists here and is shared with NSO
-// (pushed to Legal, or Finance-approved), show when it was last sent, then send
+// (pushed to Legal, or CA code supervisor-approved), show when it was last sent, then send
 // its current data.
 function SendByCaCode({ actions }) {
   const [code, setCode] = React.useState('');
@@ -560,7 +560,7 @@ export default function IntegrationsTab() {
   return (
     <div>
       <SectionHeader icon={Icon.external} title="NSO platform"
-        description="Matrix sends each site to the NSO platform as a signed webhook from the moment it is pushed to Legal (or once Finance approves its CA code), and again whenever its details change."
+        description="Matrix sends each site to the NSO platform as a signed webhook from the moment it is pushed to Legal (or once a Finance supervisor approves its CA code), and again whenever its details change."
         onRefresh={load} />
 
       {!cfg.keyConfigured && (
