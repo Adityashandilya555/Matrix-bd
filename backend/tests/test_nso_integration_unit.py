@@ -116,7 +116,7 @@ def test_snapshot_reads_only_watched_columns():
     body = src[src.index("def build_snapshot"):src.index("def tombstone")]
     watched_names = {name for attrs in nso.WATCHED.values() for name in attrs}
     read = set(re.findall(r"\bs\.(\w+)", body)) | set(re.findall(r"\bpr\.(\w+)", body))
-    read |= set(re.findall(r"models\.(?:SiteLicensing|NsoReview)\.(\w+)", body))
+    read |= set(re.findall(r"models\.(?:SiteLicensing|NsoReview|SiteDetail)\.(\w+)", body))
     read -= {"id", "tenant_id", "site_id", "where"}
     assert read <= watched_names, read - watched_names
 
@@ -139,8 +139,8 @@ def test_event_types_match_db_check():
 def test_no_bulk_update_or_raw_sql_bypasses_the_hook():
     """The capture hook only sees ORM unit-of-work changes. A bulk update() or a
     raw UPDATE on a watched table would silently skip the NSO integration."""
-    tables = ("sites", "site_licensing", "project_reviews", "nso_reviews")
-    models_ = ("Site", "SiteLicensing", "ProjectReview", "NsoReview")
+    tables = ("sites", "site_licensing", "project_reviews", "nso_reviews", "site_details")
+    models_ = ("Site", "SiteLicensing", "ProjectReview", "NsoReview", "SiteDetail")
     offenders = []
     for path in APP_DIR.rglob("*.py"):
         src = path.read_text()
