@@ -8,13 +8,15 @@
 //   GET/PUT  /vendor-admin/templates/checklists          mobilisation checklist items
 //   GET/POST /vendor-admin/vendors                       vendor companies
 //   PATCH    /vendor-admin/vendors/{id}                  edit / suspend
-//   POST     /vendor-admin/vendors/{id}/codes/staff/rotate    staff code
+//   POST     /vendor-admin/vendors/{id}/codes/{staff|client}/rotate   vendor team / Blue Tokai team code
 //   POST     /vendor-admin/vendors/{id}/invite-owner     owner account
 //   GET      /vendor-admin/pending                       people waiting for approval
 //   POST     /vendor-admin/pending/{userId}/approve|reject
 // Project module (Vendor fit-out page) and business admin:
-//   GET/POST /vendor-admin/projects                      list / issue a PO
+//   GET      /vendor-admin/site-options?q=&scope=        sites to allocate (pipeline | all)
+//   GET/POST /vendor-admin/projects                      list / allocate a site (issue the PO)
 //   GET      /vendor-admin/projects/{id}                 detail + update log
+//   PATCH    /vendor-admin/projects/{id}/start-date      move the start (and the project start date)
 import { createApiClient } from './axiosClient.js';
 import { camelize } from './vendorCase.js';
 
@@ -42,8 +44,9 @@ export const uploadVendorLogo = (file) => {
 };
 
 export const getVendorPhases = () => get('/vendor-admin/templates/phases');
-export const saveVendorPhases = (siteType, phases) => send('put', '/vendor-admin/templates/phases', {
+export const saveVendorPhases = (siteType, phases, durationDays) => send('put', '/vendor-admin/templates/phases', {
   site_type: siteType,
+  duration_days: durationDays === undefined || durationDays === '' ? null : Number(durationDays),
   phases: phases.map((p, i) => ({
     phase_key: p.phaseKey, name: p.name, start_day: Number(p.startDay),
     end_day: Number(p.endDay), weight: Number(p.weight), sort_order: i,
@@ -51,7 +54,10 @@ export const saveVendorPhases = (siteType, phases) => send('put', '/vendor-admin
 });
 export const getVendorChecklists = () => get('/vendor-admin/templates/checklists');
 export const saveVendorChecklists = (items) => send('put', '/vendor-admin/templates/checklists', {
-  items: items.map((it, i) => ({ id: it.id || null, kind: it.kind, label: it.label, active: it.active !== false, sort_order: i })),
+  items: items.map((it, i) => ({
+    id: it.id || null, kind: it.kind, label: it.label, visibility: it.visibility || null,
+    active: it.active !== false, sort_order: i,
+  })),
 });
 
 export const listVendors = () => get('/vendor-admin/vendors');
@@ -72,8 +78,11 @@ export const decideVendorPending = (userId, approve) =>
 
 export const listVendorProjects = () => get('/vendor-admin/projects');
 export const getVendorProjectAdmin = (projectId) => get(`/vendor-admin/projects/${id(projectId)}`);
+export const listSiteOptions = (q, scope) =>
+  get(`/vendor-admin/site-options?q=${encodeURIComponent(q || '')}&scope=${scope === 'all' ? 'all' : 'pipeline'}`);
 export const createVendorProject = (p) => send('post', '/vendor-admin/projects', {
-  vendor_id: p.vendorId, site_id: p.siteId || null, ca_code: p.caCode || null, name: p.name,
-  city: p.city, brand: p.brand || null, site_type: p.siteType, po_number: p.poNumber,
-  po_value: Number(p.poValue), po_date: p.poDate, start_date: p.startDate,
+  vendor_id: p.vendorId, site_id: p.siteId, brand: p.brand || null, site_type: p.siteType,
+  start_date: p.startDate || null,
 });
+export const changeVendorStartDate = (projectId, startDate) =>
+  send('patch', `/vendor-admin/projects/${id(projectId)}/start-date`, { start_date: startDate });

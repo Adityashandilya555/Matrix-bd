@@ -1,10 +1,11 @@
 // skipcq: JS-0833
 // Business-admin portal → Vendors. Everything about the vendor platform a
 // workspace can customise lives here:
-//   Vendors    — vendor companies, their staff codes, owner invites
+//   Vendors    — vendor companies, their two join codes, owner invites
+//   Ongoing    — every allocated site with progress; late ones highlighted
 //   Approvals  — people waiting to join a vendor workspace
-//   Settings   — admission rule, daily cutoff, durations, branding
-//   Templates  — plan phases per site type, mobilisation checklists
+//   Settings   — admission rule, daily cutoff, branding
+//   Templates  — plan phases and length per site type, checklists and who sees them
 import React from 'react';
 import {
   createVendor, decideVendorPending, getVendorChecklists, getVendorPhases, getVendorSettings,
@@ -14,9 +15,12 @@ import {
 import {
   Button, Card, EmptyState, ErrorState, Icon, SectionHeader, SegmentedNav, Skeleton, T,
 } from '../ui/kit.jsx';
+import FitoutBoard from '../../vendor-portal/FitoutBoard.jsx';
+import { VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
 
 const SUB_TABS = [
   { key: 'vendors', label: 'Vendors', icon: Icon.box },
+  { key: 'ongoing', label: 'Ongoing fit-outs', icon: Icon.clock },
   { key: 'approvals', label: 'Approvals', icon: Icon.check },
   { key: 'settings', label: 'Settings', icon: Icon.wrench },
   { key: 'templates', label: 'Templates', icon: Icon.layers },
@@ -56,10 +60,11 @@ function Loading() {
 }
 
 // ── Vendors ─────────────────────────────────────────────────────────────────
-function CodeCell({ label, code, onRotate, busy }) {
+function CodeCell({ label, hint, code, onRotate, busy }) {
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <span style={{ fontSize: 11, color: T.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.06em' }}>{label}</span>
+      {hint && <span style={{ fontSize: 12, color: T.textMuted }}>{hint}</span>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <code style={{ fontSize: 12.5, padding: '3px 8px', borderRadius: 6, background: T.chip, border: `1px solid ${T.line}` }}>{code || '—'}</code>
         <Button size="sm" onClick={onRotate} loading={busy} icon={<Icon.rotate size={14} />}>{code ? 'Rotate' : 'Create'}</Button>
@@ -75,16 +80,18 @@ function VendorsPanel() {
   const [busy, setBusy] = React.useState(null);
   const [msg, setMsg] = React.useState(null);
 
+  // Resolves to whether it worked, so a form is cleared only once it is saved.
   const run = async (key, fn, done) => {
     setBusy(key); setMsg(null);
-    try { await fn(); setMsg({ tone: 'ok', text: done }); load(); } catch (err) { setMsg({ tone: 'bad', text: errText(err, 'That did not work.') }); }
+    try { await fn(); setMsg({ tone: 'ok', text: done }); load(); return true; }
+    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'That did not work.') }); return false; }
     finally { setBusy(null); }
   };
   const create = (e) => {
     e.preventDefault();
     if (!form.name.trim()) { setMsg({ tone: 'bad', text: 'Enter the vendor company name.' }); return; }
-    run('create', () => createVendor(form), `${form.name} added with a staff code. Invite its owner next.`)
-      .then(() => setForm({ name: '', legalName: '', gstin: '', ownerEmail: '' }));
+    run('create', () => createVendor(form), `${form.name} added with its two join codes. Invite its owner next.`)
+      .then((ok) => { if (ok) setForm({ name: '', legalName: '', gstin: '', ownerEmail: '' }); });
   };
 
   return (
@@ -92,7 +99,7 @@ function VendorsPanel() {
       <Notice msg={msg} />
       <Card style={{ padding: 18 }}>
         <SectionHeader icon={Icon.box} title="Add a vendor company"
-          description="Vendors sign in with this workspace's code, then choose Vendor login. To onboard one: add the company, invite its owner below, and share the staff code with their site team." />
+          description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (you share it with your staff responsible for the vendor and approve them)." />
         <form onSubmit={create} style={grid(200)}>
           <label style={labelStyle} htmlFor="va-name">Company name<input id="va-name" style={inputStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
           <label style={labelStyle} htmlFor="va-legal">Legal name<input id="va-legal" style={inputStyle} value={form.legalName} onChange={(e) => setForm({ ...form, legalName: e.target.value })} /></label>
@@ -112,7 +119,7 @@ function VendorsPanel() {
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                   <div><b style={{ fontSize: 15 }}>{v.name}</b>
                     <div style={{ fontSize: 12, color: T.textMuted }}>{[v.legalName, v.gstin].filter(Boolean).join(' · ') || 'No legal details yet'}</div>
-                    <div style={{ fontSize: 12, color: T.textMuted }}>{v.userCount} users · {v.pendingCount} waiting · {v.projectCount} sites</div></div>
+                    <div style={{ fontSize: 12, color: T.textMuted }}>{v.userCount} vendor users · {v.clientCount || 0} Blue Tokai staff · {v.pendingCount} waiting · {v.projectCount} sites</div></div>
                   <Button size="sm" variant={v.status === 'active' ? 'subtle' : 'solid'} loading={busy === `s-${v.id}`}
                     onClick={() => run(`s-${v.id}`, () => updateVendor(v.id, { ...v, status: v.status === 'active' ? 'suspended' : 'active' }),
                       v.status === 'active' ? `${v.name} suspended. Its users can no longer sign in.` : `${v.name} reactivated.`)}>
@@ -120,9 +127,11 @@ function VendorsPanel() {
                 </div>
                 {v.status !== 'active' && <div style={{ fontSize: 12.5, color: T.dangerText }}>Suspended: sign-in and joining are blocked.</div>}
                 <div style={grid(220)}>
-                  <CodeCell label="Staff code (join)" code={v.staffCode} busy={busy === `t-${v.id}`}
-                    onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New staff code for ${v.name}.`)} />
-                  <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then(() => setInvite({ ...invite, [v.id]: '' })); }}>
+                  <CodeCell label="Vendor team code" hint="The vendor owner shares it with their staff and approves them." code={v.staffCode} busy={busy === `t-${v.id}`}
+                    onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
+                  <CodeCell label="Blue Tokai team code" hint="Share with your staff responsible for this vendor. You approve them in Approvals." code={v.clientCode} busy={busy === `c-${v.id}`}
+                    onRotate={() => run(`c-${v.id}`, () => rotateVendorCode(v.id, 'client'), `New Blue Tokai team code for ${v.name}.`)} />
+                  <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then((ok) => { if (ok) setInvite((x) => ({ ...x, [v.id]: '' })); }); }}>
                     <label style={labelStyle} htmlFor={`va-inv-${v.id}`}>Invite an owner</label>
                     <div style={{ display: 'flex', gap: 6 }}><input id={`va-inv-${v.id}`} type="email" placeholder="owner@vendor.com" style={inputStyle} value={invite[v.id] || ''} onChange={(e) => setInvite({ ...invite, [v.id]: e.target.value })} />
                       <Button type="submit" size="sm" loading={busy === `i-${v.id}`}>Invite</Button></div>
@@ -152,14 +161,14 @@ function ApprovalsPanel() {
     <Card style={{ padding: 18 }}>
       <Notice msg={msg} />
       <SectionHeader icon={Icon.check} title="People waiting to join a vendor workspace" count={state.data?.pending?.length} onRefresh={load} refreshing={state.refreshing}
-        description="Who decides depends on Settings → Admission. When vendor owners approve their own staff, those requests show here as read-only." />
+        description="Blue Tokai staff who joined with a Blue Tokai team code are always yours to approve. Vendor staff follow Settings → Admission: when owners approve their own staff, those requests show here as read-only." />
       {state.status === 'loading' && <Loading />}
       {state.status === 'error' && <ErrorState message={state.message} onRetry={load} />}
       {state.status === 'ready' && (state.data.pending?.length ? (
         <div style={{ display: 'grid', gap: 8 }}>
           {state.data.pending.map((u) => (
             <div key={u.id} style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', padding: '10px 12px', border: `1px solid ${T.line}`, borderRadius: 10 }}>
-              <div><b>{u.email}</b><div style={{ fontSize: 12, color: T.textMuted }}>{u.vendorName} · {u.vendorRole === 'owner' ? 'Owner' : 'Site staff'}</div></div>
+              <div><b>{u.email}</b><div style={{ fontSize: 12, color: T.textMuted }}>{u.vendorName} · {u.vendorRole === 'owner' ? 'Owner' : u.vendorRole === 'client_staff' ? 'Blue Tokai staff (joined with your code)' : 'Vendor site staff'}</div></div>
               {u.approver === 'admin'
                 ? <div style={{ display: 'flex', gap: 6 }}>
                     <Button size="sm" variant="success" loading={busy === u.id} onClick={() => decide(u, true)}>Approve</Button>
@@ -208,7 +217,7 @@ function SettingsPanel() {
         <SectionHeader icon={Icon.users} title="Admission" description="How new people get into a vendor workspace." />
         <div style={{ display: 'grid', gap: 10 }}>
           <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13 }}><input type="radio" name="adm" checked={s.admissionMode === 'owner_approves_staff'} onChange={() => setS({ ...s, admissionMode: 'owner_approves_staff' })} />
-            <span><b>Vendor owners approve their own staff.</b> You approve owners; each owner approves people who join with their company&#39;s staff code.</span></label>
+            <span><b>Vendor owners approve their own staff.</b> You approve owners and Blue Tokai staff; each owner approves people who join with their company&#39;s vendor team code.</span></label>
           <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 13 }}><input type="radio" name="adm" checked={s.admissionMode === 'admin_approves_all'} onChange={() => setS({ ...s, admissionMode: 'admin_approves_all' })} />
             <span><b>You approve everyone.</b> Every join request, owner or staff, comes to the Approvals list here.</span></label>
         </div>
@@ -218,9 +227,9 @@ function SettingsPanel() {
         <div style={grid(180)}>
           <label style={labelStyle} htmlFor="vs-cut">Daily update due by<input id="vs-cut" type="time" style={inputStyle} value={(s.updateCutoffLocal || '19:00').slice(0, 5)} onChange={set('updateCutoffLocal')} /></label>
           <label style={labelStyle} htmlFor="vs-tz">Time zone<input id="vs-tz" style={inputStyle} value={s.timezone || ''} onChange={set('timezone')} /></label>
-          <label style={labelStyle} htmlFor="vs-mall">Mall sites (days)<input id="vs-mall" type="number" min="5" max="365" style={inputStyle} value={s.mallDurationDays} onChange={set('mallDurationDays')} /></label>
-          <label style={labelStyle} htmlFor="vs-nonmall">Non-mall sites (days)<input id="vs-nonmall" type="number" min="5" max="365" style={inputStyle} value={s.nonMallDurationDays} onChange={set('nonMallDurationDays')} /></label>
         </div>
+        <p style={{ margin: '10px 0 0', fontSize: 12.5, color: T.textMuted }}>
+          Programme length: mall {s.mallDurationDays} days, non-mall {s.nonMallDurationDays} days. Change it with each plan in Templates.</p>
       </Card>
       <Card style={{ padding: 18 }}>
         <SectionHeader icon={Icon.panel} title="Portal branding" description="What vendors see in their portal." />
@@ -245,17 +254,19 @@ function SettingsPanel() {
 }
 
 // ── Templates ───────────────────────────────────────────────────────────────
-function PhaseEditor({ siteType, rows, onSaved }) {
+function PhaseEditor({ siteType, rows, duration, onSaved }) {
   const [list, setList] = React.useState(rows);
+  const [days, setDays] = React.useState(duration ?? '');
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState(null);
   React.useEffect(() => setList(rows), [rows]);
+  React.useEffect(() => setDays(duration ?? ''), [duration]);
   const total = list.reduce((a, p) => a + (Number(p.weight) || 0), 0);
   const upd = (i, k, v) => setList(list.map((p, j) => (j === i ? { ...p, [k]: v } : p)));
   const save = async () => {
     if (total !== 100) { setMsg({ tone: 'bad', text: `Weights add up to ${total}%. They must total 100%.` }); return; }
     setBusy(true); setMsg(null);
-    try { await saveVendorPhases(siteType, list); setMsg({ tone: 'ok', text: 'Phases saved. New calculations use them straight away.' }); onSaved(); }
+    try { await saveVendorPhases(siteType, list, days); setMsg({ tone: 'ok', text: 'Plan saved. New calculations use it straight away.' }); onSaved(); }
     catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not save phases.') }); }
     finally { setBusy(false); }
   };
@@ -263,8 +274,10 @@ function PhaseEditor({ siteType, rows, onSaved }) {
   return (
     <Card style={{ padding: 18 }}>
       <SectionHeader icon={Icon.layers} title={`Plan phases · ${siteType === 'mall' ? 'Mall' : 'Non-mall'}`}
-        description="Days are counted from the start date. Weights decide how much each phase counts toward overall progress." />
+        description="Days are counted from the start date. Weights decide how much each phase counts toward overall progress. A phase not at 100% after its end day shows as late." />
       <Notice msg={msg} />
+      <label style={{ ...labelStyle, maxWidth: 220, marginBottom: 10 }} htmlFor={`vt-days-${siteType}`}>Programme length (days)
+        <input id={`vt-days-${siteType}`} type="number" min="5" max="365" style={inputStyle} value={days} onChange={(e) => setDays(e.target.value)} /></label>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ borderCollapse: 'collapse', width: '100%', fontSize: 13 }}>
           <thead><tr>{['Phase', 'Start day', 'End day', 'Weight %', ''].map((h) => <th key={h} style={{ textAlign: 'left', padding: '6px 8px', fontSize: 11, color: T.textFaint }}>{h}</th>)}</tr></thead>
@@ -306,15 +319,19 @@ function ChecklistEditor({ items, onSaved }) {
       {list.map((it, i) => (it.kind !== kind ? null : (
         <div key={it.id || `n${i}`} style={{ display: 'flex', gap: 6 }}>
           <input aria-label="Checklist item" style={inputStyle} value={it.label} onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+          <select aria-label="Who sees this item" style={{ ...inputStyle, width: 190, flexShrink: 0 }} value={it.visibility || (kind === 'mobilisation_vendor' ? 'all' : 'client')}
+            onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, visibility: e.target.value } : x)))}>
+            {Object.entries(VISIBILITY_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+          </select>
           <Button size="sm" aria-label="Remove item" onClick={() => setList(list.filter((_, j) => j !== i))}><Icon.trash size={14} /></Button>
         </div>
       )))}
-      <div><Button size="sm" onClick={() => setList([...list, { id: null, kind, label: '', active: true }])}>Add item</Button></div>
+      <div><Button size="sm" onClick={() => setList([...list, { id: null, kind, label: '', active: true, visibility: kind === 'mobilisation_vendor' ? 'all' : 'client' }])}>Add item</Button></div>
     </div>
   );
   return (
     <Card style={{ padding: 18 }}>
-      <SectionHeader icon={Icon.check} title="Mobilisation checklists" description="Shown on every site's Initiation tab. Vendors tick their own list; your team ticks yours." />
+      <SectionHeader icon={Icon.check} title="Mobilisation checklists" description="Shown on every site's Initiation tab. Vendors tick their list; your staff tick yours. Choose who sees each item: everyone, only your team (and you), or only the vendor team (and you). You always see every item and its status." />
       <Notice msg={msg} />
       <div style={grid(280)}>{section('mobilisation_vendor', 'Vendor ticks')}{section('mobilisation_brand', 'Your team ticks')}</div>
       <div style={{ marginTop: 12 }}><Button size="sm" variant="solid" loading={busy} onClick={save}>Save checklists</Button></div>
@@ -325,12 +342,17 @@ function ChecklistEditor({ items, onSaved }) {
 function TemplatesPanel() {
   const [phases, loadPhases] = useLoad(getVendorPhases);
   const [lists, loadLists] = useLoad(getVendorChecklists);
+  const [settings, loadSettings] = useLoad(getVendorSettings);
   const bySite = (t) => (phases.data?.phases || []).filter((p) => p.siteType === t);
+  const days = (t) => settings.data?.settings?.[t === 'mall' ? 'mallDurationDays' : 'nonMallDurationDays'];
+  const saved = () => { loadPhases(); loadSettings(); };
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       {phases.status === 'loading' && <Card style={{ padding: 18 }}><Loading /></Card>}
       {phases.status === 'error' && <Card style={{ padding: 18 }}><ErrorState message={phases.message} onRetry={loadPhases} /></Card>}
-      {phases.status === 'ready' && <><PhaseEditor siteType="non_mall" rows={bySite('non_mall')} onSaved={loadPhases} /><PhaseEditor siteType="mall" rows={bySite('mall')} onSaved={loadPhases} /></>}
+      {phases.status === 'ready' && <>
+        <PhaseEditor siteType="non_mall" rows={bySite('non_mall')} duration={days('non_mall')} onSaved={saved} />
+        <PhaseEditor siteType="mall" rows={bySite('mall')} duration={days('mall')} onSaved={saved} /></>}
       {lists.status === 'loading' && <Card style={{ padding: 18 }}><Loading /></Card>}
       {lists.status === 'error' && <Card style={{ padding: 18 }}><ErrorState message={lists.message} onRetry={loadLists} /></Card>}
       {lists.status === 'ready' && <ChecklistEditor items={lists.data.items || []} onSaved={loadLists} />}
@@ -348,6 +370,9 @@ export default function VendorsTab() {
       </div>
       <SegmentedNav tabs={SUB_TABS} active={sub} onChange={setSub} />
       {sub === 'vendors' && <VendorsPanel />}
+      {sub === 'ongoing' && (
+        <div className="vp-root vp-embedded"><FitoutBoard /></div>
+      )}
       {sub === 'approvals' && <ApprovalsPanel />}
       {sub === 'settings' && <SettingsPanel />}
       {sub === 'templates' && <TemplatesPanel />}

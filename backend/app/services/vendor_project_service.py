@@ -1,13 +1,17 @@
-"""Vendor platform — fit-out projects (POs to a vendor) and daily updates.
+"""Vendor platform — fit-out projects (sites allocated to a vendor) and daily updates.
 
-Blue Tokai's Project team issues a PO to a vendor company; the vendor accepts
-it, fills in the initiation details and files a daily update with per-phase
-progress. Every progress, status and forecast figure is computed here from the
-tenant's plan template (app/domain/vendor_schedule.py), never in the browser.
+Blue Tokai's Project team allocates a site to a vendor company once the
+project start date is accepted; the vendor accepts it and fills in the
+initiation details; Blue Tokai staff assigned to the vendor (vendor_role
+'client_staff') file the daily update with per-phase progress. Every progress,
+status, delay and forecast figure is computed here from the tenant's plan
+template (app/domain/vendor_schedule.py), never in the browser.
 
-Vendor callers are scoped by the vendor_id app/core/deps.py read from
+Vendor-portal callers are scoped by the vendor_id app/core/deps.py read from
 vendor_users; a project of another vendor is a 404, never a 403, so its
-existence is not confirmed.
+existence is not confirmed. Their ``audience`` ('vendor' for the vendor team,
+'client' for Blue Tokai staff) decides which checklist items they see and what
+they may do.
 """
 from __future__ import annotations
 
@@ -18,21 +22,31 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db import models
 from app.db.session import transaction
 from app.domain.vendor_schedule import (
-    compute, is_past_cutoff, overall_pct, planned_fraction, planned_pct,
+    compute, elapsed_day, is_past_cutoff, overall_pct, phase_delays, planned_fraction, planned_pct,
 )
 from app.services import vendor_service
 from app.services.audit_service import write_audit_event
 
+BRANDS = ("BTC", "GOT")
+# Statuses in which a site is being worked and can fall behind.
+_WORKING = ("ontrack", "risk", "late")
+
 _PROJECT_COLUMNS = """
-    p.id, p.vendor_id, v.name AS vendor_name, p.site_id, p.ca_code, p.name, p.city, p.brand,
-    p.site_type, p.po_number, p.po_value, p.po_date, p.start_date, p.accepted_at, p.supervisor_name,
-    p.supervisor_phone, p.crew_size, p.delivery_plan, p.status, p.handed_over_on
+    p.id, p.vendor_id, v.name AS vendor_name, p.site_id, p.ca_code, p.name, p.city, p.brand, p.model,
+    p.site_type, p.po_number, p.po_value, p.budget_amount, p.po_date, p.start_date, p.accepted_at,
+    p.supervisor_name, p.supervisor_phone, p.crew_size, p.delivery_plan, p.status, p.handed_over_on
 """
+
+
+def audience_for(user: dict) -> str:
+    """'client' for Blue Tokai staff signed in to the vendor portal, else 'vendor'."""
+    return "client" if user.get("vendor_role") == "client_staff" else "vendor"
 
 
 def _now_local(settings: dict) -> datetime:
@@ -50,14 +64,28 @@ def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found.")
 
 
+def _unprocessable(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
+
+
+def _forbidden(detail: str) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
+
+
+def _num(v: Any) -> Optional[float]:
+    return float(v) if v is not None else None
+
+
 async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional[str] = None,
-                        project_id: Optional[str] = None) -> Sequence[Any]:
+                        project_id: Optional[str] = None, lock: bool = False) -> Sequence[Any]:
+    """The tenant's vendor projects. ``lock`` holds the rows until commit, so
+    moving a start date and filing a daily update can never overlap."""
     if project_id is not None:
         try:
             UUID(str(project_id))
         except ValueError:
             return []
-    # _PROJECT_COLUMNS is a module constant, never request data.
+    # _PROJECT_COLUMNS and the lock clause are constants, never request data.
     return (await session.execute(
         text(f"""
             SELECT {_PROJECT_COLUMNS}
@@ -66,6 +94,7 @@ async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional
                AND (CAST(:vid AS text) IS NULL OR CAST(p.vendor_id AS text) = CAST(:vid AS text))
                AND (CAST(:pid AS text) IS NULL OR CAST(p.id AS text) = CAST(:pid AS text))
              ORDER BY p.start_date DESC, p.created_at DESC
+             {"FOR UPDATE OF p" if lock else ""}
         """),  # skipcq: BAN-B608
         {"tid": tenant_id, "vid": vendor_id, "pid": project_id},
     )).mappings().all()
@@ -107,7 +136,8 @@ class _Ctx:
         self.past_cutoff = is_past_cutoff(now_local, settings["update_cutoff_local"])
 
 
-async def _ctx(session: AsyncSession, tenant_id) -> _Ctx:
+async def tenant_context(session: AsyncSession, tenant_id) -> _Ctx:
+    """Load a tenant's settings, phases and local time once for a request or a scan."""
     settings = await vendor_service.get_settings(session, tenant_id)
     rows = await vendor_service.get_phases(session, tenant_id)
     by_type = {
@@ -128,16 +158,42 @@ def _schedule(ctx: _Ctx, p: Any, ups: list[dict]):
     )
 
 
+def _delays(ctx: _Ctx, p: Any, ups: list[dict], phases, s) -> dict[str, int]:
+    """{phase key: days late} while the site is being worked; empty otherwise."""
+    if s.schedule_status not in _WORKING:
+        return {}
+    latest = ups[-1]["progress"] if ups else {}
+    elapsed = elapsed_day(today=ctx.today, start_date=p["start_date"], updated_today=s.updated_today)
+    return phase_delays(phases, latest, elapsed)
+
+
+def _flags(s, delays: dict[str, int]) -> list[str]:
+    """What makes a site need attention: a day without an update, a late phase."""
+    out = []
+    if s.schedule_status in _WORKING and s.missed_in_row >= 1:
+        out.append("update_missing")
+    if delays:
+        out.append("phase_delayed")
+    return out
+
+
 def _summary(ctx: _Ctx, p: Any, ups: list[dict]) -> dict:
-    _, _, s = _schedule(ctx, p, ups)
+    phases, _, s = _schedule(ctx, p, ups)
+    delays = _delays(ctx, p, ups, phases, s)
+    names = {ph.key: ph.name for ph in phases}
+    flags = _flags(s, delays)
     return {
         "id": str(p["id"]), "vendor_id": str(p["vendor_id"]), "vendor_name": p["vendor_name"],
-        "ca_code": p["ca_code"], "name": p["name"], "city": p["city"], "brand": p["brand"],
-        "site_type": p["site_type"], "po_number": p["po_number"], "po_value": float(p["po_value"]),
+        "site_id": str(p["site_id"]) if p["site_id"] else None,
+        "ca_code": p["ca_code"], "name": p["name"], "city": p["city"], "brand": p["brand"], "model": p["model"],
+        "site_type": p["site_type"], "po_number": p["po_number"], "po_value": _num(p["po_value"]),
+        "budget": _num(p["budget_amount"]),
         "start_date": p["start_date"], "status": p["status"], "schedule_status": s.schedule_status,
         "day": s.day, "duration": s.duration, "actual_pct": s.actual_pct, "planned_pct": s.planned_pct,
         "slip_days": s.slip_days, "target_date": s.target_date, "updated_today": s.updated_today,
         "missed": s.missed_in_row, "last_update": ups[-1]["report_date"] if ups else None,
+        "delayed_phases": [{"phase_key": k, "name": names.get(k, k), "days": d} for k, d in delays.items()],
+        "flags": flags, "attention": bool(flags),
     }
 
 
@@ -166,20 +222,24 @@ def _log_entries(ctx: _Ctx, p: Any, ups: list[dict], phases, duration: int) -> d
             "submitted_days": sum(1 for u in ups if u["day_no"] <= expected)}
 
 
-async def _checklist_for(session: AsyncSession, tenant_id, project_id) -> list[dict]:
+async def _checklist_for(session: AsyncSession, tenant_id, project_id, audience: str) -> list[dict]:
+    """The active checklist items this audience may see, with their ticks."""
     items = await vendor_service.get_checklist(session, tenant_id, active_only=True)
     ticks = (await session.execute(
         text("SELECT item_id, checked FROM vendor_project_checks WHERE project_id = CAST(:pid AS uuid)"),
         {"pid": str(project_id)},
     )).mappings().all()
     done = {str(t["item_id"]): bool(t["checked"]) for t in ticks}
-    return [{"item_id": it["id"], "kind": it["kind"], "label": it["label"], "checked": done.get(it["id"], False)} for it in items]
+    return [{"item_id": it["id"], "kind": it["kind"], "label": it["label"], "visibility": it.get("visibility") or "all",
+             "checked": done.get(it["id"], False)}
+            for it in items if vendor_service.visible_to(it, audience)]
 
 
-async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list[dict]) -> dict:
+async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list[dict], audience: str) -> dict:
     phases, duration, s = _schedule(ctx, p, ups)
     latest = ups[-1]["progress"] if ups else {}
     today_up = ups[-1] if ups and ups[-1]["report_date"] == ctx.today else None
+    delays = _delays(ctx, p, ups, phases, s)
     return {
         **_summary(ctx, p, ups),
         "po_date": p["po_date"], "accepted_at": p["accepted_at"], "accept_by": p["po_date"] + timedelta(days=2),
@@ -188,8 +248,9 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
         "crew_size": p["crew_size"], "delivery_plan": p["delivery_plan"],
         "phases": [{"phase_key": ph.key, "name": ph.name, "start_day": ph.start_day, "end_day": ph.end_day,
                     "weight": ph.weight, "planned_pct": round(planned_fraction(ph, s.ref_day) * 100, 2),
-                    "actual_pct": float(latest.get(ph.key, 0) or 0)} for ph in phases],
-        "checklist": await _checklist_for(session, tenant_id, p["id"]),
+                    "actual_pct": float(latest.get(ph.key, 0) or 0), "delay_days": delays.get(ph.key, 0)}
+                   for ph in phases],
+        "checklist": await _checklist_for(session, tenant_id, p["id"], audience),
         "curve": {
             "planned": [[d, round(planned_pct(phases, d), 2)] for d in range(duration + 1)],
             "actual": [[0, 0]] + [[u["day_no"], round(overall_pct(phases, u["progress"]), 2)] for u in ups if u["day_no"] <= duration],
@@ -199,30 +260,33 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
         "cutoff_local": ctx.settings["update_cutoff_local"].strftime("%H:%M"),
         "today": ({**today_up, "id": str(today_up["id"]), "project_id": str(today_up["project_id"])} if today_up else None),
         "last_progress": latest,
+        "audience": audience,
+        "can_submit_update": audience == "client",
     }
 
 
 # ── Blue Tokai side (Project module + business admin) ────────────────────────
 
 async def list_projects(session: AsyncSession, tenant_id: str | UUID) -> list[dict]:
-    """Every vendor project in the tenant, with live progress."""
-    ctx = await _ctx(session, tenant_id)
+    """Every vendor project in the tenant, with live progress and attention flags."""
+    ctx = await tenant_context(session, tenant_id)
     rows = await _project_rows(session, tenant_id)
     ups = await _updates_for(session, [r["id"] for r in rows])
     return [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
 
 
 async def project_detail_admin(session: AsyncSession, tenant_id: str | UUID, project_id: str) -> dict:
-    """One project for the Project team, with its daily-update log."""
+    """One project for the Project team and the business admin, with its log."""
     rows = await _project_rows(session, tenant_id, project_id=project_id)
     if not rows:
         raise _not_found()
     p = rows[0]
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, duration, _ = _schedule(ctx, p, ups)
-    out = await _detail(session, ctx, tenant_id, p, ups)
+    out = await _detail(session, ctx, tenant_id, p, ups, "admin")
     out["updates"] = [e for e in _log_entries(ctx, p, ups, phases, duration)["entries"] if not e["missed"]]
+    out["can_submit_update"] = False
     return out
 
 
@@ -230,157 +294,345 @@ def _date_or_422(value: Any, label: str) -> date:
     try:
         return date.fromisoformat(str(value)[:10])
     except (TypeError, ValueError):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"{label} must be a date.") from None
+        raise _unprocessable(f"{label} must be a date.") from None
+
+
+def _like(q: str) -> str:
+    """A user's search text as an ILIKE pattern, its own wildcards escaped."""
+    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+async def site_options(session: AsyncSession, tenant_id: str | UUID, *, q: str = "", scope: str = "pipeline") -> list[dict]:
+    """Sites to allocate to a vendor, searched by CA code, site name or city.
+
+    scope 'pipeline' is the Project module's pipeline (design GFC approved,
+    project not done, not launched); 'all' is every live site, including those
+    with no CA code yet. Each option carries what the form fills in: name,
+    city and model from BD, the approved GFC budget, and the project start date
+    with its acceptance state."""
+    q = (q or "").strip()[:80]
+    rows = (await session.execute(
+        text("""
+            SELECT s.id, s.code, s.ca_code, s.name, s.city, s.model,
+                   (s.design_status = 'approved' AND COALESCE(pr.project_status, s.project_status) <> 'done'
+                    AND NOT s.is_launched) AS in_pipeline,
+                   pr.initialization_date, pr.initialization_status,
+                   b.budget_total AS budget,
+                   (SELECT count(*) FROM vendor_projects vp
+                     WHERE vp.site_id = s.id AND vp.tenant_id = s.tenant_id AND vp.status = 'active') AS open_projects
+              FROM sites s
+              LEFT JOIN project_reviews pr ON pr.site_id = s.id AND pr.tenant_id = s.tenant_id
+              LEFT JOIN site_budgets b ON b.site_id = s.id AND b.tenant_id = s.tenant_id
+                                      AND b.phase = 'gfc' AND b.status = 'approved'
+             WHERE s.tenant_id = :tid AND s.archived_at IS NULL AND s.status NOT IN ('rejected', 'archived')
+               AND (:q = '' OR s.ca_code ILIKE :like OR s.name ILIKE :like OR s.city ILIKE :like OR s.code ILIKE :like)
+               AND (:scope = 'all' OR (s.design_status = 'approved'
+                    AND COALESCE(pr.project_status, s.project_status) <> 'done' AND NOT s.is_launched))
+             ORDER BY (s.ca_code IS NULL OR s.ca_code = ''), s.name
+             LIMIT 25
+        """),
+        {"tid": tenant_id, "q": q, "like": _like(q), "scope": "all" if scope == "all" else "pipeline"},
+    )).mappings().all()
+    return [{
+        "site_id": str(r["id"]), "code": r["code"], "ca_code": r["ca_code"] or None, "name": r["name"],
+        "city": r["city"], "model": r["model"], "in_pipeline": bool(r["in_pipeline"]),
+        "start_date": r["initialization_date"], "start_status": r["initialization_status"] or "pending",
+        "budget": _num(r["budget"]), "open_projects": int(r["open_projects"] or 0),
+    } for r in rows]
+
+
+def _start_not_accepted(state: Optional[str]) -> HTTPException:
+    if state == "proposed":
+        detail = "Accept the project start date first. A site is allocated only after its start date is accepted."
+    elif state == "rejected":
+        detail = "The project start date was rejected. Set the final date in the Project module first."
+    else:
+        detail = "This site has no project start date yet. Set and accept it in the Project module first."
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+
+async def _sync_project_start(session: AsyncSession, *, tenant_id, actor: dict, review: models.ProjectReview,
+                              start: date, why: str) -> None:
+    """Move the Project module's accepted start date to `start`. Written
+    through the ORM so the NSO capture hook sees it (project_start)."""
+    if review.initialization_date == start:
+        return
+    before = review.initialization_date
+    review.initialization_date = start
+    await session.flush()
+    await write_audit_event(
+        session, tenant_id=tenant_id, site_id=review.site_id, actor_id=actor["sub"], actor_name=actor.get("name"),
+        action="project_initialization_changed", entity_type="project_review", entity_id=review.site_id,
+        from_value=str(before) if before else None, to_value=str(start), detail=why,
+    )
+
+
+async def _lock_review(session: AsyncSession, tenant_id, site_id) -> Optional[models.ProjectReview]:
+    return (await session.execute(
+        select(models.ProjectReview)
+        .where(models.ProjectReview.site_id == site_id, models.ProjectReview.tenant_id == tenant_id)
+        .with_for_update()
+    )).scalar_one_or_none()
 
 
 async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
-    """Issue a PO to an active vendor company."""
+    """Allocate a site to an active vendor company (issue the PO).
+
+    The site comes from BD (name, city, model, CA code); the budget is the
+    site's approved GFC budget; the start date is the accepted project start
+    date. A different start date entered here moves the project start date too.
+    """
     vendor = await vendor_service.fetch_vendor(session, tenant_id, body.get("vendor_id"))
     if vendor["status"] != "active":
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Pick an active vendor.")
-    name = vendor_service.clean_text(body.get("name"), 160)
-    city = vendor_service.clean_text(body.get("city"), 80)
-    po_number = vendor_service.clean_text(body.get("po_number"), 60)
+        raise _unprocessable("Pick an active vendor.")
+    site_id = body.get("site_id")
     try:
-        po_value = float(body.get("po_value") or 0)
+        site_uuid = UUID(str(site_id))
     except (TypeError, ValueError):
-        po_value = 0
-    if not (name and city and po_number) or po_value <= 0:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                            detail="Site name, city, PO number and a PO value above zero are required.")
-    po_date = _date_or_422(body.get("po_date"), "PO date")
-    start = _date_or_422(body.get("start_date"), "Start date")
-    if start < po_date:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The start date cannot be before the PO date.")
+        raise _unprocessable("Pick the site from the search.") from None
+    site = (await session.execute(
+        text("""
+            SELECT id, ca_code, name, city, model FROM sites
+             WHERE id = :sid AND tenant_id = :tid AND archived_at IS NULL AND status NOT IN ('rejected', 'archived')
+               FOR UPDATE
+        """),
+        {"sid": site_uuid, "tid": tenant_id},
+    )).mappings().first()
+    if not site:
+        raise _unprocessable("That site cannot be allocated. It is not in this workspace, or it was rejected or archived.")
+    brand = body.get("brand") or None
+    if brand is not None and brand not in BRANDS:
+        raise _unprocessable("Choose BTC or GOT as the brand.")
     site_type = body.get("site_type") if body.get("site_type") in vendor_service.SITE_TYPES else "non_mall"
-    site_id = body.get("site_id") or None
-    if site_id:
-        exists = (await session.execute(
-            text("SELECT 1 FROM sites WHERE id = CAST(:sid AS uuid) AND tenant_id = :tid"), {"sid": str(site_id), "tid": tenant_id},
-        )).first()
-        if not exists:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="That Matrix site is not in this workspace.")
     project_id = uuid.uuid4()
     async with transaction(session):
+        review = await _lock_review(session, tenant_id, site_uuid)
+        if review is None or review.initialization_status != "approved" or review.initialization_date is None:
+            raise _start_not_accepted(review.initialization_status if review else None)
+        start = _date_or_422(body.get("start_date"), "Start date") if body.get("start_date") else review.initialization_date
+        busy = (await session.execute(
+            text("SELECT 1 FROM vendor_projects WHERE site_id = :sid AND tenant_id = :tid AND status = 'active'"),
+            {"sid": site_uuid, "tid": tenant_id},
+        )).first()
+        if busy:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already allocated to a vendor.")
+        budget = (await session.execute(
+            text("""
+                SELECT budget_total FROM site_budgets
+                 WHERE site_id = :sid AND tenant_id = :tid AND phase = 'gfc' AND status = 'approved'
+            """),
+            {"sid": site_uuid, "tid": tenant_id},
+        )).scalar()
+        await _sync_project_start(session, tenant_id=tenant_id, actor=actor, review=review, start=start,
+                                  why=f"changed while allocating the site to {vendor['name']}")
         await session.execute(
             text("""
-                INSERT INTO vendor_projects (id, tenant_id, vendor_id, site_id, ca_code, name, city, brand, site_type,
-                    po_number, po_value, po_date, start_date, created_by)
-                VALUES (:id, :tid, CAST(:vid AS uuid), CAST(:sid AS uuid), :ca, :name, :city, :brand, :st,
-                    :po, :val, :pod, :start, :uid)
+                INSERT INTO vendor_projects (id, tenant_id, vendor_id, site_id, ca_code, name, city, brand, model,
+                    site_type, budget_amount, po_date, start_date, created_by)
+                VALUES (:id, :tid, CAST(:vid AS uuid), :sid, :ca, :name, :city, :brand, :model,
+                    :st, :budget, :pod, :start, :uid)
             """),
-            {"id": project_id, "tid": tenant_id, "vid": str(vendor["id"]), "sid": str(site_id) if site_id else None,
-             "ca": vendor_service.clean_text(body.get("ca_code"), 40), "name": name, "city": city,
-             "brand": vendor_service.clean_text(body.get("brand"), 80), "st": site_type, "po": po_number,
-             "val": po_value, "pod": po_date, "start": start, "uid": actor["sub"]},
+            {"id": project_id, "tid": tenant_id, "vid": str(vendor["id"]), "sid": site_uuid,
+             "ca": site["ca_code"] or None, "name": site["name"], "city": site["city"], "brand": brand,
+             "model": site["model"], "st": site_type, "budget": budget, "pod": date.today(), "start": start,
+             "uid": actor["sub"]},
         )
         await write_audit_event(
-            session, tenant_id=tenant_id, site_id=site_id, actor_id=actor["sub"], actor_name=actor.get("name"),
+            session, tenant_id=tenant_id, site_id=site_uuid, actor_id=actor["sub"], actor_name=actor.get("name"),
             action="vendor_po_issued", entity_type="vendor_project", entity_id=project_id,
-            detail=f"{po_number} to {vendor['name']}",
+            detail=f"{site['name']} to {vendor['name']} starting {start.isoformat()}",
         )
     return {"id": str(project_id)}
 
 
+async def change_start_date(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, start_date: Any) -> dict:
+    """Move an allocated site's start date, and the project start date with it.
+    Only before the first daily update, so day numbers already on record never shift."""
+    rows = await _project_rows(session, tenant_id, project_id=project_id, lock=True)
+    if not rows:
+        raise _not_found()
+    p = rows[0]
+    if p["status"] != "active":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is no longer open.")
+    start = _date_or_422(start_date, "Start date")
+    async with transaction(session):
+        has_updates = (await session.execute(
+            text("SELECT 1 FROM vendor_daily_updates WHERE project_id = :pid LIMIT 1"), {"pid": p["id"]},
+        )).first()
+        if has_updates:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail="Daily updates have started, so the start date can no longer move.")
+        await session.execute(
+            text("UPDATE vendor_projects SET start_date = :s, updated_at = now() WHERE id = :pid AND tenant_id = :tid"),
+            {"s": start, "pid": p["id"], "tid": tenant_id},
+        )
+        if p["site_id"]:
+            review = await _lock_review(session, tenant_id, p["site_id"])
+            if review is not None:
+                await _sync_project_start(session, tenant_id=tenant_id, actor=actor, review=review, start=start,
+                                          why="changed on the vendor fit-out site")
+        await write_audit_event(
+            session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
+            action="vendor_start_changed", entity_type="vendor_project", entity_id=p["id"],
+            from_value=str(p["start_date"]), to_value=str(start),
+        )
+    return await project_detail_admin(session, tenant_id, project_id)
+
+
 # ── Vendor portal ────────────────────────────────────────────────────────────
 
-def _home_alert(p: dict, *, past_cutoff: bool, cutoff: str) -> Optional[dict]:
-    """The one to-do a site shows on the vendor home, if any."""
-    label = f"{p['ca_code'] or ''} {p['name']}".strip()
-    if p["schedule_status"] == "po":
-        return {"kind": "po", "project_id": p["id"], "tone": "warn", "tab": "init", "action": "Open",
-                "title": f"New PO {p['po_number']}:", "text": f"{label}. Accept it and confirm the start date."}
-    if p["status"] != "active" or p["day"] < 1 or p["updated_today"]:
-        return None
+def _label(p: dict) -> str:
+    return f"{p['ca_code'] or ''} {p['name']}".strip()
+
+
+def _days(n: int) -> str:
+    return f"{n} day{'' if n == 1 else 's'}"
+
+
+def _delay_alert(p: dict) -> dict:
+    worst = max(p["delayed_phases"], key=lambda d: d["days"])
+    more = len(p["delayed_phases"]) - 1
+    rest = f" (+{more} more phase{'' if more == 1 else 's'})" if more else ""
+    return {"kind": "delay", "project_id": p["id"], "tone": "bad", "tab": None, "action": "Open",
+            "title": "Behind schedule:",
+            "text": f"{_label(p)}. {worst['name']} is {_days(worst['days'])} past its end day{rest}."}
+
+
+def _update_alert(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> Optional[dict]:
+    """Blue Tokai staff are told to file today's update; the vendor team only
+    hears about days that were missed."""
     missed = p["missed"]
-    tail = f" {missed} day{'s' if missed > 1 else ''} missed in a row." if missed else ""
-    due = "overdue" if past_cutoff else f"due by {cutoff}"
-    return {"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
-            "action": "Update now", "title": f"Daily update {due}:", "text": f"{label}.{tail}"}
+    if audience == "client" and not p["updated_today"]:
+        tail = f" {_days(missed)} missed in a row." if missed else ""
+        due = "overdue" if past_cutoff else f"due by {cutoff}"
+        return {"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
+                "action": "Update now", "title": f"Daily update {due}:", "text": f"{_label(p)}.{tail}"}
+    if audience == "vendor" and missed:
+        return {"kind": "update", "project_id": p["id"], "tone": "warn", "tab": "update", "action": "Open",
+                "title": "No daily update:", "text": f"{_label(p)}. {_days(missed)} without an update from the client's team."}
+    return None
+
+
+def _home_alerts(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> list[dict]:
+    """The to-dos and warnings a site shows on the portal home."""
+    if p["schedule_status"] == "po":
+        if audience != "vendor":
+            return []
+        return [{"kind": "po", "project_id": p["id"], "tone": "warn", "tab": "init", "action": "Open",
+                 "title": "New site allocated:", "text": f"{_label(p)}. Accept it to confirm you will start on the agreed date."}]
+    if p["status"] != "active" or p["day"] < 1:
+        return []
+    out = [_delay_alert(p)] if p["delayed_phases"] else []
+    update = _update_alert(p, audience=audience, past_cutoff=past_cutoff, cutoff=cutoff)
+    return [*out, update] if update else out
 
 
 def _home_kpis(projects: list[dict], alerts: list[dict]) -> dict:
-    """The four counters at the top of the vendor home."""
+    """The four counters at the top of the portal home."""
     return {
         "active_sites": sum(1 for p in projects if p["status"] == "active" and p["schedule_status"] != "po"),
         "updates_due": sum(1 for a in alerts if a["kind"] == "update"),
         "pos_to_accept": sum(1 for p in projects if p["schedule_status"] == "po"),
-        "late_sites": sum(1 for p in projects if p["schedule_status"] == "late"),
+        "late_sites": sum(1 for p in projects if p["schedule_status"] == "late" or p["delayed_phases"]),
     }
 
 
-async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str) -> dict:
+async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, audience: str = "vendor") -> dict:
     """KPIs, today's to-dos and the vendor's allocated sites."""
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     rows = await _project_rows(session, tenant_id, vendor_id=vendor_id)
     ups = await _updates_for(session, [r["id"] for r in rows])
     projects = [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
     cutoff = ctx.settings["update_cutoff_local"].strftime("%H:%M")
-    alerts = [a for a in (_home_alert(p, past_cutoff=ctx.past_cutoff, cutoff=cutoff) for p in projects) if a]
-    return {"kpis": _home_kpis(projects, alerts), "alerts": alerts, "projects": projects}
+    alerts = [a for p in projects for a in _home_alerts(p, audience=audience, past_cutoff=ctx.past_cutoff, cutoff=cutoff)]
+    return {"kpis": _home_kpis(projects, alerts), "alerts": alerts, "projects": projects, "audience": audience}
 
 
-async def _vendor_project(session: AsyncSession, tenant_id, vendor_id: str, project_id: str) -> Any:
-    rows = await _project_rows(session, tenant_id, vendor_id=vendor_id, project_id=project_id)
+async def _vendor_project(session: AsyncSession, tenant_id, vendor_id: str, project_id: str, *, lock: bool = False) -> Any:
+    rows = await _project_rows(session, tenant_id, vendor_id=vendor_id, project_id=project_id, lock=lock)
     if not rows:
         raise _not_found()
     return rows[0]
 
 
-async def vendor_project_detail(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, project_id: str) -> dict:
+async def vendor_project_detail(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, project_id: str,
+                                audience: str = "vendor") -> dict:
     """One of the vendor's own sites."""
     p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
-    return await _detail(session, ctx, tenant_id, p, ups)
+    return await _detail(session, ctx, tenant_id, p, ups, audience)
 
 
 async def vendor_update_log(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, project_id: str) -> dict:
     """The daily-update log, including days with no update."""
     p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, duration, _ = _schedule(ctx, p, ups)
     return _log_entries(ctx, p, ups, phases, duration)
 
 
-async def accept_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, start_date: Any) -> dict:
-    """Vendor accepts the PO and confirms the start date (not before the PO date)."""
+async def accept_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str) -> dict:
+    """The vendor team accepts the allocation. The start date is the accepted
+    project start date set by the client; the vendor does not change it."""
+    if audience_for(actor) != "vendor":
+        raise _forbidden("The vendor accepts the site.")
     p = await _vendor_project(session, tenant_id, vendor_id, project_id)
     if p["accepted_at"] is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This PO is already accepted.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already accepted.")
     if p["status"] != "active":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This PO is no longer open.")
-    start = _date_or_422(start_date, "Start date")
-    if start < p["po_date"]:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="The start date cannot be before the PO date.")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is no longer open.")
     async with transaction(session):
         res = await session.execute(
             text("""
-                UPDATE vendor_projects SET start_date = :start, accepted_at = now(), accepted_by = :uid, updated_at = now()
+                UPDATE vendor_projects SET accepted_at = now(), accepted_by = :uid, updated_at = now()
                  WHERE id = CAST(:pid AS uuid) AND tenant_id = :tid AND accepted_at IS NULL
             """),
-            {"start": start, "uid": actor["sub"], "pid": str(p["id"]), "tid": tenant_id},
+            {"uid": actor["sub"], "pid": str(p["id"]), "tid": tenant_id},
         )
         if getattr(res, "rowcount", 0) == 0:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This PO is already accepted.")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already accepted.")
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
-            action="vendor_po_accepted", entity_type="vendor_project", entity_id=p["id"], detail=f"start={start.isoformat()}",
+            action="vendor_po_accepted", entity_type="vendor_project", entity_id=p["id"],
+            detail=f"start={p['start_date'].isoformat()}",
         )
     return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id)
 
 
+async def _save_ticks(session: AsyncSession, *, project_id, checks: dict, allowed: set[str], actor_id) -> None:
+    for item_id, checked in (checks or {}).items():
+        if str(item_id) not in allowed:
+            continue
+        await session.execute(
+            text("""
+                INSERT INTO vendor_project_checks (project_id, item_id, checked, checked_by, checked_at)
+                VALUES (CAST(:pid AS uuid), CAST(:iid AS uuid), :c, :uid, now())
+                ON CONFLICT (project_id, item_id) DO UPDATE SET checked = EXCLUDED.checked,
+                    checked_by = EXCLUDED.checked_by, checked_at = now()
+            """),
+            {"pid": str(project_id), "iid": str(item_id), "c": bool(checked), "uid": actor_id},
+        )
+
+
+async def _tickable(session: AsyncSession, tenant_id, kind: str, audience: str) -> set[str]:
+    """Ids of active items of `kind` the audience can see (and so may tick)."""
+    return {it["id"] for it in await vendor_service.get_checklist(session, tenant_id, active_only=True)
+            if it["kind"] == kind and vendor_service.visible_to(it, audience)}
+
+
 async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, body: dict) -> dict:
     """People on site, delivery plan and the VENDOR half of the mobilisation
-    checklist. Brand-side items are ignored here — the vendor cannot tick them."""
+    checklist (vendor team only). Blue Tokai items are ignored here."""
+    if audience_for(actor) != "vendor":
+        raise _forbidden("The vendor fills in the initiation details.")
     p = await _vendor_project(session, tenant_id, vendor_id, project_id)
     try:
         crew = max(1, min(500, int(body.get("crew_size") or 1)))
     except (TypeError, ValueError):
         crew = p["crew_size"] or 1
-    vendor_items = {it["id"] for it in await vendor_service.get_checklist(session, tenant_id, active_only=True)
-                    if it["kind"] == "mobilisation_vendor"}
+    allowed = await _tickable(session, tenant_id, "mobilisation_vendor", "vendor")
     async with transaction(session):
         await session.execute(
             text("""
@@ -393,34 +645,45 @@ async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor
              "crew": crew, "dp": vendor_service.clean_text(body.get("delivery_plan"), 4000),
              "pid": str(p["id"]), "tid": tenant_id},
         )
-        for item_id, checked in (body.get("checks") or {}).items():
-            if str(item_id) not in vendor_items:
-                continue
-            await session.execute(
-                text("""
-                    INSERT INTO vendor_project_checks (project_id, item_id, checked, checked_by, checked_at)
-                    VALUES (CAST(:pid AS uuid), CAST(:iid AS uuid), :c, :uid, now())
-                    ON CONFLICT (project_id, item_id) DO UPDATE SET checked = EXCLUDED.checked,
-                        checked_by = EXCLUDED.checked_by, checked_at = now()
-                """),
-                {"pid": str(p["id"]), "iid": str(item_id), "c": bool(checked), "uid": actor["sub"]},
-            )
+        await _save_ticks(session, project_id=p["id"], checks=body.get("checks") or {}, allowed=allowed, actor_id=actor["sub"])
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
             action="vendor_initiation_saved", entity_type="vendor_project", entity_id=p["id"],
         )
-    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id)
+    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id,
+                                       audience="vendor")
+
+
+async def save_brand_checks(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, checks: dict) -> dict:
+    """Blue Tokai staff tick Blue Tokai's half of the mobilisation checklist."""
+    if audience_for(actor) != "client":
+        raise _forbidden("Only the client's team ticks these items.")
+    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
+    allowed = await _tickable(session, tenant_id, "mobilisation_brand", "client")
+    async with transaction(session):
+        await _save_ticks(session, project_id=p["id"], checks=checks, allowed=allowed, actor_id=actor["sub"])
+        await write_audit_event(
+            session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
+            action="vendor_brand_checks_saved", entity_type="vendor_project", entity_id=p["id"],
+        )
+    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id,
+                                       audience="client")
 
 
 async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, body: dict) -> dict:
-    """Create or edit TODAY's update (no backfill). Progress is cumulative %
+    """Create or edit TODAY's update (no backfill). Filed by Blue Tokai staff
+    assigned to the vendor, never by the vendor team. Progress is cumulative %
     per phase, clamped to 0..100; phases not sent keep their last value."""
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    ctx = await _ctx(session, tenant_id)
+    if audience_for(actor) != "client":
+        raise _forbidden("The client's site team files the daily update.")
+    # Locked: the day number below comes from the start date, which must not
+    # move (change_start_date) before this update is saved.
+    p = await _vendor_project(session, tenant_id, vendor_id, project_id, lock=True)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, _, s = _schedule(ctx, p, ups)
     if not (p["accepted_at"] is not None and s.day >= 1 and p["status"] == "active"):
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Daily updates are not open for this site.")
+        raise _unprocessable("Daily updates are not open for this site.")
     sent = body.get("progress") or {}
     last = ups[-1]["progress"] if ups else {}
     progress = {}
@@ -470,4 +733,5 @@ async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: d
             action="vendor_daily_update", entity_type="vendor_project", entity_id=p["id"],
             detail=f"day={s.day} overall={round(overall_pct(phases, progress), 1)}",
         )
-    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id)
+    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id,
+                                       audience="client")

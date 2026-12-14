@@ -576,7 +576,7 @@ async def signup_executive(
     "/signup/vendor",
     status_code=status.HTTP_202_ACCEPTED,
     dependencies=[Depends(rate_limit(times=5, seconds=300))],
-    summary="Public: request access to a workspace's vendor platform with a vendor staff code",
+    summary="Public: request access to a workspace's vendor platform with a vendor join code",
     responses={
         202: {"description": "Pending — the vendor owner or the business admin approves"},
         404: {"description": "Unknown workspace, or a staff code that is not live in it"},
@@ -584,7 +584,7 @@ async def signup_executive(
     },
 )
 async def signup_vendor(payload: VendorSignupIn, db: DbDep) -> SignupAcceptedOut:
-    """Queue a vendor site-staff account for approval.
+    """Queue a vendor-platform account (vendor site staff or Blue Tokai staff) for approval.
 
     Same pending-user shape as the other signups (inactive users row + notes
     marker), plus a vendor_users link written in the same commit. The staff
@@ -599,22 +599,35 @@ async def signup_vendor(payload: VendorSignupIn, db: DbDep) -> SignupAcceptedOut
     if code_row is None or code_row["vendor_status"] != "active":
         raise invalid
     tenant_id, vendor_id = tenant["id"], code_row["vendor_id"]
-    existing = await get_user_by_tenant_email(db, tenant_id, payload.email, columns="id, is_active, role")
+    # The code's kind decides who the person is and so who approves them: the
+    # vendor team's code → vendor site staff (the owner approves); the Blue
+    # Tokai team's code → client staff (the business admin approves).
+    vendor_role = "client_staff" if code_row.get("kind") == "client" else "site_supervisor"
+    notes = f"pending_vendor:{vendor_id}|vendor_role:{vendor_role}"
+    existing = await get_user_by_tenant_email(db, tenant_id, payload.email, columns="id, is_active, role, notes")
     if existing:
         if existing["is_active"] or existing["role"] != "vendor":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="That email already has an account in this workspace.",
             )
+        # Waiting on a different team's code: say so, rather than answer "pending"
+        # and leave them with the wrong approver. Never re-route it from this
+        # public endpoint; a rejection clears the request and they can rejoin.
+        if existing["notes"] != notes:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You already asked to join with another team's code. Ask that team to reject the request, then join again.",
+            )
         return SignupAcceptedOut(message="Signup already pending approval.", user_id=str(existing["id"]))
     new_id = uuid.uuid4()
     await auth_repo.insert_pending_signup(
         db, user_id=new_id, tenant_id=tenant_id, role="vendor",
         email=payload.email, name=payload.email.split("@")[0],
-        notes=f"pending_vendor:{vendor_id}|vendor_role:site_supervisor",
+        notes=notes,
     )
     await auth_repo.insert_vendor_link(
-        db, user_id=new_id, tenant_id=tenant_id, vendor_id=vendor_id, vendor_role="site_supervisor",
+        db, user_id=new_id, tenant_id=tenant_id, vendor_id=vendor_id, vendor_role=vendor_role,
     )
     await db.commit()
     logger.info("signup: queued vendor tenant_id=%s vendor_id=%s", tenant_id, vendor_id)

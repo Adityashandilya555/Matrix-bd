@@ -60,7 +60,11 @@ function PortalShell({ onLogout }) {
   const data = me.status === 'ready' ? me.data : null;
   const ctx = React.useMemo(() => (data ? {
     user: data.user, vendor: data.vendor, brand: data.brand,
-    isOwner: data.user?.vendorRole === 'owner', reloadMe: load,
+    isOwner: data.user?.vendorRole === 'owner',
+    // Blue Tokai staff assigned to this vendor: they file the daily update and
+    // tick the client's checklist; the vendor team accepts and mobilises.
+    isClient: data.user?.vendorRole === 'client_staff',
+    reloadMe: load,
   } : null), [data, load]);
 
   if (me.status === 'loading') return <div className="vp-center vp-muted">Loading your workspace…</div>;
@@ -75,7 +79,7 @@ function PortalShell({ onLogout }) {
     );
   }
 
-  const { user, vendor, brand, isOwner } = ctx;
+  const { user, vendor, brand, isOwner, isClient } = ctx;
   const title = brand?.portalTitle || 'Fit-out portal';
   const accent = safeAccent(brand?.accentColor);
 
@@ -95,7 +99,7 @@ function PortalShell({ onLogout }) {
             {isOwner && <NavLink to="/vendor/staff">Team</NavLink>}
           </nav>
           <div className="vp-who">
-            <span><b>{vendor?.name}</b> · {user?.name || user?.email}</span>
+            <span><b>{vendor?.name}</b> · {user?.name || user?.email}{isClient ? ` · ${brand?.tenantName || 'Client'} team` : ''}</span>
             <button type="button" className="vp-btn sm" onClick={onLogout}>Sign out</button>
           </div>
         </div></header>

@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
 from app.core.deps import DbDep
 from app.core.uploads import read_upload_capped
 from app.domain.schemas.vendor import (
-    ChecklistIn, OwnerInviteIn, PhasesIn, ProjectCreateIn, VendorCreateIn, VendorSettingsIn, VendorUpdateIn,
+    ChecklistIn, OwnerInviteIn, PhasesIn, ProjectCreateIn, StartDateIn, VendorCreateIn, VendorSettingsIn,
+    VendorUpdateIn,
 )
 from app.rbac.guards import require_module, require_role
 from app.rbac.roles import Role
@@ -68,12 +69,12 @@ async def get_phases(user: BusinessAdmin, db: DbDep) -> dict:
 
 @router.put("/templates/phases")
 async def put_phases(body: PhasesIn, user: BusinessAdmin, db: DbDep) -> dict:
-    """Replace one site type's plan."""
+    """Replace one site type's plan (and, when given, its programme length)."""
     rows = await svc.save_phases(
         db, tenant_id=user["tenant_id"], actor=user, site_type=body.site_type,
-        phases=[p.model_dump() for p in body.phases],
+        phases=[p.model_dump() for p in body.phases], duration_days=body.duration_days,
     )
-    return {"phases": rows}
+    return {"phases": rows, "settings": await svc.settings_out(await svc.get_settings(db, user["tenant_id"]))}
 
 
 @router.get("/templates/checklists")
@@ -109,7 +110,7 @@ async def update_vendor(vendor_id: str, body: VendorUpdateIn, user: BusinessAdmi
 
 @router.post("/vendors/{vendor_id}/codes/{kind}/rotate")
 async def rotate_code(vendor_id: str, kind: str, user: BusinessAdmin, db: DbDep) -> dict:
-    """Rotate a vendor's staff code (the only code kind; vendors sign in with the workspace code)."""
+    """Rotate (or create) a vendor's join code: 'staff' (the vendor team's) or 'client' (the Blue Tokai team's)."""
     return await svc.rotate_code(db, tenant_id=user["tenant_id"], actor=user, vendor_id=vendor_id, kind=kind)
 
 
@@ -143,11 +144,28 @@ async def list_projects(user: ProjectTeam, _m: InProjectModule, db: DbDep) -> di
     return {"projects": await projects.list_projects(db, user["tenant_id"])}
 
 
+@router.get("/site-options")
+async def site_options(
+    user: ProjectTeam, _m: InProjectModule, db: DbDep,
+    q: str = Query("", max_length=80), scope: str = Query("pipeline", pattern="^(pipeline|all)$"),
+) -> dict:
+    """Sites to allocate, searched by CA code, name or city: the Project pipeline or all sites."""
+    return {"sites": await projects.site_options(db, user["tenant_id"], q=q, scope=scope)}
+
+
 @router.post("/projects")
 async def create_project(body: ProjectCreateIn, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
-    """Issue a PO to a vendor company (project supervisor or business admin)."""
+    """Allocate a site to a vendor company (project supervisor or business admin).
+    Refused until the site's project start date is accepted."""
     await projects.create_project(db, tenant_id=user["tenant_id"], actor=user, body=body.model_dump())
     return {"projects": await projects.list_projects(db, user["tenant_id"])}
+
+
+@router.patch("/projects/{project_id}/start-date")
+async def change_start(project_id: str, body: StartDateIn, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
+    """Move an allocated site's start date; the project start date moves with it."""
+    return await projects.change_start_date(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id,
+                                            start_date=body.start_date)
 
 
 @router.get("/projects/{project_id}")

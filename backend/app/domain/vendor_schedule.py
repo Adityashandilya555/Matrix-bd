@@ -194,6 +194,17 @@ DEFAULT_NON_MALL_PHASES: tuple[Phase, ...] = (
     Phase("mep", "MEP final & equipment", 35, 41, 12),
     Phase("hnd", "Snags & handover", 42, 45, 8),
 )
+# Mall sites run 70 days (docs/15-vendor-platform/fitout-v2-plan.md §3).
+DEFAULT_MALL_PHASES: tuple[Phase, ...] = (
+    Phase("mob", "Mobilisation & marking", 1, 4, 5),
+    Phase("civ", "Civil & MEP first fix", 5, 20, 25),
+    Phase("flr", "Ceiling & flooring", 20, 35, 20),
+    Phase("car", "Carpentry & finishes", 35, 55, 30),
+    Phase("mep", "MEP final & equipment", 55, 63, 12),
+    Phase("hnd", "Snags & handover", 63, 70, 8),
+)
+DEFAULT_NON_MALL_DAYS = 45
+DEFAULT_MALL_DAYS = 70
 DEFAULT_CHECKLIST: tuple[tuple[str, str], ...] = (
     ("mobilisation_vendor", "Approved design, BOQ and spec sheets received"),
     ("mobilisation_vendor", "Samples from the approved make list submitted"),
@@ -204,6 +215,24 @@ DEFAULT_CHECKLIST: tuple[tuple[str, str], ...] = (
     ("mobilisation_brand", "Site handed over with landlord permissions in place"),
     ("mobilisation_brand", "Named project manager assigned"),
 )
+
+
+def elapsed_day(*, today: date, start_date: date, updated_today: bool) -> int:
+    """Days of work that should be reflected in the latest update: today once
+    today's update is in, otherwise up to yesterday. Not capped at the
+    programme length, so a phase delay keeps growing past the target."""
+    day = (today - start_date).days + 1
+    return max(0, day if updated_today else day - 1)
+
+
+def phase_delays(phases: Sequence[Phase], progress: Mapping[str, float], elapsed: int) -> dict[str, int]:
+    """{phase key: days late} for every phase past its end day and not at 100%."""
+    out: dict[str, int] = {}
+    for p in phases:
+        late = elapsed - p.end_day
+        if late > 0 and float(progress.get(p.key, 0) or 0) < 100:
+            out[p.key] = late
+    return out
 
 
 def validate_phases(phases: Sequence[Phase], duration: int) -> Optional[str]:

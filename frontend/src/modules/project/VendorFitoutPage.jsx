@@ -1,135 +1,209 @@
 // skipcq: JS-0833
 // Project module → Vendor fit-out. The Blue Tokai team's side of the vendor
 // platform, inside the normal Matrix shell: every site allocated to a fit-out
-// vendor, its live progress from the vendor's daily updates, and (supervisors)
-// issuing a new PO to a vendor company.
+// vendor with its live progress and delays, and (supervisors) allocating a site
+// to a vendor company.
+//
+// Allocating: pick the site from a search over the Project pipeline or all
+// sites (CA code, name, city); name, city and model come from BD, the budget is
+// the approved GFC budget, and the start date is the accepted project start
+// date. A site whose start date is not accepted cannot be allocated: the form
+// offers to accept it first. Changing the date here moves the project start
+// date in the Project module too.
 import React from 'react';
 import { useSession } from '../../state/SessionContext.jsx';
-import {
-  createVendorProject, getVendorProjectAdmin, listVendorProjects, listVendors,
-} from '../../services/api/vendorAdminApi.js';
-import ProgressCurve from '../vendor-portal/ProgressCurve.jsx';
-import { STATUS_LABEL, STATUS_TONE, fmtDate, fmtDateTime, inr, lakh, slipText } from '../vendor-portal/format.js';
+import { createVendorProject, listSiteOptions, listVendors } from '../../services/api/vendorAdminApi.js';
+import { respondInitialization } from '../../services/api/projectApi.js';
+import FitoutBoard from '../vendor-portal/FitoutBoard.jsx';
+import { fmtDate, inr } from '../vendor-portal/format.js';
 import '../vendor-portal/vendor-portal.css';
 
 const errText = (err, fallback) => err?.detail || err?.message || fallback;
-const today = () => new Date().toISOString().slice(0, 10);
-const EMPTY_PO = { vendorId: '', caCode: '', name: '', city: '', brand: '', siteType: 'non_mall', poNumber: '', poValue: '', poDate: today(), startDate: today() };
+const EMPTY = { vendorId: '', site: null, brand: 'BTC', siteType: 'non_mall', startDate: '' };
 
-function Pill({ status }) {
-  return <span className={`vp-pill ${STATUS_TONE[status] || 'muted'}`}>{STATUS_LABEL[status] || status}</span>;
+const START_STATE = {
+  approved: { tone: 'ok', text: 'Accepted' },
+  proposed: { tone: 'warn', text: 'Waiting to be accepted' },
+  rejected: { tone: 'bad', text: 'Rejected · final date not set' },
+  pending: { tone: 'muted', text: 'Not set' },
+};
+
+function siteLine(o) {
+  return [o.caCode || 'No CA code', o.name, o.city, o.model].filter(Boolean).join(' · ');
 }
 
-function IssuePo({ vendors, onDone }) {
-  const [f, setF] = React.useState(EMPTY_PO);
-  const [busy, setBusy] = React.useState(false);
-  const [msg, setMsg] = React.useState(null);
-  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
-  const submit = async (e) => {
-    e.preventDefault();
-    if (!f.vendorId || !f.name.trim() || !f.city.trim() || !f.poNumber.trim() || !(Number(f.poValue) > 0)) {
-      setMsg({ tone: 'bad', text: 'Pick a vendor and fill in site name, city, PO number and a PO value above zero.' }); return;
-    }
-    if (f.startDate < f.poDate) { setMsg({ tone: 'bad', text: 'The start date cannot be before the PO date.' }); return; }
-    setBusy(true); setMsg(null);
-    try { await createVendorProject(f); setMsg({ tone: 'ok', text: `PO ${f.poNumber} issued. The vendor sees it on their portal now.` }); setF(EMPTY_PO); onDone(); }
-    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not issue the PO.') }); }
-    finally { setBusy(false); }
-  };
+// Search box over the sites, like BD's: CA code, site name or city.
+export function SiteSearch({ value, onPick }) { // skipcq: JS-0833
+  const [q, setQ] = React.useState('');
+  const [scope, setScope] = React.useState('pipeline');
+  const [open, setOpen] = React.useState(false);
+  const [res, setRes] = React.useState({ status: 'idle', sites: [] });
+  const boxRef = React.useRef(null);
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    setRes((r) => ({ ...r, status: 'loading' }));
+    const t = setTimeout(() => {
+      listSiteOptions(q, scope)
+        .then((d) => alive && setRes({ status: 'ready', sites: d.sites || [] }))
+        .catch((err) => alive && setRes({ status: 'error', sites: [], message: errText(err, 'Search failed.') }));
+    }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [q, scope, open]);
+
+  React.useEffect(() => {
+    if (!open) return undefined;
+    const onDoc = (e) => { if (boxRef.current && !boxRef.current.contains(e.target)) setOpen(false); };
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('mousedown', onDoc); document.removeEventListener('keydown', onKey); };
+  }, [open]);
+
   return (
-    <form className="vp-card" onSubmit={submit}>
-      <h3>Issue a PO to a vendor</h3>
-      {msg && <div className={`vp-note ${msg.tone === 'bad' ? 'bad' : 'ok'}`} role="status">{msg.text}</div>}
-      <div className="vp-grid vp-g2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
-        <label className="vp-field" htmlFor="po-vendor">Vendor<select id="po-vendor" className="vp-input" value={f.vendorId} onChange={set('vendorId')}>
-          <option value="">Choose a vendor…</option>{vendors.filter((v) => v.status === 'active').map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
-        <label className="vp-field" htmlFor="po-ca">CA code<input id="po-ca" className="vp-input" value={f.caCode} onChange={set('caCode')} placeholder="CA-2187" /></label>
-        <label className="vp-field" htmlFor="po-name">Site name<input id="po-name" className="vp-input" value={f.name} onChange={set('name')} /></label>
-        <label className="vp-field" htmlFor="po-city">City<input id="po-city" className="vp-input" value={f.city} onChange={set('city')} /></label>
-        <label className="vp-field" htmlFor="po-brand">Brand<input id="po-brand" className="vp-input" value={f.brand} onChange={set('brand')} placeholder="Blue Tokai" /></label>
-        <label className="vp-field" htmlFor="po-type">Site type<select id="po-type" className="vp-input" value={f.siteType} onChange={set('siteType')}><option value="non_mall">Non-mall</option><option value="mall">Mall</option></select></label>
-        <label className="vp-field" htmlFor="po-no">PO number<input id="po-no" className="vp-input" value={f.poNumber} onChange={set('poNumber')} /></label>
-        <label className="vp-field" htmlFor="po-val">PO value (₹)<input id="po-val" className="vp-input" type="number" min="1" value={f.poValue} onChange={set('poValue')} /></label>
-        <label className="vp-field" htmlFor="po-date">PO date<input id="po-date" className="vp-input" type="date" value={f.poDate} onChange={set('poDate')} /></label>
-        <label className="vp-field" htmlFor="po-start">Planned start<input id="po-start" className="vp-input" type="date" value={f.startDate} onChange={set('startDate')} /></label>
+    <div className="vp-stack" style={{ gap: 6 }} ref={boxRef}>
+      <div className="vp-row vp-between">
+        <span className="vp-small" style={{ fontWeight: 600 }}>Site (CA code)</span>
+        <div className="vp-chips" role="group" aria-label="Which sites">
+          <button type="button" className="vp-chip" aria-pressed={scope === 'pipeline'} onClick={() => { setScope('pipeline'); setOpen(true); }}>Project pipeline</button>
+          <button type="button" className="vp-chip" aria-pressed={scope === 'all'} onClick={() => { setScope('all'); setOpen(true); }}>All sites</button>
+        </div>
       </div>
-      <div><button type="submit" className="vp-btn primary" disabled={busy}>Issue PO</button></div>
-    </form>
+      <div className="vp-search">
+        <input className="vp-input" aria-label="Search sites by CA code, site name or city" maxLength={80} placeholder="Search CA code, site name, city…"
+          value={open || !value ? q : siteLine(value)} onFocus={() => setOpen(true)}
+          onChange={(e) => { setQ(e.target.value); setOpen(true); }} />
+        {open && (
+          <div className="vp-options" role="listbox" aria-label="Sites">
+            {res.status === 'loading' && !res.sites.length && <div className="vp-option vp-muted">Searching…</div>}
+            {res.status === 'error' && <div className="vp-option vp-error">{res.message}</div>}
+            {res.status === 'ready' && !res.sites.length && (
+              <div className="vp-option vp-muted">{scope === 'pipeline' ? 'No site in the Project pipeline matches. Try All sites.' : 'No site matches.'}</div>
+            )}
+            {res.sites.map((o) => {
+              const st = START_STATE[o.startStatus] || START_STATE.pending;
+              return (
+                <button key={o.siteId} type="button" role="option" aria-selected={value?.siteId === o.siteId} className="vp-option"
+                  onClick={() => { onPick(o); setOpen(false); setQ(''); }}>
+                  <div><b className="vp-mono">{o.caCode || 'No CA code'}</b> · {o.name}</div>
+                  <div className="vp-small vp-muted">{[o.city, o.model].filter(Boolean).join(' · ')}
+                    {' · '}start {o.startDate ? fmtDate(o.startDate, true) : '—'} <span className={`vp-pill ${st.tone}`}>{st.text}</span>
+                    {o.openProjects > 0 && <span className="vp-pill bad" style={{ marginLeft: 4 }}>Already allocated</span>}
+                    {!o.inPipeline && <span className="vp-pill muted" style={{ marginLeft: 4 }}>Not in Project yet</span>}</div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }
 
-function Detail({ projectId, onClose }) {
-  const [state, setState] = React.useState({ status: 'loading' });
-  React.useEffect(() => {
-    let alive = true;
-    getVendorProjectAdmin(projectId).then((data) => alive && setState({ status: 'ready', data }))
-      .catch((err) => alive && setState({ status: 'error', message: errText(err, 'Could not load this site.') }));
-    return () => { alive = false; };
-  }, [projectId]);
-  if (state.status === 'loading') return <div className="vp-card"><p className="vp-muted">Loading…</p></div>;
-  if (state.status === 'error') return <div className="vp-card"><p className="vp-error">{state.message}</p></div>;
-  const p = state.data;
+function StartGate({ site, onAccepted }) {
+  const [busy, setBusy] = React.useState(false);
+  const [msg, setMsg] = React.useState(null);
+  if (site.startStatus === 'approved') return null;
+  const accept = async () => {
+    setBusy(true); setMsg(null);
+    try { onAccepted(await respondInitialization(site.siteId, { decision: 'approve' })); }
+    catch (err) { setMsg(errText(err, 'Could not accept the start date.')); }
+    finally { setBusy(false); }
+  };
+  if (site.startStatus === 'proposed') {
+    return (
+      <div className="vp-note warn" role="alert">
+        <b>Accept the project start date first.</b> {site.name}&#39;s start date ({fmtDate(site.startDate, true)}) has not been accepted, and a site is allocated only after it is.
+        <div className="vp-row" style={{ marginTop: 8 }}>
+          <button type="button" className="vp-btn sm primary" disabled={busy} onClick={accept}>Accept start date {fmtDate(site.startDate, true)}</button>
+          {msg && <span className="vp-small vp-error">{msg}</span>}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="vp-card">
-      <div className="vp-row vp-between"><div><span className="vp-mono">{p.caCode || p.poNumber}</span> <Pill status={p.scheduleStatus} />
-        <h2 style={{ fontSize: 18, marginTop: 4 }}>{p.name}</h2><div className="vp-small vp-muted">{p.vendorName} · {p.city} · PO {p.poNumber} · {inr(p.poValue)}</div></div>
-        <button type="button" className="vp-btn sm" onClick={onClose}>Close</button></div>
-      <dl className="vp-kv">
-        <dt>PO accepted</dt><dd>{p.acceptedAt ? fmtDate(p.acceptedAt, true) : 'Waiting for the vendor'}</dd>
-        <dt>Start</dt><dd>{fmtDate(p.startDate, true)}</dd>
-        <dt>Target handover</dt><dd>{fmtDate(p.targetDate, true)}</dd>
-        <dt>Site supervisor</dt><dd>{p.supervisorName ? `${p.supervisorName} · ${p.supervisorPhone || ''}` : 'Not named'}</dd>
-      </dl>
-      <ProgressCurve curve={p.curve} duration={p.duration} today={p.status === 'active' ? p.day : 0} />
-      <h3>Daily updates</h3>
-      {(p.updates || []).length ? (
-        <div className="vp-tbl"><table><thead><tr><th>Date</th><th>Progress</th><th>On site</th><th>Note</th></tr></thead><tbody>
-          {p.updates.map((u) => (
-            <tr key={u.reportDate}><td>{fmtDate(u.reportDate)}<div className="vp-small vp-muted">Day {u.dayNo} · {fmtDateTime(u.submittedAt)}{u.submittedLate ? ' · late' : ''}</div></td>
-              <td className="vp-num"><b>{Math.round(u.actualPct)}%</b></td>
-              <td>{u.manpower}{u.ppeOk ? '' : ' · PPE lapse'}{u.supervisorOnSite ? '' : ' · no supervisor'}</td>
-              <td>{u.note}{u.hindranceText && <div className="vp-small" style={{ color: 'var(--vp-warn)' }}>Blocker: {u.hindranceText}</div>}</td></tr>
-          ))}</tbody></table></div>
-      ) : <p className="vp-muted">No daily updates yet.</p>}
+    <div className="vp-note bad" role="alert">
+      <b>No accepted project start date.</b> {site.startStatus === 'rejected'
+        ? 'The executive rejected the proposed date. Set the final start date in the Project module, then come back.'
+        : 'Set the project start date in the Project module and accept it, then come back.'}
     </div>
+  );
+}
+
+function IssuePo({ vendors, onDone }) {
+  const [f, setF] = React.useState(EMPTY);
+  const [busy, setBusy] = React.useState(false);
+  const [msg, setMsg] = React.useState(null);
+  const site = f.site;
+  const accepted = site?.startStatus === 'approved';
+  const pick = (o) => setF((x) => ({ ...x, site: o, startDate: o.startStatus === 'approved' && o.startDate ? String(o.startDate).slice(0, 10) : '' }));
+
+  // The accept call returns the saved date and status, so nothing is re-fetched.
+  const onStartAccepted = (review) => {
+    pick({ ...site, startStatus: review.initializationStatus, startDate: review.initializationDate });
+    setMsg({ tone: 'ok', text: 'Project start date accepted. You can allocate the site now.' });
+  };
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!f.vendorId || !site) { setMsg({ tone: 'bad', text: 'Pick a vendor and a site.' }); return; }
+    if (!accepted) { setMsg({ tone: 'bad', text: 'Accept the project start date first.' }); return; }
+    if (!f.startDate) { setMsg({ tone: 'bad', text: 'Pick the start date.' }); return; }
+    setBusy(true); setMsg(null);
+    try {
+      await createVendorProject({ vendorId: f.vendorId, siteId: site.siteId, brand: f.brand, siteType: f.siteType, startDate: f.startDate });
+      setMsg({ tone: 'ok', text: `${site.name} allocated. The vendor sees it on their portal now.` });
+      setF(EMPTY); onDone();
+    } catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not allocate the site.') }); }
+    finally { setBusy(false); }
+  };
+  const systemStart = site?.startDate ? String(site.startDate).slice(0, 10) : '';
+  const moved = accepted && f.startDate && systemStart && f.startDate !== systemStart;
+
+  return (
+    <form className="vp-card" onSubmit={submit}>
+      <h3>Allocate a site to a vendor (issue PO)</h3>
+      {msg && <div className={`vp-note ${msg.tone === 'bad' ? 'bad' : 'ok'}`} role="status">{msg.text}</div>}
+      <SiteSearch value={site} onPick={pick} />
+      {site && <StartGate site={site} onAccepted={onStartAccepted} />}
+      {site && site.openProjects > 0 && <div className="vp-note bad">This site is already allocated to a vendor.</div>}
+      <div className="vp-grid vp-g2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+        <label className="vp-field" htmlFor="po-name">Site name<input id="po-name" className="vp-input" readOnly value={site?.name || ''} placeholder="From the site" /></label>
+        <label className="vp-field" htmlFor="po-city">City<input id="po-city" className="vp-input" readOnly value={site?.city || ''} placeholder="From the site" /></label>
+        <label className="vp-field" htmlFor="po-model">Model<input id="po-model" className="vp-input" readOnly value={site?.model || ''} placeholder="From the site" /></label>
+        <label className="vp-field" htmlFor="po-budget">Budget (approved)<input id="po-budget" className="vp-input" readOnly
+          value={site ? (site.budget != null ? inr(site.budget) : 'Not approved yet') : ''} placeholder="Approved budget" /></label>
+        <label className="vp-field" htmlFor="po-vendor">Vendor<select id="po-vendor" className="vp-input" value={f.vendorId} onChange={(e) => setF({ ...f, vendorId: e.target.value })}>
+          <option value="">Choose a vendor…</option>{vendors.filter((v) => v.status === 'active').map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+        <label className="vp-field" htmlFor="po-brand">Brand<select id="po-brand" className="vp-input" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
+          <option value="BTC">BTC</option><option value="GOT">GOT</option></select></label>
+        <label className="vp-field" htmlFor="po-type">Site type<select id="po-type" className="vp-input" value={f.siteType} onChange={(e) => setF({ ...f, siteType: e.target.value })}>
+          <option value="non_mall">Non-mall</option><option value="mall">Mall</option></select></label>
+        <label className="vp-field" htmlFor="po-start">Planned start<input id="po-start" className="vp-input" type="date" value={f.startDate} disabled={!accepted}
+          onChange={(e) => setF({ ...f, startDate: e.target.value })} /></label>
+      </div>
+      {moved && <div className="vp-note warn">This also moves the project start date in the Project module from {fmtDate(systemStart, true)} to {fmtDate(f.startDate, true)}.</div>}
+      <div><button type="submit" className="vp-btn primary" disabled={busy || !site || !accepted || site.openProjects > 0}>Allocate site</button></div>
+    </form>
   );
 }
 
 export default function VendorFitoutPage() {
   const { role } = useSession();
   const canIssue = role === 'supervisor';
-  const [projects, setProjects] = React.useState({ status: 'loading' });
   const [vendors, setVendors] = React.useState([]);
-  const [open, setOpen] = React.useState(null);
-
-  const load = React.useCallback(() => {
-    listVendorProjects().then((data) => setProjects({ status: 'ready', data }))
-      .catch((err) => setProjects({ status: 'error', message: errText(err, 'Could not load vendor sites.') }));
+  const [reloadKey, setReloadKey] = React.useState(0);
+  React.useEffect(() => {
     if (canIssue) listVendors().then((d) => setVendors(d.vendors || [])).catch(() => setVendors([]));
   }, [canIssue]);
-  React.useEffect(() => { load(); }, [load]);
 
-  const rows = projects.data?.projects || [];
   return (
     <div className="vp-root vp-embedded"><div className="vp-stack" style={{ padding: '4px 0 40px' }}>
       <div><div className="vp-eyebrow">Project · vendor platform</div><h1 className="vp-h1">Vendor fit-out</h1>
-        <p className="vp-muted vp-small" style={{ marginTop: 4 }}>Sites allocated to fit-out vendors, with progress from their daily updates.</p></div>
-      {canIssue && <IssuePo vendors={vendors} onDone={load} />}
-      {projects.status === 'loading' && <p className="vp-muted">Loading vendor sites…</p>}
-      {projects.status === 'error' && <div className="vp-card"><p className="vp-error">{projects.message}</p><div><button type="button" className="vp-btn" onClick={load}>Try again</button></div></div>}
-      {projects.status === 'ready' && (rows.length ? (
-        <div className="vp-tbl"><table><thead><tr><th>Site</th><th>Vendor</th><th>Status</th><th>Day</th><th>Actual / plan</th><th>Variance</th><th>Last update</th><th>PO</th><th /></tr></thead><tbody>
-          {rows.map((p) => (
-            <tr key={p.id}><td><span className="vp-mono">{p.caCode || '—'}</span><br />{p.name}<div className="vp-small vp-muted">{p.city}</div></td>
-              <td>{p.vendorName}</td><td><Pill status={p.scheduleStatus} /></td>
-              <td className="vp-num">{p.day >= 1 ? `${p.day}/${p.duration}` : '—'}</td>
-              <td className="vp-num">{Math.round(p.actualPct)}% / {Math.round(p.plannedPct)}%</td>
-              <td>{slipText(p) || '—'}</td><td>{p.lastUpdate ? fmtDate(p.lastUpdate) : '—'}</td><td className="vp-num">{lakh(p.poValue)}</td>
-              <td><button type="button" className="vp-btn sm" onClick={() => setOpen(p.id)}>Open</button></td></tr>
-          ))}
-        </tbody></table></div>
-      ) : <div className="vp-card"><p className="vp-muted">No vendor sites yet.{canIssue ? ' Issue the first PO above.' : ''}</p></div>)}
-      {open && <Detail key={open} projectId={open} onClose={() => setOpen(null)} />}
+        <p className="vp-muted vp-small" style={{ marginTop: 4 }}>Sites allocated to fit-out vendors, with progress from the daily updates. Sites with a missing update or a late phase are highlighted.</p></div>
+      {canIssue && <IssuePo vendors={vendors} onDone={() => setReloadKey((k) => k + 1)} />}
+      <FitoutBoard canEdit={canIssue} reloadKey={reloadKey} emptyHint={canIssue ? 'Allocate the first site above.' : ''} />
     </div></div>
   );
 }

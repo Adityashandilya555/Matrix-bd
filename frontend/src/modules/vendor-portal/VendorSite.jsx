@@ -1,15 +1,19 @@
 // skipcq: JS-0833
-// One allocated site: Overview, Initiation (accept the PO, people, delivery
+// One allocated site: Overview, Initiation (accept the site, people, delivery
 // plan, mobilisation checklist) and Daily update (today's report + the log).
 // Plan phases, checklist items and the daily cutoff come from the workspace's
 // vendor settings; the server computes every progress and status figure.
+// Who does what: the vendor team accepts the site, fills in people and the
+// delivery plan and ticks vendor items; the client's (Blue Tokai) staff tick
+// Blue Tokai items and file the daily update. Each side only receives the
+// checklist items the business admin made visible to it.
 import React from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  acceptVendorPo, getVendorProject, listVendorUpdates, saveVendorInitiation, submitVendorUpdate,
+  acceptVendorPo, getVendorProject, listVendorUpdates, saveVendorBrandChecks, saveVendorInitiation, submitVendorUpdate,
 } from '../../services/api/vendorPortalApi.js';
 import ProgressCurve from './ProgressCurve.jsx';
-import { StatusPill } from './VendorHome.jsx';
+import { AttentionLine, PhaseTable, SITE_TYPE_LABEL, StatusPill } from './FitoutParts.jsx';
 import { fmtDate, fmtDateTime, inr, slipText } from './format.js';
 
 const TABS = [['overview', 'Overview'], ['init', 'Initiation'], ['update', 'Daily update']];
@@ -18,14 +22,14 @@ const errText = (err, fallback) => err?.detail || err?.message || fallback;
 function Overview({ p }) {
   return (
     <>
+      {p.attention && <div className="vp-note bad"><b>Needs attention.</b> <AttentionLine p={p} /></div>}
       {p.scheduleStatus === 'late' && <div className="vp-note bad"><b>Late.</b> {slipText(p)}{p.daysPastTarget > 0 ? `, ${p.daysPastTarget} days past the target handover` : ''}.</div>}
       {p.scheduleStatus === 'risk' && <div className="vp-note warn"><b>At risk.</b> {slipText(p)}. Agree a catch-up plan with your project lead.</div>}
       <div className="vp-grid vp-g2">
         <div className="vp-card"><h3>Key dates</h3>
           <dl className="vp-kv">
-            <dt>PO number</dt><dd className="vp-mono">{p.poNumber}</dd>
-            <dt>PO value</dt><dd>{inr(p.poValue)}</dd>
-            <dt>PO issued</dt><dd>{fmtDate(p.poDate, true)}</dd>
+            <dt>Approved budget</dt><dd>{p.budget != null ? inr(p.budget) : '—'}</dd>
+            <dt>Allocated</dt><dd>{fmtDate(p.poDate, true)}</dd>
             <dt>Start</dt><dd>{fmtDate(p.startDate, true)}</dd>
             <dt>Standard duration</dt><dd>{p.duration} days ({p.siteType === 'mall' ? 'mall' : 'non-mall'})</dd>
             <dt><b>Target handover</b></dt><dd><b>{fmtDate(p.targetDate, true)}</b></dd>
@@ -33,14 +37,7 @@ function Overview({ p }) {
           </dl>
         </div>
         <div className="vp-card"><h3>Phases</h3>
-          <div className="vp-tbl"><table><thead><tr><th>Phase</th><th>Days</th><th>Plan</th><th>Actual</th></tr></thead><tbody>
-            {(p.phases || []).map((ph) => (
-              <tr key={ph.phaseKey}><td>{ph.name}<div className="vp-small vp-muted">weight {ph.weight}%</div></td>
-                <td className="vp-num">D{ph.startDay}–{ph.endDay}</td>
-                <td className="vp-num">{Math.round(ph.plannedPct)}%</td>
-                <td className="vp-num" style={{ color: ph.actualPct < ph.plannedPct ? 'var(--vp-warn)' : undefined }}><b>{Math.round(ph.actualPct)}%</b></td></tr>
-            ))}
-          </tbody></table></div>
+          <PhaseTable phases={p.phases} />
         </div>
       </div>
       <div className="vp-card"><h3>Planned vs actual</h3><ProgressCurve curve={p.curve} duration={p.duration} today={p.status === 'active' ? p.day : 0} /></div>
@@ -48,9 +45,23 @@ function Overview({ p }) {
   );
 }
 
+function CheckGroup({ title, items, checks, onToggle, editable }) {
+  if (!items.length) return null;
+  return (
+    <>
+      <div className="vp-eyebrow" style={{ marginTop: 6 }}>{title}</div>
+      {items.map((c) => (
+        <label key={c.itemId} className="vp-check">
+          <input type="checkbox" checked={Boolean(editable ? checks[c.itemId] : c.checked)} disabled={!editable} readOnly={!editable}
+            onChange={editable ? (e) => onToggle(c.itemId, e.target.checked) : undefined} /><span>{c.label}</span></label>
+      ))}
+    </>
+  );
+}
+
 function Initiation({ p, onSaved }) {
+  const isClient = p.audience === 'client';
   const accepted = Boolean(p.acceptedAt);
-  const [start, setStart] = React.useState(p.startDate || '');
   const [f, setF] = React.useState({
     supervisorName: p.supervisorName || '', supervisorPhone: p.supervisorPhone || '',
     crewSize: p.crewSize || 10, deliveryPlan: p.deliveryPlan || '',
@@ -59,57 +70,60 @@ function Initiation({ p, onSaved }) {
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState(null);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
+  const toggle = (id, v) => setF((x) => ({ ...x, checks: { ...x.checks, [id]: v } }));
+  const vendorItems = (p.checklist || []).filter((c) => c.kind === 'mobilisation_vendor');
+  const brandItems = (p.checklist || []).filter((c) => c.kind === 'mobilisation_brand');
 
   const accept = async () => {
-    if (!start) { setMsg({ tone: 'bad', text: 'Pick a start date.' }); return; }
     setBusy(true); setMsg(null);
-    try { await acceptVendorPo(p.id, start); setMsg({ tone: 'ok', text: 'PO accepted. Daily updates open on the start date.' }); onSaved(); }
-    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not accept the PO.') }); }
+    try { await acceptVendorPo(p.id); setMsg({ tone: 'ok', text: 'Site accepted. Daily updates open on the start date.' }); onSaved(); }
+    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not accept the site.') }); }
     finally { setBusy(false); }
   };
   const save = async (e) => {
     e.preventDefault();
     setBusy(true); setMsg(null);
-    try { await saveVendorInitiation(p.id, { ...f, crewSize: Number(f.crewSize) || 1 }); setMsg({ tone: 'ok', text: 'Initiation details saved.' }); onSaved(); }
-    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not save.') }); }
+    try {
+      if (isClient) {
+        const checks = Object.fromEntries(brandItems.map((c) => [c.itemId, Boolean(f.checks[c.itemId])]));
+        await saveVendorBrandChecks(p.id, checks);
+        setMsg({ tone: 'ok', text: 'Checklist saved.' });
+      } else {
+        await saveVendorInitiation(p.id, { ...f, crewSize: Number(f.crewSize) || 1 });
+        setMsg({ tone: 'ok', text: 'Initiation details saved.' });
+      }
+      onSaved();
+    } catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not save.') }); }
     finally { setBusy(false); }
   };
-  const vendorItems = (p.checklist || []).filter((c) => c.kind === 'mobilisation_vendor');
-  const brandItems = (p.checklist || []).filter((c) => c.kind === 'mobilisation_brand');
 
   return (
     <form className="vp-grid vp-g2" onSubmit={save}>
-      <div className="vp-card"><h3>1 · PO acceptance</h3>
+      <div className="vp-card"><h3>1 · Site acceptance</h3>
         {accepted
           ? <div className="vp-note ok">Accepted on {fmtDate(p.acceptedAt, true)}. Start date {fmtDate(p.startDate, true)}.</div>
-          : (<>
-              <p className="vp-small vp-muted">Accept the PO and confirm your start date by {fmtDate(p.acceptBy, true)}.</p>
-              <label className="vp-field" htmlFor="vp-start">Confirmed start date
-                <input id="vp-start" className="vp-input" type="date" value={start} min={p.poDate || undefined} onChange={(e) => setStart(e.target.value)} /></label>
-              <div><button type="button" className="vp-btn primary" disabled={busy} onClick={accept}>Accept PO and confirm start date</button></div>
-            </>)}
+          : isClient
+            ? <div className="vp-note warn">Waiting for the vendor to accept by {fmtDate(p.acceptBy, true)}. Start date {fmtDate(p.startDate, true)}.</div>
+            : (<>
+                <p className="vp-small vp-muted">The project start date is {fmtDate(p.startDate, true)}, as agreed with the client. Accept the site by {fmtDate(p.acceptBy, true)}.</p>
+                <div><button type="button" className="vp-btn primary" disabled={busy} onClick={accept}>Accept site</button></div>
+              </>)}
       </div>
       <div className="vp-card"><h3>2 · People on site</h3>
-        <label className="vp-field" htmlFor="vp-sup">Named full-time supervisor<input id="vp-sup" className="vp-input" value={f.supervisorName} onChange={set('supervisorName')} placeholder="Full name" /></label>
-        <label className="vp-field" htmlFor="vp-ph">Supervisor phone<input id="vp-ph" className="vp-input" type="tel" value={f.supervisorPhone} onChange={set('supervisorPhone')} /></label>
-        <label className="vp-field" htmlFor="vp-crew">Planned crew size<input id="vp-crew" className="vp-input" type="number" min="1" value={f.crewSize} onChange={set('crewSize')} /></label>
+        <label className="vp-field" htmlFor="vp-sup">Named full-time supervisor<input id="vp-sup" className="vp-input" value={f.supervisorName} onChange={set('supervisorName')} placeholder="Full name" readOnly={isClient} /></label>
+        <label className="vp-field" htmlFor="vp-ph">Supervisor phone<input id="vp-ph" className="vp-input" type="tel" value={f.supervisorPhone} onChange={set('supervisorPhone')} readOnly={isClient} /></label>
+        <label className="vp-field" htmlFor="vp-crew">Planned crew size<input id="vp-crew" className="vp-input" type="number" min="1" value={f.crewSize} onChange={set('crewSize')} readOnly={isClient} /></label>
       </div>
       <div className="vp-card"><h3>3 · Material delivery plan</h3>
-        <label className="vp-field" htmlFor="vp-dp">Lots and delivery days<textarea id="vp-dp" className="vp-input" value={f.deliveryPlan} onChange={set('deliveryPlan')} placeholder="Lot 1 (D1): …" /></label>
+        <label className="vp-field" htmlFor="vp-dp">Lots and delivery days<textarea id="vp-dp" className="vp-input" value={f.deliveryPlan} onChange={set('deliveryPlan')} placeholder="Lot 1 (D1): …" readOnly={isClient} /></label>
       </div>
       <div className="vp-card"><h3>4 · Mobilisation checklist</h3>
-        <div className="vp-eyebrow">Your checks</div>
-        {vendorItems.map((c) => (
-          <label key={c.itemId} className="vp-check"><input type="checkbox" checked={Boolean(f.checks[c.itemId])}
-            onChange={(e) => setF((x) => ({ ...x, checks: { ...x.checks, [c.itemId]: e.target.checked } }))} /><span>{c.label}</span></label>
-        ))}
-        {brandItems.length > 0 && <div className="vp-eyebrow" style={{ marginTop: 6 }}>Client checks</div>}
-        {brandItems.map((c) => (
-          <label key={c.itemId} className="vp-check"><input type="checkbox" checked={Boolean(c.checked)} disabled readOnly /><span>{c.label}</span></label>
-        ))}
+        <CheckGroup title={isClient ? 'Vendor checks' : 'Your checks'} items={vendorItems} checks={f.checks} onToggle={toggle} editable={!isClient} />
+        <CheckGroup title={isClient ? 'Your checks (Blue Tokai)' : 'Client checks'} items={brandItems} checks={f.checks} onToggle={toggle} editable={isClient} />
+        {!vendorItems.length && !brandItems.length && <p className="vp-small vp-muted">No checklist items are shown to you.</p>}
       </div>
       <div className="vp-row">
-        <button type="submit" className="vp-btn primary" disabled={busy}>Save initiation details</button>
+        <button type="submit" className="vp-btn primary" disabled={busy}>{isClient ? 'Save checklist' : 'Save initiation details'}</button>
         {msg && <span className={`vp-small ${msg.tone === 'bad' ? 'vp-error' : 'vp-muted'}`} role="status">{msg.text}</span>}
       </div>
     </form>
@@ -149,7 +163,10 @@ function DailyUpdate({ p, onSaved }) {
 
   return (
     <>
-      {p.updatesOpen ? (
+      {!p.canSubmitUpdate && (
+        <div className="vp-note">{p.audience === 'client' ? 'Daily updates are not open for this site.' : "The client's site team files the daily update. You can follow it in the log below."}</div>
+      )}
+      {p.canSubmitUpdate && (p.updatesOpen ? (
         <form className="vp-card" onSubmit={submit}>
           <div className="vp-row vp-between"><h3>Today · Day {p.day}</h3>
             {today ? <span className="vp-pill ok">Submitted {fmtDateTime(today.submittedAt)}</span>
@@ -176,8 +193,8 @@ function DailyUpdate({ p, onSaved }) {
             {msg && <span className={`vp-small ${msg.tone === 'bad' ? 'vp-error' : 'vp-muted'}`} role="status">{msg.text}</span>}</div>
         </form>
       ) : (
-        <div className="vp-note">{p.acceptedAt ? `Daily updates open on the start date (${fmtDate(p.startDate, true)}).` : 'Accept the PO on the Initiation tab first.'}</div>
-      )}
+        <div className="vp-note">{p.acceptedAt ? `Daily updates open on the start date (${fmtDate(p.startDate, true)}).` : 'Daily updates open once the vendor accepts the site.'}</div>
+      ))}
       <div className="vp-card">
         <div className="vp-row vp-between"><h3>Update log</h3>
           {log.status === 'ready' && <span className="vp-small vp-muted">{log.data.submittedDays} of {log.data.expectedDays} days on record</span>}</div>
@@ -225,8 +242,8 @@ export default function VendorSite() {
     <div className="vp-stack">
       <button type="button" className="vp-btn sm" style={{ justifySelf: 'start' }} onClick={() => navigate('/vendor')}>← My sites</button>
       <div className="vp-row vp-between" style={{ alignItems: 'flex-end' }}>
-        <div><div className="vp-row"><span className="vp-mono">{p.caCode || p.poNumber}</span><StatusPill status={p.scheduleStatus} /><span className="vp-small vp-muted">{slipText(p)}</span></div>
-          <h1 className="vp-h1">{p.name}</h1><div className="vp-small vp-muted">{p.city} · {p.brand || '—'} · {p.siteType === 'mall' ? 'Mall' : 'Non-mall'} · {p.poNumber}</div></div>
+        <div><div className="vp-row"><span className="vp-mono">{p.caCode || 'No CA code'}</span><StatusPill status={p.scheduleStatus} /><span className="vp-small vp-muted">{slipText(p)}</span></div>
+          <h1 className="vp-h1">{p.name}</h1><div className="vp-small vp-muted">{p.city} · {p.brand || '—'} · {SITE_TYPE_LABEL[p.siteType]}{p.model ? ` · ${p.model}` : ''}</div></div>
         <div className="vp-row" style={{ gap: 22 }}>
           <div><div className="vp-eyebrow">Progress</div><div className="vp-num"><b style={{ fontSize: 18 }}>{Math.round(p.actualPct)}%</b> <span className="vp-muted">plan {Math.round(p.plannedPct)}%</span></div></div>
           <div><div className="vp-eyebrow">Day</div><div className="vp-num"><b style={{ fontSize: 18 }}>{p.day >= 1 ? p.day : '–'}</b> <span className="vp-muted">of {p.duration}</span></div></div>
