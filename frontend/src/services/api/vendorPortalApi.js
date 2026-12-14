@@ -6,10 +6,11 @@
 //   GET  /vendor/me                              → user, vendor, portal branding
 //   GET  /vendor/home                            → KPIs, alerts, allocated sites
 //   GET  /vendor/projects/{id}                   → one site in full
-//   POST /vendor/projects/{id}/accept            → accept the PO, confirm start
-//   PUT  /vendor/projects/{id}/initiation        → supervisor, crew, plan, checklist
+//   POST /vendor/projects/{id}/accept            → vendor team accepts the site
+//   PUT  /vendor/projects/{id}/initiation        → vendor team: supervisor, crew, plan, their checklist
+//   PUT  /vendor/projects/{id}/brand-checks      → Blue Tokai staff: their checklist
 //   GET  /vendor/projects/{id}/updates           → daily-update log
-//   PUT  /vendor/projects/{id}/updates/today     → submit or edit today's update
+//   PUT  /vendor/projects/{id}/updates/today     → Blue Tokai staff: submit or edit today's update
 //   GET  /vendor/staff                           → staff, pending requests, staff code
 //   POST /vendor/staff/code/rotate               → new staff code
 //   POST /vendor/staff/pending/{userId}/approve  → admit a staff member
@@ -29,8 +30,9 @@ export const getVendorHome = () => get('/vendor/home');
 export const getVendorProject = (id) => get(`/vendor/projects/${encodeURIComponent(id)}`);
 export const listVendorUpdates = (id) => get(`/vendor/projects/${encodeURIComponent(id)}/updates`);
 
-export const acceptVendorPo = (id, startDate) =>
-  post(`/vendor/projects/${encodeURIComponent(id)}/accept`, { start_date: startDate });
+export const acceptVendorPo = (id) => post(`/vendor/projects/${encodeURIComponent(id)}/accept`);
+export const saveVendorBrandChecks = (id, checks) =>
+  put(`/vendor/projects/${encodeURIComponent(id)}/brand-checks`, { checks });
 
 export const saveVendorInitiation = (id, f) =>
   put(`/vendor/projects/${encodeURIComponent(id)}/initiation`, {

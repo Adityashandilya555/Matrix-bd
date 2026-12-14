@@ -1,5 +1,11 @@
 """Vendor portal API — the outside fit-out vendor's own surface (/vendor).
 
+Two kinds of people use it, both vendor-role accounts linked to one vendor:
+the vendor team (owner, site_supervisor) and Blue Tokai staff assigned to the
+vendor (client_staff). The services check which may do what: the vendor
+accepts the site and fills in initiation; Blue Tokai staff file the daily
+update and tick Blue Tokai's checklist items.
+
 Every route requires the REAL role 'vendor' (require_real_role: no
 business_admin/observer bypass, no override header) and is scoped to the
 vendor_id app/core/deps.py read from vendor_users on this request — never an
@@ -13,7 +19,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import text
 
 from app.core.deps import DbDep
-from app.domain.schemas.vendor import AcceptPoIn, DailyUpdateIn, InitiationIn
+from app.domain.schemas.vendor import BrandChecksIn, DailyUpdateIn, InitiationIn
 from app.rbac.guards import require_real_role
 from app.rbac.roles import Role
 from app.services import vendor_project_service as projects
@@ -54,7 +60,8 @@ async def me(user: VendorUser, db: DbDep) -> dict:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vendor not found.")
     s = await svc.settings_out(await svc.get_settings(db, user["tenant_id"]))
     return {
-        "user": {"id": user["sub"], "email": user.get("email"), "name": user.get("name"), "vendor_role": user.get("vendor_role")},
+        "user": {"id": user["sub"], "email": user.get("email"), "name": user.get("name"),
+                 "vendor_role": user.get("vendor_role"), "audience": projects.audience_for(user)},
         "vendor": {"id": str(row["id"]), "name": row["name"], "status": row["status"]},
         "brand": {
             "tenant_name": row["tenant_name"], "portal_title": s["portal_title"], "accent_color": s["accent_color"],
@@ -66,20 +73,22 @@ async def me(user: VendorUser, db: DbDep) -> dict:
 @router.get("/home")
 async def home(user: VendorUser, db: DbDep) -> dict:
     """KPIs, alerts and allocated sites."""
-    return await projects.vendor_home(db, tenant_id=user["tenant_id"], vendor_id=_vendor_id(user))
+    return await projects.vendor_home(db, tenant_id=user["tenant_id"], vendor_id=_vendor_id(user),
+                                      audience=projects.audience_for(user))
 
 
 @router.get("/projects/{project_id}")
 async def project(project_id: str, user: VendorUser, db: DbDep) -> dict:
     """One allocated site."""
-    return await projects.vendor_project_detail(db, tenant_id=user["tenant_id"], vendor_id=_vendor_id(user), project_id=project_id)
+    return await projects.vendor_project_detail(db, tenant_id=user["tenant_id"], vendor_id=_vendor_id(user),
+                                                project_id=project_id, audience=projects.audience_for(user))
 
 
 @router.post("/projects/{project_id}/accept")
-async def accept(project_id: str, body: AcceptPoIn, user: VendorUser, db: DbDep) -> dict:
-    """Accept the PO and confirm the start date."""
+async def accept(project_id: str, user: VendorUser, db: DbDep) -> dict:
+    """The vendor team accepts the site (the start date is the client's)."""
     return await projects.accept_po(db, tenant_id=user["tenant_id"], actor=user, vendor_id=_vendor_id(user),
-                                    project_id=project_id, start_date=body.start_date)
+                                    project_id=project_id)
 
 
 @router.put("/projects/{project_id}/initiation")
@@ -87,6 +96,13 @@ async def initiation(project_id: str, body: InitiationIn, user: VendorUser, db: 
     """Supervisor, crew, delivery plan and the vendor's checklist."""
     return await projects.save_initiation(db, tenant_id=user["tenant_id"], actor=user, vendor_id=_vendor_id(user),
                                           project_id=project_id, body=body.model_dump())
+
+
+@router.put("/projects/{project_id}/brand-checks")
+async def brand_checks(project_id: str, body: BrandChecksIn, user: VendorUser, db: DbDep) -> dict:
+    """Blue Tokai staff tick Blue Tokai's checklist items."""
+    return await projects.save_brand_checks(db, tenant_id=user["tenant_id"], actor=user, vendor_id=_vendor_id(user),
+                                            project_id=project_id, checks=body.checks)
 
 
 @router.get("/projects/{project_id}/updates")

@@ -1,7 +1,8 @@
 """Vendor platform — vendor companies, codes, admission and per-tenant settings.
 
 Everything a workspace can customise about its vendor platform lives here:
-the admission rule (who approves new vendor people), the daily
+the admission rule (who approves new vendor people), the two join codes
+(the vendor team's and the Blue Tokai team's), the daily
 update cutoff, programme durations, portal branding, plan phases and the
 mobilisation checklists. Templates are seeded from the demo's values on a
 tenant's first read, so a new workspace starts with a working plan.
@@ -25,7 +26,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import transaction
 from app.domain.vendor_schedule import (
-    DEFAULT_CHECKLIST, DEFAULT_NON_MALL_PHASES, Phase, scale_phases, validate_phases,
+    DEFAULT_CHECKLIST, DEFAULT_MALL_DAYS, DEFAULT_MALL_PHASES, DEFAULT_NON_MALL_DAYS, DEFAULT_NON_MALL_PHASES,
+    Phase, validate_phases,
 )
 from app.services.audit_service import write_audit_event
 from app.services.storage_service import signed_url
@@ -33,20 +35,33 @@ from app.services.storage_service import signed_url
 ADMISSION_MODES = ("owner_approves_staff", "admin_approves_all")
 SITE_TYPES = ("mall", "non_mall")
 CHECKLIST_KINDS = ("mobilisation_vendor", "mobilisation_brand")
+# Who sees a checklist item besides the business admin (who sees every item):
+# everyone, Blue Tokai staff only, or the vendor team only.
+VISIBILITIES = ("all", "client", "vendor")
+# Join code kinds: 'staff' is the vendor team's code (the owner shares it, the
+# owner approves); 'client' is the Blue Tokai team's code (the business admin
+# shares it and approves; the vendor never sees it).
+CODE_KINDS = ("staff", "client")
+CODE_ROLE = {"staff": "site_supervisor", "client": "client_staff"}
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _DEFAULTS: dict[str, Any] = {
     "admission_mode": "owner_approves_staff",
     "update_cutoff_local": time(19, 0), "timezone": "Asia/Kolkata",
-    "mall_duration_days": 40, "non_mall_duration_days": 45,
+    "mall_duration_days": DEFAULT_MALL_DAYS, "non_mall_duration_days": DEFAULT_NON_MALL_DAYS,
     "portal_title": None, "accent_color": None, "welcome_text": None,
     "support_contact": None, "logo_path": None,
 }
 
 
-def new_vendor_code() -> str:
-    """`VND-` + 64 random bits, the same entropy as a workspace code, so
-    tenancy_service.is_full_entropy_code() is true for it."""
-    return f"VND-{secrets.token_hex(8).upper()}"
+def new_vendor_code(vendor_name: Optional[str] = None) -> str:
+    """A code people can read out on a phone: three letters of the vendor's
+    name and four digits, e.g. SHR-4827.
+
+    Short is safe here: joining also needs the workspace's 64-bit code, the
+    join endpoint is rate-limited, and every join waits for an approval. A
+    live code is unique per workspace (uq_vendor_codes_live_code_tenant)."""
+    letters = re.sub(r"[^A-Za-z]", "", vendor_name or "").upper()[:3]
+    return f"{letters.ljust(3, 'X')}-{secrets.randbelow(10000):04d}"
 
 
 def _not_found(what: str = "Vendor") -> HTTPException:
@@ -182,7 +197,7 @@ async def _seed_templates_if_empty(session: AsyncSession, tenant_id: str | UUID)
         text("SELECT count(*) FROM vendor_plan_phases WHERE tenant_id = :tid"), {"tid": tenant_id},
     )).scalar() or 0
     if not have:
-        plans = {"non_mall": list(DEFAULT_NON_MALL_PHASES), "mall": scale_phases(DEFAULT_NON_MALL_PHASES, 45, 40)}
+        plans = {"non_mall": list(DEFAULT_NON_MALL_PHASES), "mall": list(DEFAULT_MALL_PHASES)}
         for site_type, rows in plans.items():
             for i, p in enumerate(rows):
                 await session.execute(
@@ -199,8 +214,11 @@ async def _seed_templates_if_empty(session: AsyncSession, tenant_id: str | UUID)
     if not have_items:
         for i, (kind, label) in enumerate(DEFAULT_CHECKLIST):
             await session.execute(
-                text("INSERT INTO vendor_checklist_items (tenant_id, kind, label, sort_order) VALUES (:tid, :k, :l, :o)"),
-                {"tid": tenant_id, "k": kind, "l": label, "o": i},
+                text("""
+                    INSERT INTO vendor_checklist_items (tenant_id, kind, label, sort_order, visibility)
+                    VALUES (:tid, :k, :l, :o, :v)
+                """),
+                {"tid": tenant_id, "k": kind, "l": label, "o": i, "v": default_visibility(kind)},
             )
 
 
@@ -219,6 +237,21 @@ async def get_phases(session: AsyncSession, tenant_id: str | UUID, site_type: Op
     return [dict(r) for r in rows if site_type is None or r["site_type"] == site_type]
 
 
+def default_visibility(kind: str) -> str:
+    """Vendor items are seen by everyone; Blue Tokai's own items only by
+    Blue Tokai staff (and the business admin) until the admin opens them up."""
+    return "all" if kind == "mobilisation_vendor" else "client"
+
+
+def visible_to(item: dict, audience: str) -> bool:
+    """Whether a checklist item shows for an audience: 'admin' (business admin
+    and the Project team in Matrix), 'client' (Blue Tokai staff in the portal)
+    or 'vendor' (the vendor owner and their staff)."""
+    if audience == "admin":
+        return True
+    return (item.get("visibility") or "all") in ("all", audience)
+
+
 def phases_as_domain(rows: list[dict]) -> list[Phase]:
     """Template rows → domain Phase objects for vendor_schedule."""
     return [Phase(r["phase_key"], r["name"], int(r["start_day"]), int(r["end_day"]), int(r["weight"])) for r in rows]
@@ -226,12 +259,23 @@ def phases_as_domain(rows: list[dict]) -> list[Phase]:
 
 async def save_phases(
     session: AsyncSession, *, tenant_id: str | UUID, actor: dict, site_type: str, phases: list[dict],
+    duration_days: Optional[int] = None,
 ) -> list[dict]:
-    """Replace one site type's plan after validating it against its duration."""
+    """Replace one site type's plan after validating it against its duration.
+    ``duration_days`` also sets that site type's programme length, so a
+    template and its length are saved together."""
     if site_type not in SITE_TYPES:
         raise _unprocessable("Unknown site type.")
     settings = await get_settings(session, tenant_id)
-    duration = settings["mall_duration_days" if site_type == "mall" else "non_mall_duration_days"]
+    duration_key = "mall_duration_days" if site_type == "mall" else "non_mall_duration_days"
+    duration = settings[duration_key]
+    if duration_days is not None:
+        try:
+            duration = int(duration_days)
+        except (TypeError, ValueError):
+            raise _unprocessable("The programme length must be a whole number of days.") from None
+        if not 5 <= duration <= 365:
+            raise _unprocessable("Programme durations must be between 5 and 365 days.")
     try:
         domain = [
             Phase(str(p.get("phase_key") or "").strip()[:24], str(p.get("name") or "").strip()[:80],
@@ -246,6 +290,17 @@ async def save_phases(
     if problem:
         raise _unprocessable(problem)
     async with transaction(session):
+        if duration != settings[duration_key]:
+            # duration_key is one of two module constants, never request data.
+            await session.execute(
+                text(f"""
+                    INSERT INTO vendor_settings (tenant_id, {duration_key}, updated_by, updated_at)
+                    VALUES (:tid, :d, :uid, now())
+                    ON CONFLICT (tenant_id) DO UPDATE SET {duration_key} = EXCLUDED.{duration_key},
+                        updated_by = EXCLUDED.updated_by, updated_at = now()
+                """),  # skipcq: BAN-B608
+                {"tid": tenant_id, "d": duration, "uid": actor["sub"]},
+            )
         await session.execute(
             text("DELETE FROM vendor_plan_phases WHERE tenant_id = :tid AND site_type = :st"),
             {"tid": tenant_id, "st": site_type},
@@ -260,7 +315,7 @@ async def save_phases(
             )
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=None, actor_id=actor["sub"], actor_name=actor.get("name"),
-            action="vendor_phases_updated", entity_type="vendor_plan_phases", detail=f"site_type={site_type}",
+            action="vendor_phases_updated", entity_type="vendor_plan_phases", detail=f"site_type={site_type} days={duration}",
         )
     return await get_phases(session, tenant_id)
 
@@ -271,7 +326,7 @@ async def get_checklist(session: AsyncSession, tenant_id: str | UUID, *, active_
         await _seed_templates_if_empty(session, tenant_id)
     rows = (await session.execute(
         text("""
-            SELECT id, kind, label, sort_order, active FROM vendor_checklist_items
+            SELECT id, kind, label, sort_order, active, visibility FROM vendor_checklist_items
              WHERE tenant_id = :tid ORDER BY kind DESC, sort_order
         """),
         {"tid": tenant_id},
@@ -289,17 +344,21 @@ async def save_checklist(session: AsyncSession, *, tenant_id: str | UUID, actor:
             raise _unprocessable("Unknown checklist kind.")
         if not label:
             raise _unprocessable("Every checklist item needs a label.")
-        clean.append((str(it["id"]) if it.get("id") else None, kind, label, bool(it.get("active", True)), i))
+        vis = it.get("visibility") or default_visibility(kind)
+        if vis not in VISIBILITIES:
+            raise _unprocessable("Choose who sees each checklist item.")
+        clean.append((str(it["id"]) if it.get("id") else None, kind, label, bool(it.get("active", True)), i, vis))
     async with transaction(session):
         keep: list[str] = []
-        for item_id, kind, label, active, order in clean:
+        for item_id, kind, label, active, order, vis in clean:
             if item_id:
                 res = await session.execute(
                     text("""
-                        UPDATE vendor_checklist_items SET kind = :k, label = :l, active = :a, sort_order = :o
+                        UPDATE vendor_checklist_items SET kind = :k, label = :l, active = :a, sort_order = :o,
+                               visibility = :v
                          WHERE id = CAST(:id AS uuid) AND tenant_id = :tid
                     """),
-                    {"k": kind, "l": label, "a": active, "o": order, "id": item_id, "tid": tenant_id},
+                    {"k": kind, "l": label, "a": active, "o": order, "v": vis, "id": item_id, "tid": tenant_id},
                 )
                 if getattr(res, "rowcount", 0):
                     keep.append(item_id)
@@ -307,10 +366,10 @@ async def save_checklist(session: AsyncSession, *, tenant_id: str | UUID, actor:
             new_id = str(uuid.uuid4())
             await session.execute(
                 text("""
-                    INSERT INTO vendor_checklist_items (id, tenant_id, kind, label, active, sort_order)
-                    VALUES (CAST(:id AS uuid), :tid, :k, :l, :a, :o)
+                    INSERT INTO vendor_checklist_items (id, tenant_id, kind, label, active, sort_order, visibility)
+                    VALUES (CAST(:id AS uuid), :tid, :k, :l, :a, :o, :v)
                 """),
-                {"id": new_id, "tid": tenant_id, "k": kind, "l": label, "a": active, "o": order},
+                {"id": new_id, "tid": tenant_id, "k": kind, "l": label, "a": active, "o": order, "v": vis},
             )
             keep.append(new_id)
         await session.execute(
@@ -343,7 +402,9 @@ async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dic
         text("""
             SELECT v.id, v.name, v.legal_name, v.gstin, v.status, v.created_at,
                    (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
-                     WHERE vu.vendor_id = v.id AND u.is_active) AS user_count,
+                     WHERE vu.vendor_id = v.id AND u.is_active AND vu.vendor_role <> 'client_staff') AS user_count,
+                   (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
+                     WHERE vu.vendor_id = v.id AND u.is_active AND vu.vendor_role = 'client_staff') AS client_count,
                    (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
                      WHERE vu.vendor_id = v.id AND NOT u.is_active) AS pending_count,
                    (SELECT count(*) FROM vendor_projects p WHERE p.vendor_id = v.id) AS project_count
@@ -355,21 +416,31 @@ async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dic
     return [{
         "id": str(r["id"]), "name": r["name"], "legal_name": r["legal_name"], "gstin": r["gstin"],
         "status": r["status"],
-        "staff_code": codes.get((str(r["id"]), "staff")), "user_count": r["user_count"] or 0,
+        "staff_code": codes.get((str(r["id"]), "staff")), "client_code": codes.get((str(r["id"]), "client")),
+        "user_count": r["user_count"] or 0, "client_count": r["client_count"] or 0,
         "pending_count": r["pending_count"] or 0, "project_count": r["project_count"] or 0,
     } for r in rows]
 
 
-async def _insert_code(session: AsyncSession, *, tenant_id, vendor_id, kind: str, actor_id) -> str:
-    code = new_vendor_code()
-    await session.execute(
-        text("""
-            INSERT INTO vendor_codes (tenant_id, vendor_id, kind, code, created_by)
-            VALUES (:tid, :vid, :kind, :code, :uid)
-        """),
-        {"tid": tenant_id, "vid": vendor_id, "kind": kind, "code": code, "uid": actor_id},
-    )
-    return code
+async def _insert_code(session: AsyncSession, *, tenant_id, vendor_id, kind: str, actor_id,
+                       vendor_name: Optional[str] = None) -> str:
+    """Mint a live code of `kind`, retrying on a clash with another live code
+    of this workspace (ON CONFLICT DO NOTHING covers the partial unique index)."""
+    for _ in range(25):
+        code = new_vendor_code(vendor_name)
+        res = await session.execute(
+            text("""
+                INSERT INTO vendor_codes (tenant_id, vendor_id, kind, code, created_by)
+                VALUES (:tid, :vid, :kind, :code, :uid)
+                ON CONFLICT DO NOTHING
+                RETURNING code
+            """),
+            {"tid": tenant_id, "vid": vendor_id, "kind": kind, "code": code, "uid": actor_id},
+        )
+        got = res.scalar()
+        if got:
+            return got
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Could not create a unique code. Try again.")
 
 
 async def fetch_vendor(session: AsyncSession, tenant_id, vendor_id) -> dict:
@@ -414,7 +485,7 @@ async def _create_owner(session: AsyncSession, *, tenant_id, vendor_id, email: s
 
 
 async def create_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
-    """Add a vendor company with a fresh staff code (and optionally its owner)."""
+    """Add a vendor company with both join codes (and optionally its owner)."""
     name = clean_text(body.get("name"), 120)
     if not name:
         raise _unprocessable("Enter the vendor company name.")
@@ -431,7 +502,8 @@ async def create_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: 
             {"id": vendor_id, "tid": tenant_id, "name": name, "legal": clean_text(body.get("legal_name"), 160),
              "gstin": clean_text(body.get("gstin"), 20), "uid": actor["sub"]},
         )
-        await _insert_code(session, tenant_id=tenant_id, vendor_id=vendor_id, kind="staff", actor_id=actor["sub"])
+        for kind in CODE_KINDS:
+            await _insert_code(session, tenant_id=tenant_id, vendor_id=vendor_id, kind=kind, actor_id=actor["sub"], vendor_name=name)
         if owner:
             await _create_owner(session, tenant_id=tenant_id, vendor_id=vendor_id, email=owner, name=None, actor=actor)
         await write_audit_event(
@@ -467,11 +539,12 @@ async def update_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: 
 
 
 async def rotate_code(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, kind: str) -> dict:
-    """Revoke the live staff code and mint a new one. Existing accounts
-    are unaffected; the old code simply stops working."""
-    if kind != "staff":
+    """Revoke the live code of `kind` and mint a new one (also creates a code
+    that is missing). Existing accounts are unaffected; the old code simply
+    stops working."""
+    if kind not in CODE_KINDS:
         raise _not_found("Code")
-    await fetch_vendor(session, tenant_id, vendor_id)
+    vendor = await fetch_vendor(session, tenant_id, vendor_id)
     async with transaction(session):
         await session.execute(
             text("""
@@ -480,7 +553,8 @@ async def rotate_code(session: AsyncSession, *, tenant_id: str | UUID, actor: di
             """),
             {"vid": str(vendor_id), "tid": tenant_id, "kind": kind},
         )
-        code = await _insert_code(session, tenant_id=tenant_id, vendor_id=vendor_id, kind=kind, actor_id=actor["sub"])
+        code = await _insert_code(session, tenant_id=tenant_id, vendor_id=vendor_id, kind=kind, actor_id=actor["sub"],
+                                  vendor_name=vendor["name"])
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=None, actor_id=actor["sub"], actor_name=actor.get("name"),
             action=f"vendor_{kind}_code_rotated", entity_type="vendor", entity_id=vendor_id,
@@ -505,14 +579,17 @@ async def invite_owner(session: AsyncSession, *, tenant_id: str | UUID, actor: d
 # ── Admission ────────────────────────────────────────────────────────────────
 
 def approver_for(mode: str, vendor_role: str) -> str:
-    """Who decides a pending vendor person: 'admin' or 'owner'. Owners are
-    always admitted by the business admin; staff follow the admission mode."""
-    if vendor_role == "owner" or mode == "admin_approves_all":
+    """Who decides a pending vendor person: 'admin' or 'owner'. Owners and
+    Blue Tokai staff (who joined with the Blue Tokai team code) are always
+    admitted by the business admin; the vendor's staff follow the admission
+    mode."""
+    if vendor_role in ("owner", "client_staff") or mode == "admin_approves_all":
         return "admin"
     return "owner"
 
 
-async def _pending_rows(session: AsyncSession, tenant_id, vendor_id: Optional[str] = None) -> Sequence[Any]:
+async def _pending_rows(session: AsyncSession, tenant_id, vendor_id: Optional[str] = None,
+                        *, vendor_team_only: bool = False) -> Sequence[Any]:
     return (await session.execute(
         text("""
             SELECT u.id, u.email, u.created_at, vu.vendor_id, vu.vendor_role, v.name AS vendor_name
@@ -521,9 +598,10 @@ async def _pending_rows(session: AsyncSession, tenant_id, vendor_id: Optional[st
               JOIN vendors v ON v.id = vu.vendor_id
              WHERE u.tenant_id = :tid AND u.role = 'vendor' AND u.is_active = false
                AND (CAST(:vid AS text) IS NULL OR CAST(vu.vendor_id AS text) = CAST(:vid AS text))
+               AND (NOT :team OR vu.vendor_role <> 'client_staff')
              ORDER BY u.created_at
         """),
-        {"tid": tenant_id, "vid": vendor_id},
+        {"tid": tenant_id, "vid": vendor_id, "team": vendor_team_only},
     )).mappings().all()
 
 
@@ -566,7 +644,9 @@ async def decide_pending(
             raise _not_found("Request")
         who = approver_for(mode, row["vendor_role"])
         if as_owner_of is not None:
-            if str(row["vendor_id"]) != str(as_owner_of):
+            # Blue Tokai staff joining a vendor are the client's business: the
+            # owner never sees them, so they read as not found, not forbidden.
+            if str(row["vendor_id"]) != str(as_owner_of) or row["vendor_role"] == "client_staff":
                 raise _not_found("Request")
             if who != "owner":
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Your client approves new staff for this workspace.")
@@ -597,9 +677,11 @@ async def decide_pending(
 
 
 async def owner_staff_view(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str) -> dict:
-    """The vendor owner's Team page: staff code, waiting people, active team."""
+    """The vendor owner's Team page: the vendor team code, waiting people, the
+    active team, and (read-only) the client's staff on this vendor's sites.
+    The Blue Tokai team code and its join requests are never shown here."""
     mode = (await get_settings(session, tenant_id))["admission_mode"]
-    staff = (await session.execute(
+    people = (await session.execute(
         text("""
             SELECT u.id, u.email, u.name, vu.vendor_role, vu.approved_at
               FROM users u JOIN vendor_users vu ON vu.user_id = u.id
@@ -610,9 +692,11 @@ async def owner_staff_view(session: AsyncSession, *, tenant_id: str | UUID, vend
     )).mappings().all()
     codes = await _live_codes(session, tenant_id)
     return {
-        "staff": [{**dict(r), "id": str(r["id"])} for r in staff],
+        "staff": [{**dict(r), "id": str(r["id"])} for r in people if r["vendor_role"] != "client_staff"],
+        "client_team": [{"id": str(r["id"]), "name": r["name"], "email": r["email"]}
+                        for r in people if r["vendor_role"] == "client_staff"],
         "pending": [{"id": str(r["id"]), "email": r["email"], "created_at": r["created_at"]}
-                    for r in await _pending_rows(session, tenant_id, vendor_id)],
+                    for r in await _pending_rows(session, tenant_id, vendor_id, vendor_team_only=True)],
         "staff_code": codes.get((str(vendor_id), "staff")),
         "can_approve": mode == "owner_approves_staff",
     }

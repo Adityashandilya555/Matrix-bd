@@ -33,7 +33,7 @@ def test_approver_rule():
 def _settings_row(mode):
     from datetime import time
     return {"admission_mode": mode, "update_cutoff_local": time(19, 0), "timezone": "Asia/Kolkata",
-            "mall_duration_days": 40, "non_mall_duration_days": 45, "portal_title": None, "accent_color": None,
+            "mall_duration_days": 70, "non_mall_duration_days": 45, "portal_title": None, "accent_color": None,
             "welcome_text": None, "support_contact": None, "logo_path": None}
 
 
@@ -87,10 +87,11 @@ async def test_settings_validation(make_session):
         assert e.value.status_code == 422 and msg in e.value.detail
 
 
-def test_new_codes_have_full_entropy():
-    from app.services.tenancy_service import is_full_entropy_code
-    code = vendor_service.new_vendor_code()
-    assert code.startswith("VND-") and is_full_entropy_code(code) and len(code) == 20
+def test_new_codes_are_short():
+    # Short on purpose (fit-out v2): joining also needs the workspace's 64-bit
+    # code, is rate-limited and waits for an approval. See test_vendor_fitout_v2.
+    code = vendor_service.new_vendor_code("Shreeji")
+    assert code.startswith("SHR-") and len(code) == 8
 
 
 def test_matrix_assign_role_refuses_vendor_signups():

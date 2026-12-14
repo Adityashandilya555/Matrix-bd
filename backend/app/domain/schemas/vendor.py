@@ -16,7 +16,7 @@ class VendorSettingsIn(BaseModel):
     admission_mode: Literal["owner_approves_staff", "admin_approves_all"]
     update_cutoff_local: str = "19:00"
     timezone: str = "Asia/Kolkata"
-    mall_duration_days: int = 40
+    mall_duration_days: int = 70
     non_mall_duration_days: int = 45
     portal_title: Optional[str] = Field(default=None, max_length=80)
     accent_color: Optional[str] = Field(default=None, max_length=7)
@@ -40,6 +40,8 @@ class PhasesIn(BaseModel):
 
     site_type: Literal["mall", "non_mall"]
     phases: list[PhaseIn]
+    # Saved with the plan: this site type's programme length in days.
+    duration_days: Optional[int] = None
 
 
 class ChecklistItemIn(BaseModel):
@@ -48,6 +50,9 @@ class ChecklistItemIn(BaseModel):
     id: Optional[str] = None
     kind: Literal["mobilisation_vendor", "mobilisation_brand"]
     label: str = Field(min_length=1, max_length=200)
+    # Who sees it besides the business admin: everyone, Blue Tokai staff only,
+    # or the vendor team only. Absent → the kind's default.
+    visibility: Optional[Literal["all", "client", "vendor"]] = None
     active: bool = True
     sort_order: int = 0
 
@@ -84,25 +89,27 @@ class OwnerInviteIn(BaseModel):
 
 
 class ProjectCreateIn(BaseModel):
-    """A PO issued to a vendor company."""
+    """A site allocated to a vendor company. Name, city, model, CA code and
+    budget come from the site; the start date defaults to the accepted project
+    start date, and a different one here moves that date too."""
 
     vendor_id: str
-    site_id: Optional[str] = None
-    ca_code: Optional[str] = Field(default=None, max_length=40)
-    name: str = Field(min_length=1, max_length=160)
-    city: str = Field(min_length=1, max_length=80)
-    brand: Optional[str] = Field(default=None, max_length=80)
+    site_id: str
+    brand: Optional[Literal["BTC", "GOT"]] = None
     site_type: Literal["mall", "non_mall"] = "non_mall"
-    po_number: str = Field(min_length=1, max_length=60)
-    po_value: float = Field(gt=0)
-    po_date: str
-    start_date: str
+    start_date: Optional[str] = None
 
 
-class AcceptPoIn(BaseModel):
-    """Vendor's confirmed start date."""
+class StartDateIn(BaseModel):
+    """A new start date for an allocated site (moves the project start date too)."""
 
     start_date: str
+
+
+class BrandChecksIn(BaseModel):
+    """Blue Tokai staff's ticks on Blue Tokai's checklist items."""
+
+    checks: dict[str, bool] = Field(default_factory=dict)
 
 
 class InitiationIn(BaseModel):

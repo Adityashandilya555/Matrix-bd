@@ -262,14 +262,16 @@ async def insert_pending_signup(
 # tenant lookups above serve them too. These are the vendor-specific reads.
 
 async def get_vendor_join_code(db: AsyncSession, code: str, tenant_id: Any) -> Optional[RowMapping]:
-    """A live vendor STAFF code of THIS tenant, with the vendor's status.
-    Used only by /auth/signup/vendor; another tenant's code never matches."""
+    """A live vendor join code of THIS tenant (either kind: the vendor team's
+    'staff' code or the Blue Tokai team's 'client' code), with the vendor's
+    status. Used only by /auth/signup/vendor; another tenant's code never
+    matches."""
     return (await db.execute(
         text("""
-            SELECT vc.vendor_id, vc.tenant_id, v.status AS vendor_status
+            SELECT vc.vendor_id, vc.tenant_id, vc.kind, v.status AS vendor_status
               FROM vendor_codes vc
               JOIN vendors v ON v.id = vc.vendor_id
-             WHERE upper(vc.code) = upper(:code) AND vc.kind = 'staff'
+             WHERE upper(vc.code) = upper(:code) AND vc.kind IN ('staff', 'client')
                AND vc.revoked_at IS NULL AND vc.tenant_id = :tid
         """),
         {"code": code, "tid": tenant_id},

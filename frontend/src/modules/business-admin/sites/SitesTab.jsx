@@ -5,10 +5,67 @@ import { humanizeAuditDetail } from '../../../services/api/audit.js';
 import { getAdminSiteDocuments, getReversibleActions, undoReversibleAction, deleteSite } from '../../../services/api/businessAdminApi.js';
 import { reviveSite } from '../../../services/api/adapters/httpAdapter.js';
 import { usePageContext } from '../../../App.jsx';
+import { listVendorProjects } from '../../../services/api/vendorAdminApi.js';
+import { FitoutDetail } from '../../vendor-portal/FitoutBoard.jsx';
+import { STATUS_LABEL } from '../../vendor-portal/format.js';
 // Every site rendered as a BD-style pipeline card (LOI → Legal → CA → Design →
 // Excellence → Project → NSO → Launch), each node coloured + labelled by that
 // module's status. Click a site for its full cross-module history (the
-// /sites/{id}/activity audit feed) and uploaded documents.
+// /sites/{id}/activity audit feed) and uploaded documents. A site allocated to
+// a fit-out vendor also shows its fit-out status on the row (highlighted when a
+// daily update is missing or a phase is late) and in full in the drawer.
+
+// {siteId: vendor project summary} for the workspace's fit-outs. A failure
+// (an older backend, or no access) just means no fit-out chips.
+function useFitouts() {
+  const [map, setMap] = React.useState({});
+  React.useEffect(() => {
+    let live = true;
+    listVendorProjects()
+      .then((d) => {
+        if (!live) return;
+        const out = {};
+        for (const p of d.projects || []) {
+          if (!p.siteId) continue;
+          const cur = out[p.siteId];
+          if (!cur || (cur.status !== 'active' && p.status === 'active')) out[p.siteId] = p;
+        }
+        setMap(out);
+      })
+      .catch(() => { /* no fit-out data: rows simply show none */ });
+    return () => { live = false; };
+  }, []);
+  return map;
+}
+
+function FitoutChip({ p }) {
+  const late = p.attention;
+  const n = (p.delayedPhases || []).length;
+  const text = [`Fit-out · ${STATUS_LABEL[p.scheduleStatus] || p.scheduleStatus}`,
+    p.day >= 1 && p.status === 'active' ? `day ${p.day}/${p.duration}` : null,
+    n ? `${n} phase${n > 1 ? 's' : ''} late` : null,
+    (p.flags || []).includes('update_missing') ? 'update missing' : null].filter(Boolean).join(' · ');
+  return (
+    <span title={`${p.vendorName}: ${Math.round(p.actualPct)}% done, plan ${Math.round(p.plannedPct)}%`}
+      style={{ display: 'inline-flex', alignItems: 'center', height: 22, padding: '0 9px', borderRadius: 999, fontSize: 11, fontWeight: 700,
+        color: late ? T.dangerText : T.textMuted, background: late ? T.dangerSoft : T.chip,
+        border: `1px solid ${late ? cm(T.danger, 40) : T.line}` }}>{text}</span>
+  );
+}
+
+function FitoutSection({ project }) {
+  return (
+    <div style={{ marginBottom: 18, paddingBottom: 16, borderBottom: `1px solid ${T.line}` }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 10 }}>
+        <Icon.box size={14} />
+        <span style={{ fontSize: 9.5, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: T.textMuted }}>
+          Vendor fit-out · {project.vendorName}
+        </span>
+      </div>
+      <div className="vp-root vp-embedded"><FitoutDetail projectId={project.id} /></div>
+    </div>
+  );
+}
 
 function ReviveDialog({ site, onCancel, onConfirm, busy }) {
   const [note, setNote] = React.useState('');
@@ -338,7 +395,7 @@ function DocumentsSection({ siteId }) {
   );
 }
 
-function HistoryDrawer({ site, fetchHistory, onClose, readOnly = false }) {
+function HistoryDrawer({ site, fetchHistory, onClose, readOnly = false, fitout = null }) {
   const [state, setState] = React.useState({ status: 'loading', items: [], error: null });
   const [mod, setMod] = React.useState('all');
   // audit_log_id -> reversible id, for the entries this admin may still undo.
@@ -411,6 +468,7 @@ function HistoryDrawer({ site, fetchHistory, onClose, readOnly = false }) {
       headerRight={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: T.textMuted, marginTop: 6 }}>
         <Icon.clock size={14} /> Full history</span>}>
 
+      {site && fitout && <FitoutSection key={fitout.id} project={fitout} />}
       {site && <DocumentsSection siteId={site.siteId} />}
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginBottom: 10 }}>
@@ -540,6 +598,7 @@ export default function SitesTab({ data, fetchHistory, onRetry, filter: filterPr
   const setFilter = onFilterChange ?? setFilterState;
   const [query, setQuery] = React.useState('');
   const [openSite, setOpenSite] = React.useState(null);
+  const fitouts = useFitouts();
 
   const [reviving, setReviving] = React.useState(null);
   // { site, step } — step 1 is "are you sure", step 2 is the point of no return.
@@ -674,6 +733,7 @@ export default function SitesTab({ data, fetchHistory, onRetry, filter: filterPr
                   <span style={{ fontSize: 12, color: T.textFaint }}>
                     {s.city}{narrative ? ` · ${narrative}` : ''}
                   </span>
+                  {fitouts[s.siteId] && <FitoutChip p={fitouts[s.siteId]} />}
                   <span style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
                     {!readOnly && filter === 'rejected' && (
                       <button onClick={(e) => { e.stopPropagation(); setReviving(s); }} className="zm-btn-danger"
@@ -717,7 +777,8 @@ export default function SitesTab({ data, fetchHistory, onRetry, filter: filterPr
         </div>
       )}
 
-      <HistoryDrawer site={openSite} fetchHistory={fetchHistory} onClose={() => setOpenSite(null)} readOnly={readOnly} />
+      <HistoryDrawer site={openSite} fetchHistory={fetchHistory} onClose={() => setOpenSite(null)} readOnly={readOnly}
+        fitout={openSite ? fitouts[openSite.siteId] || null : null} />
       {reviving && <ReviveDialog site={reviving} onCancel={() => setReviving(null)} onConfirm={onReviveConfirm} busy={busy}/>}
       {deleting && (
         <DeleteSiteDialog

@@ -96,3 +96,18 @@ textarea.vp-input { min-height: 72px; resize: vertical; }
 .vp-center { min-height: 60vh; display: grid; place-items: center; text-align: center; padding: 24px; }
 .vp-error { color: var(--vp-bad); font-size: 13px; }
 @media (prefers-reduced-motion: no-preference) { .vp-card, .vp-btn { transition: border-color .15s; } }
+/* Fit-out v2: sites that need attention (no daily update, or a phase past its
+   end day) are outlined in the "bad" tone everywhere they are listed. */
+.vp-site.attn, .vp-card.attn { border-color: var(--vp-bad); box-shadow: inset 3px 0 0 var(--vp-bad); }
+.vp-tbl tr.attn td:first-child { box-shadow: inset 3px 0 0 var(--vp-bad); }
+.vp-tbl tr.attn td { background: var(--vp-bad-soft); }
+.vp-late { color: var(--vp-bad); font-weight: 600; }
+.vp-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.vp-chip { border: 1px solid var(--zm-line); background: var(--zm-surface); color: var(--zm-fg-2); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.vp-chip[aria-pressed="true"] { background: var(--zm-fg); color: var(--zm-bg); border-color: var(--zm-fg); }
+.vp-search { position: relative; }
+.vp-options { position: absolute; z-index: 10; left: 0; right: 0; top: 100%; margin-top: 4px; background: var(--zm-surface); border: 1px solid var(--zm-line); border-radius: 8px; max-height: 320px; overflow: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
+.vp-option { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--zm-line); background: none; color: inherit; font: inherit; cursor: pointer; }
+.vp-option:last-child { border-bottom: 0; }
+.vp-option:hover, .vp-option:focus-visible { background: var(--zm-surface-2); outline: none; }
+.vp-input[readonly] { background: var(--zm-surface-2); color: var(--zm-fg-2); }

@@ -1041,7 +1041,7 @@ CREATE INDEX idx_emag_target_supervisor_live
   ON public.executive_module_access_grants (target_supervisor_id, module)
   WHERE status = 'approved';
 
--- ── Vendor platform (migration 20261104_vendor_platform_foundation.sql) ──────
+-- ── Vendor platform (migrations 20261104_vendor_platform_foundation.sql, 20261214_vendor_fitout_v2.sql)
 -- users.role also admits 'vendor' (users_role_check). Reference copy only;
 -- the migration is the source of truth.
 CREATE TABLE IF NOT EXISTS public.vendors (
@@ -1076,14 +1076,16 @@ CREATE TABLE IF NOT EXISTS public.vendor_users (
     CONSTRAINT vendor_users_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
     CONSTRAINT vendor_users_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE,
     CONSTRAINT vendor_users_approved_by_fkey FOREIGN KEY (approved_by) REFERENCES public.users(id) ON DELETE SET NULL,
-    CONSTRAINT chk_vendor_users_role CHECK (vendor_role IN ('owner', 'site_supervisor'))
+    CONSTRAINT chk_vendor_users_role CHECK (vendor_role IN ('owner', 'site_supervisor', 'client_staff'))
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_users_vendor ON public.vendor_users (vendor_id);
 
 -- staff = the code site staff enter on the Vendor side's Join tab of the
 -- workspace's login page (vendors sign in with the workspace code itself, then
--- choose Vendor login). `kind` leaves room for other code kinds later.
--- Revoke-then-insert on rotation, like observer_codes; old rows stay as history.
+-- choose Vendor login). kind 'staff' is the vendor team's code (the owner
+-- approves joiners); 'client' is the Blue Tokai team's code (the business admin
+-- approves). Revoke-then-insert on rotation, like observer_codes; old rows stay
+-- as history.
 CREATE TABLE IF NOT EXISTS public.vendor_codes (
     id          uuid NOT NULL DEFAULT uuid_generate_v4(),
     tenant_id   uuid NOT NULL,
@@ -1097,21 +1099,21 @@ CREATE TABLE IF NOT EXISTS public.vendor_codes (
     CONSTRAINT vendor_codes_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
     CONSTRAINT vendor_codes_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE CASCADE,
     CONSTRAINT vendor_codes_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL,
-    CONSTRAINT chk_vendor_codes_kind CHECK (kind IN ('staff'))
+    CONSTRAINT chk_vendor_codes_kind CHECK (kind IN ('staff', 'client'))
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_codes_live_per_kind
     ON public.vendor_codes (vendor_id, kind) WHERE revoked_at IS NULL;
--- Codes are looked up case-insensitively from public endpoints; a live code is
--- unique across ALL tenants so a lookup can never be ambiguous.
-CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_codes_live_code
-    ON public.vendor_codes (upper(code)) WHERE revoked_at IS NULL;
+-- Codes are short and looked up case-insensitively within the workspace whose
+-- login page is used, so a live code is unique per workspace.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_codes_live_code_tenant
+    ON public.vendor_codes (tenant_id, upper(code)) WHERE revoked_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS public.vendor_settings (
     tenant_id               uuid NOT NULL,
     admission_mode          text NOT NULL DEFAULT 'owner_approves_staff',
     update_cutoff_local     time NOT NULL DEFAULT '19:00',
     timezone                text NOT NULL DEFAULT 'Asia/Kolkata',
-    mall_duration_days      integer NOT NULL DEFAULT 40,
+    mall_duration_days      integer NOT NULL DEFAULT 70,
     non_mall_duration_days  integer NOT NULL DEFAULT 45,
     portal_title            text,
     accent_color            text,
@@ -1152,9 +1154,11 @@ CREATE TABLE IF NOT EXISTS public.vendor_checklist_items (
     label       text NOT NULL,
     sort_order  integer NOT NULL DEFAULT 0,
     active      boolean NOT NULL DEFAULT true,
+    visibility  text NOT NULL DEFAULT 'all',
     CONSTRAINT vendor_checklist_items_pkey PRIMARY KEY (id),
     CONSTRAINT vendor_checklist_items_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
-    CONSTRAINT chk_vendor_checklist_kind CHECK (kind IN ('mobilisation_vendor', 'mobilisation_brand'))
+    CONSTRAINT chk_vendor_checklist_kind CHECK (kind IN ('mobilisation_vendor', 'mobilisation_brand')),
+    CONSTRAINT chk_vendor_checklist_visibility CHECK (visibility IN ('all', 'client', 'vendor'))
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_checklist_items_tenant ON public.vendor_checklist_items (tenant_id);
 
@@ -1171,8 +1175,10 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     city              text NOT NULL,
     brand             text,
     site_type         text NOT NULL DEFAULT 'non_mall',
-    po_number         text NOT NULL,
-    po_value          numeric(14,2) NOT NULL,
+    model             text,
+    po_number         text,
+    po_value          numeric(14,2),
+    budget_amount     numeric(14,2),
     po_date           date NOT NULL,
     start_date        date NOT NULL,
     accepted_at       timestamp with time zone,
@@ -1194,8 +1200,7 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     CONSTRAINT vendor_projects_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT chk_vendor_projects_site_type CHECK (site_type IN ('mall', 'non_mall')),
     CONSTRAINT chk_vendor_projects_status CHECK (status IN ('active', 'handed_over', 'cancelled')),
-    CONSTRAINT chk_vendor_projects_po_value CHECK (po_value > 0),
-    CONSTRAINT chk_vendor_projects_dates CHECK (start_date >= po_date)
+    CONSTRAINT chk_vendor_projects_po_value CHECK (po_value > 0)
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_tenant_vendor ON public.vendor_projects (tenant_id, vendor_id);
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_site ON public.vendor_projects (site_id);
@@ -1243,6 +1248,23 @@ CREATE TABLE IF NOT EXISTS public.vendor_update_progress (
     CONSTRAINT vendor_update_progress_update_id_fkey FOREIGN KEY (update_id) REFERENCES public.vendor_daily_updates(id) ON DELETE CASCADE,
     CONSTRAINT chk_vendor_update_progress_percent CHECK (percent BETWEEN 0 AND 100)
 );
+
+-- One row per site, flag and day, written by the vendor watch loop.
+CREATE TABLE IF NOT EXISTS public.vendor_alerts (
+    id          uuid NOT NULL DEFAULT uuid_generate_v4(),
+    tenant_id   uuid NOT NULL,
+    project_id  uuid NOT NULL,
+    kind        text NOT NULL,
+    alert_date  date NOT NULL,
+    detail      text,
+    created_at  timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT vendor_alerts_pkey PRIMARY KEY (id),
+    CONSTRAINT vendor_alerts_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_alerts_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT chk_vendor_alerts_kind CHECK (kind IN ('update_missing', 'phase_delayed')),
+    CONSTRAINT uq_vendor_alerts_day UNIQUE (project_id, kind, alert_date)
+);
+CREATE INDEX IF NOT EXISTS idx_vendor_alerts_tenant_date ON public.vendor_alerts (tenant_id, alert_date);
 
 -- ── NSO integration outbox (migration 20261120_integration_outbox.sql) ───────
 -- Reference copy only; the migration is the source of truth. On Supabase the

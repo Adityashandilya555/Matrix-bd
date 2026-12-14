@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     # How often the drain loop runs (seconds). 30s keeps latency low without
     # hammering the DB or Resend rate limits.
     notification_drain_interval_secs: int = 30
+    # Vendor fit-out scheduler: how often to look for sites without a daily
+    # update or with a phase past its end day, record them and email the people
+    # responsible (app/services/vendor_watch_service.py). 0 turns it off.
+    vendor_watch_interval_secs: int = Field(3600, ge=0)
 
     # ── NSO platform integration (signed webhooks) ──────────────────────────
     # Fernet key(s) that encrypt each workspace's webhook signing secret at rest.

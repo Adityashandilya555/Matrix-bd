@@ -174,6 +174,23 @@ async def _email_drain_loop() -> None:
         await asyncio.sleep(interval)
 
 
+async def _vendor_watch_loop(interval: int) -> None:
+    """Flag vendor sites that fell behind and queue emails (vendor_watch_service).
+
+    Errors inside one run are logged and the loop carries on."""
+    from app.services.vendor_watch_service import scan_all
+
+    log.info("vendor_watch: loop started (interval=%ds)", interval)
+    while True:
+        try:
+            count = await scan_all()
+            if count:
+                log.info("vendor_watch: %d new site alert(s)", count)
+        except Exception:
+            log.exception("vendor_watch: unexpected error in scan run")
+        await asyncio.sleep(interval)
+
+
 async def _verify_integration_tables() -> bool:
     """True when the NSO integration tables exist.
 
@@ -548,10 +565,15 @@ async def lifespan(app: FastAPI):
     integration_ready = await _verify_integration_tables()
     sender_task = _start_integration_sender() if integration_ready else None
 
+    # ── Vendor fit-out scheduler (VENDOR_WATCH_INTERVAL_SECS=0 turns it off).
+    watch_task: asyncio.Task | None = None
+    if settings.vendor_watch_interval_secs > 0:
+        watch_task = asyncio.create_task(_vendor_watch_loop(settings.vendor_watch_interval_secs))
+
     yield
 
     # ── Graceful shutdown.
-    for task in (drain_task, sender_task):
+    for task in (drain_task, sender_task, watch_task):
         if task:
             task.cancel()
             with suppress(asyncio.CancelledError):
