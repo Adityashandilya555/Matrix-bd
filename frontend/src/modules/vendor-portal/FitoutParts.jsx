@@ -27,24 +27,47 @@ export function AttentionLine({ p }) {
   return t ? <div className="vp-small vp-late">{t}</div> : null;
 }
 
-// All / Mall / Non-mall, plus "Needs attention".
-export function SiteFilters({ rows, type, onType, attention, onAttention }) {
-  const count = (t) => rows.filter((r) => t === 'all' || r.siteType === t).length;
-  const flagged = rows.filter((r) => r.attention).length;
+export const ofType = (rows, type) => rows.filter((r) => type === 'all' || r.siteType === type); // skipcq: JS-0833
+
+// All / Mall / Non-mall, plus one chip per state: { key, label, rows }, where
+// rows are the sites in that state. Each count allows for the other filter.
+export function SiteFilters({ rows, type, onType, states, show, onShow }) {
+  const shown = states.find((s) => s.key === show)?.rows || rows;
   return (
     <div className="vp-chips" role="group" aria-label="Filter sites">
       {[['all', 'All'], ['mall', 'Mall'], ['non_mall', 'Non-mall']].map(([k, l]) => (
-        <button key={k} type="button" className="vp-chip" aria-pressed={type === k} onClick={() => onType(k)}>{l} · {count(k)}</button>
+        <button key={k} type="button" className="vp-chip" aria-pressed={type === k} onClick={() => onType(k)}>{l} · {ofType(shown, k).length}</button>
       ))}
-      {onAttention && (
-        <button type="button" className="vp-chip" aria-pressed={attention} onClick={() => onAttention(!attention)}>Needs attention · {flagged}</button>
-      )}
+      <span className="vp-chips-gap" />
+      {states.map((s) => (
+        <button key={s.key} type="button" className={`vp-chip${s.rows.length ? ' has' : ''}`} aria-pressed={show === s.key}
+          onClick={() => onShow(show === s.key ? null : s.key)}>{s.label} · {ofType(s.rows, type).length}</button>
+      ))}
     </div>
   );
 }
 
-export function filterSites(rows, type, attention) {
-  return rows.filter((r) => (type === 'all' || r.siteType === type) && (!attention || r.attention));
+// A native modal dialog: the browser holds focus inside, closes it on Escape
+// and hands focus back. `side` docks it to the right edge, full height.
+export function Dialog({ title, side = false, onClose, children }) {
+  const ref = React.useRef(null);
+  const titleId = React.useId();
+  React.useEffect(() => { if (!ref.current.open) ref.current.showModal(); }, []);
+  const close = () => ref.current.close();
+  return (
+    // Pressing the backdrop closes it too; the Close button is the keyboard way.
+    // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
+    <dialog ref={ref} className={`vp-dialog${side ? ' side' : ''}`} aria-labelledby={titleId} onClose={onClose}
+      onMouseDown={(e) => { if (e.target === ref.current) close(); }}>
+      <div className="vp-dialog-in">
+        <div className="vp-row vp-between" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
+          <h2 id={titleId}>{title}</h2>
+          <button type="button" className="vp-btn sm" onClick={close}>Close</button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
 }
 
 // The plan's phases with planned vs actual and, for a late phase, how late.

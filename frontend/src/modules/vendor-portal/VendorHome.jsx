@@ -8,7 +8,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getVendorHome } from '../../services/api/vendorPortalApi.js';
 import { VendorContext } from './context.js';
-import { AttentionLine, SITE_TYPE_LABEL, SiteFilters, StatusPill, filterSites } from './FitoutParts.jsx';
+import { AttentionLine, SITE_TYPE_LABEL, SiteFilters, StatusPill, ofType } from './FitoutParts.jsx';
 import { fmtDate, lakh, slipText } from './format.js';
 
 export { StatusPill };
@@ -47,7 +47,7 @@ export default function VendorHome() {
   const navigate = useNavigate();
   const [state, setState] = React.useState({ status: 'loading' });
   const [type, setType] = React.useState('all');
-  const [attention, setAttention] = React.useState(false);
+  const [show, setShow] = React.useState(null);
 
   const load = React.useCallback(() => {
     getVendorHome()
@@ -61,6 +61,8 @@ export default function VendorHome() {
     return <div className="vp-card"><p className="vp-error">{state.message}</p><div><button type="button" className="vp-btn" onClick={load}>Try again</button></div></div>;
   }
   const { kpis = {}, alerts = [], projects = [] } = state.data;
+  const states = [{ key: 'attention', label: 'Needs attention', rows: projects.filter((p) => p.attention) }];
+  const shown = ofType(show ? states[0].rows : projects, type);
   const open = (id, tab) => navigate(`/vendor/sites/${encodeURIComponent(id)}${tab ? `?tab=${tab}` : ''}`);
 
   return (
@@ -87,10 +89,10 @@ export default function VendorHome() {
         </div>
       )}
       <div className="vp-row vp-between"><h2 style={{ margin: 0, fontSize: 18 }}>{isOwner ? 'Allocated sites' : 'Sites allocated to you'}</h2>
-        {projects.length > 0 && <SiteFilters rows={projects} type={type} onType={setType} attention={attention} onAttention={setAttention} />}</div>
+        {projects.length > 0 && <SiteFilters rows={projects} type={type} onType={setType} states={states} show={show} onShow={setShow} />}</div>
       {projects.length
-        ? (filterSites(projects, type, attention).length
-            ? <div className="vp-sites">{filterSites(projects, type, attention).map((p) => <SiteCard key={p.id} p={p} showVendor={isClient} onOpen={() => open(p.id)} />)}</div>
+        ? (shown.length
+            ? <div className="vp-sites">{shown.map((p) => <SiteCard key={p.id} p={p} showVendor={isClient} onOpen={() => open(p.id)} />)}</div>
             : <div className="vp-card"><p className="vp-muted">No sites match these filters.</p></div>)
         : <div className="vp-card"><p className="vp-muted">{isOwner
           ? `No sites are allocated yet. They appear here when ${brand?.tenantName || 'the client'} allocates a site to your company.`

@@ -68,7 +68,8 @@ async def _world(engine, *, site_status="approved"):
 
 
 async def _allocate_to(s, made, w):
-    """Put the world's Blue Tokai person on the site."""
+    """Approve the PO and put the world's Blue Tokai person on the site."""
+    await projects.approve_po(s, tenant_id=w["tid"], actor=w["sup"], project_id=made["id"])
     await s.execute(text("insert into vendor_project_members (project_id, user_id, tenant_id) values (:p, :u, :t)"),
                     {"p": uuid.UUID(made["id"]), "u": w["staff"]["sub"], "t": w["tid"]})
 
@@ -78,8 +79,8 @@ async def test_a_start_date_cannot_move_under_a_daily_update_being_saved(engine,
     async with maker() as s:
         made = await projects.create_project(s, tenant_id=w["tid"], actor=w["sup"],
                                              body={"vendor_id": w["vid"], "site_id": str(w["sid"])})
-        await s.execute(text("update vendor_projects set accepted_at = now() where id = :p"), {"p": uuid.UUID(made["id"])})
         await _allocate_to(s, made, w)
+        await s.execute(text("update vendor_projects set accepted_at = now() where id = :p"), {"p": uuid.UUID(made["id"])})
         await s.commit()
 
     async with maker() as filing, maker() as moving:

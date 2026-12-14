@@ -93,10 +93,10 @@ async def test_a_project_person_is_vendor_staff_only_on_a_vendor_side_token(make
 
 def test_which_sites_a_portal_user_may_open():
     me = {"sub": "u1", "vendor_id": "v1"}
-    assert projects._portal_scope({**me, "vendor_role": "owner"}) == {"vendor_id": "v1"}
-    assert projects._portal_scope({**me, "vendor_role": "site_supervisor"}) == {"vendor_id": "v1", "member_id": "u1"}
+    assert projects._portal_scope({**me, "vendor_role": "owner"}) == {"vendor_id": "v1", "portal": True}
+    assert projects._portal_scope({**me, "vendor_role": "site_supervisor"}) == {"vendor_id": "v1", "member_id": "u1", "portal": True}
     # Blue Tokai staff: their own sites from any vendor, even when they joined through one vendor's code.
-    assert projects._portal_scope({**me, "vendor_role": "client_staff"}) == {"member_id": "u1"}
+    assert projects._portal_scope({**me, "vendor_role": "client_staff"}) == {"member_id": "u1", "portal": True}
     for role in ("owner", "site_supervisor", None):                   # never an unscoped list
         with pytest.raises(HTTPException):
             projects._portal_scope({"sub": "u1", "vendor_id": None, "vendor_role": role})

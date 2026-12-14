@@ -414,7 +414,7 @@ async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dic
                       ) c JOIN users u ON u.id = c.user_id WHERE u.is_active) AS client_count,
                    (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
                      WHERE vu.vendor_id = v.id AND NOT u.is_active) AS pending_count,
-                   (SELECT count(*) FROM vendor_projects p WHERE p.vendor_id = v.id) AS project_count
+                   (SELECT count(*) FROM vendor_projects p WHERE p.vendor_id = v.id AND p.status IN ('active', 'handed_over')) AS project_count
               FROM vendors v WHERE v.tenant_id = :tid ORDER BY v.name
         """),
         {"tid": tenant_id},

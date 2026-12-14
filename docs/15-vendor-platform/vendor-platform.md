@@ -37,8 +37,9 @@ No vendor data exists until a business admin creates it:
 3. The owner enters the workspace code, chooses **Vendor login** and creates a password at first sign-in.
 4. The owner shares the vendor team code with their site staff; the business admin shares the Blue Tokai team code with site staff who have no Matrix account. Both join on the Vendor side's **Join** tab.
 5. Vendor staff are approved by the owner or the business admin, depending on the admission mode. Blue Tokai staff are always approved by the business admin.
-6. Once the executive has accepted the site's project start date, a project supervisor allocates the site from **Project → Vendor fit-out**, and it appears in the vendor owner's portal.
-7. People are put on the site: Blue Tokai people in **Who handles each site**, the vendor's site staff by their owner on the portal's **Team** page (see [Who sees which site](#who-sees-which-site)).
+6. Once the executive has accepted the site's project start date, a project supervisor allocates the site from **Project → Vendor fit-out**.
+7. The business admin approves the PO in **Vendors → Approvals**, and the site appears in the vendor owner's portal (see [A PO, from request to end](#a-po-from-request-to-end)).
+8. People are put on the site: Blue Tokai people with the **Allocation** button, the vendor's site staff by their owner on the portal's **Team** page (see [Who sees which site](#who-sees-which-site)).
 
 Plan templates are seeded on the tenant's first read. Every screen has an empty state until then.
 
@@ -84,7 +85,7 @@ Access is per site, in `vendor_project_members`. One person can be on sites of s
 | --- | --- | --- |
 | Vendor owner | Every site of the company | — |
 | Vendor site supervisor | The sites picked for them; none at first | The vendor owner, on the portal's Team page |
-| Blue Tokai person: Project supervisor, Project executive, or site staff who joined with the Blue Tokai code | The sites allocated to them, from any vendor | The business admin or a Project supervisor, in **Who handles each site** |
+| Blue Tokai person: Project supervisor, Project executive, or site staff who joined with the Blue Tokai code | The sites allocated to them, from any vendor | The business admin or a Project supervisor, with the **Allocation** button |
 
 **Who may allocate Blue Tokai people**, set per vendor by the business admin (`vendors.handler_choice`):
 
@@ -93,7 +94,7 @@ Access is per site, in `vendor_project_members`. One person can be on sites of s
 | **Project supervisors and me** (default) | Anyone | Anyone in Project, on any of the vendor's sites | No one |
 | **Only me** | Anyone | Executives and site staff, on sites the supervisor is on | No one |
 
-**Where:** Business admin → Vendors → Ongoing fit-outs, and Project → Vendor fit-out (supervisors).
+**Where:** the **Allocation** button on Business admin → Vendors → Ongoing fit-outs and on Project → Vendor fit-out (supervisors), or **Allocate** on one site. The **Needs allocation** filter lists the open sites with nobody on them.
 
 **Bell:** the Matrix header shows a bell to anyone allocated to a vendor site, with the number of sites still needing today's update. It is computed live, so it clears once the update is filed, and links to the Vendor login in a new tab.
 
@@ -136,7 +137,29 @@ The plan is `docs/15-vendor-platform/fitout-v2-plan.md`.
 | Only Blue Tokai people (`client_staff`) file the daily update and tick Blue Tokai items. Vendor people see the log. | `submit_today`, `audience_for` |
 | A phase is late when the day is past its end day and it is under 100%. Late phases and a missing daily update flag the site for attention. | `vendor_schedule.phase_delays`, `_flags` |
 
-**Where the flags show:** the vendor portal home (vendor and Blue Tokai staff), Project → Vendor fit-out, Business admin → Vendors → Ongoing fit-outs, and the business admin's Sites list, where clicking a site opens its fit-out status. Every list has Mall / Non-mall / Needs attention filters.
+**Where the flags show:** the vendor portal home (vendor and Blue Tokai staff), Project → Vendor fit-out, Business admin → Vendors → Ongoing fit-outs, and the business admin's Sites list, where clicking a site opens its fit-out status. Every list has Mall / Non-mall / Needs attention filters; the two Blue Tokai boards also have a search box and the Waiting for approval, Needs allocation and Closed filters.
+
+## A PO, from request to end
+
+A site's PO is one `vendor_projects` row. The vendor portal shows it only while it is `active` or `handed_over`.
+
+| Status | Meaning | Next |
+| --- | --- | --- |
+| `pending` | A Project supervisor allocated the site. The vendor sees nothing. | The business admin approves it, changes the vendor, or sends it back |
+| `active` | Approved: the vendor has the site, and their time to accept it counts from the approval. A business admin's own allocation starts here. | Change vendor, or roll back |
+| `handed_over` | Finished | — |
+| `cancelled`, `approved_at` empty | Sent back to Project, with the reason. Stays on the board until the site is allocated again. | Allocate again |
+| `cancelled`, `approved_at` set | Rolled back, or moved to another vendor. Listed under **Closed** with the reason and its updates. | Allocate again |
+
+- **Who decides:** only the business admin, on the site's page in Ongoing fit-outs or in **Vendors → Approvals**, which lists POs and people joining together, each with a tag. The Vendors item and the Approvals tab show how many wait for them.
+- **Closing a PO** takes everyone off the site, so a Blue Tokai person whose only site it was can no longer sign in on the Vendor side.
+- **Changing the vendor** closes the PO and opens a new, approved one. The new vendor starts with empty initiation details and never sees the previous one's people, history or updates. Blue Tokai people stay on the site.
+- **Start date of the new vendor:** the project start date follows it only while no daily update was ever filed for the site, under any vendor.
+
+> **Source of Truth**
+> - `backend/app/services/vendor_project_service.py` — `approve_po`, `close_po`, `change_vendor`, `_portal_scope`, `waiting_pos`.
+> - `frontend/src/modules/vendor-portal/PoActions.jsx`, `FitoutBoard.jsx`; `ApprovalsPanel` in `VendorsTab.jsx`.
+> - `backend/tests/test_vendor_po_approval_pg.py`.
 
 **Scheduler:** `vendor_watch_service.scan_all` runs hourly (`VENDOR_WATCH_INTERVAL_SECS`, `0` turns it off). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins, the vendor's owner and the Blue Tokai people on that site.
 

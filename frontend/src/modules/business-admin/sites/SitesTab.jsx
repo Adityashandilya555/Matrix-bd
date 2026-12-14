@@ -26,9 +26,9 @@ function useFitouts() {
         if (!live) return;
         const out = {};
         for (const p of d.projects || []) {
-          if (!p.siteId) continue;
+          if (!p.siteId || p.status === 'cancelled') continue;
           const cur = out[p.siteId];
-          if (!cur || (cur.status !== 'active' && p.status === 'active')) out[p.siteId] = p;
+          if (!cur || (cur.status === 'handed_over' && p.status !== 'handed_over')) out[p.siteId] = p;
         }
         setMap(out);
       })

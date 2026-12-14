@@ -17,7 +17,7 @@ vi.mock('../../../services/api/vendorPortalApi.js', () => ({
 }));
 
 const { default: VendorSite } = await import('../VendorSite.jsx');
-const { attentionText, filterSites, SiteFilters } = await import('../FitoutParts.jsx');
+const { attentionText, ofType, SiteFilters } = await import('../FitoutParts.jsx');
 
 const PROJECT = (audience) => ({
   id: 'p1', caCode: null, name: 'Indiranagar 12th Main', city: 'Bengaluru', brand: 'BTC', model: 'Kiosk',
@@ -143,11 +143,18 @@ describe('attention and filters', () => {
     expect(attentionText(rows[1])).toBeNull();
   });
   it('filters by site type and attention', () => {
-    expect(filterSites(rows, 'non_mall', false).map((r) => r.id)).toEqual(['b']);
-    expect(filterSites(rows, 'all', true).map((r) => r.id)).toEqual(['a']);
+    expect(ofType(rows, 'non_mall').map((r) => r.id)).toEqual(['b']);
     const onType = vi.fn();
-    render(<SiteFilters rows={rows} type="all" onType={onType} attention={false} onAttention={vi.fn()} />);
+    const onShow = vi.fn();
+    const states = [{ key: 'attention', label: 'Needs attention', rows: [rows[0]] }];
+    const { rerender } = render(<SiteFilters rows={rows} type="all" onType={onType} states={states} show={null} onShow={onShow} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Needs attention · 1' }));
+    expect(onShow).toHaveBeenCalledWith('attention');
     fireEvent.click(screen.getByRole('button', { name: 'Mall · 1' }));
     expect(onType).toHaveBeenCalledWith('mall');
+    // Each count allows for the other filter.
+    rerender(<SiteFilters rows={rows} type="non_mall" onType={onType} states={states} show="attention" onShow={onShow} />);
+    expect(screen.getByRole('button', { name: 'Needs attention · 0' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'All · 1' })).toBeInTheDocument();
   });
 });
