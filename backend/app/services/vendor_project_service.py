@@ -711,18 +711,9 @@ async def _change_initiation(session: AsyncSession, *, tenant_id, actor: dict, p
         await write_audit_event(session, **by, site_id=p["site_id"], action="vendor_initiation_saved")
 
 
-async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, body: dict) -> dict:
-    """People on site, delivery plan and the mobilisation checklist. Only what
-    ``body`` holds and what differs is written.
-
-    The vendor team fills in the details and ticks its own items until every
-    detail is in. From then on only Blue Tokai staff change them, and they may
-    not blank one (that would hand it back to the vendor). Blue Tokai staff tick
-    their own items at any time. Ticks on any other item are ignored.
-    """
-    audience = audience_for(actor)
-    client = audience == "client"
-    p = await _vendor_project(session, tenant_id, actor, project_id, lock=True)
+def _sent_details(p: Any, body: dict, *, client: bool) -> dict:
+    """The details in ``body``, cleaned, once this side may change them: the
+    vendor team until every detail is in, Blue Tokai staff from then on."""
     locked = initiation_locked(p)
     if locked and not client:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -739,8 +730,24 @@ async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor
     blank = next((f for f, v in sent.items() if v is None), None)
     if blank and client:
         raise _unprocessable(f"{_INITIATION[blank]} cannot be empty.")
+    return sent
+
+
+async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, body: dict) -> dict:
+    """People on site, delivery plan and the mobilisation checklist. Only what
+    ``body`` holds and what differs is written.
+
+    The vendor team fills in the details and ticks its own items until every
+    detail is in. From then on only Blue Tokai staff change them, and they may
+    not blank one (that would hand it back to the vendor). Blue Tokai staff tick
+    their own items at any time. Ticks on any other item are ignored.
+    """
+    audience = audience_for(actor)
+    client = audience == "client"
+    p = await _vendor_project(session, tenant_id, actor, project_id, lock=True)
+    sent = _sent_details(p, body, client=client)
     kinds = {"mobilisation_brand"} if client else {"mobilisation_vendor"}
-    if client and locked:
+    if client and initiation_locked(p):
         kinds.add("mobilisation_vendor")
     items = {it["item_id"]: it for it in await _checklist_for(session, tenant_id, p["id"], audience) if it["kind"] in kinds}
     await _change_initiation(

@@ -328,7 +328,7 @@ async def login_check(payload: LoginCheckIn, request: Request, db: DbDep) -> dic
         db, tenant["id"], payload.email, columns="id, is_active, password_hash, role"
     )
     side = _side_mismatch(user, payload.platform) if user else None
-    if side == "unknown" and await auth_repo.get_portal_link(db, user_id=user["id"], tenant_id=tenant["id"], role=user["role"]):
+    if user and side == "unknown" and await auth_repo.get_portal_link(db, user_id=user["id"], tenant_id=tenant["id"], role=user["role"]):
         side = None  # a Project person allocated to a vendor site signs in here with their own account
     if not user or side == "unknown":
         return unknown if _is_internal else {"account_state": "checked"}

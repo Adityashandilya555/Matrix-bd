@@ -122,7 +122,7 @@ async def test_each_person_sees_the_sites_allocated_to_them(engine, maker):  # n
 
         team = await vendor_service.owner_staff_view(s, tenant_id=tid, vendor_id=str(one))
         assert {p["name"] for p in team["sites"]} == {"X", "X2"}
-        assert next(p for p in team["staff"] if p["id"] == str(ravi))["site_ids"] == [str(x2)]
+        assert [p["site_ids"] for p in team["staff"] if p["id"] == str(ravi)] == [[str(x2)]]
         assert {p["id"]: p["site_ids"] for p in team["client_team"]} == {str(p): [str(x)] for p in (sup, execu, joined)}
         counts = {v["name"]: v["client_count"] for v in await vendor_service.list_vendors(s, tid)}
         assert counts == {"Shreeji": 3, "Acme": 2}
@@ -166,7 +166,7 @@ async def test_initiation_is_filled_once_and_its_changes_are_kept(engine, maker)
 
     part = await save(ravi, {"supervisor_name": "Dev", "supervisor_phone": "98", "crew_size": 12})
     assert part["initiation_locked"] is False and len(part["initiation_history"]) == 3
-    item = next(i["item_id"] for i in part["checklist"] if i["kind"] == "mobilisation_vendor")
+    item = [i["item_id"] for i in part["checklist"] if i["kind"] == "mobilisation_vendor"][0]
     assert (await save(ravi, {"delivery_plan": "Monday"}))["initiation_locked"] is True
     with pytest.raises(HTTPException) as e:
         await save(ravi, {"delivery_plan": "Tuesday"})
@@ -176,7 +176,7 @@ async def test_initiation_is_filled_once_and_its_changes_are_kept(engine, maker)
     newest = after["initiation_history"][:2]
     assert {(h["by"], h["from"], h["to"]) for h in newest} == {("Asha", "Monday", "Friday"), ("Asha", "Not ticked", "Ticked")}
     assert newest[0]["at"] == newest[1]["at"] > after["initiation_history"][2]["at"]
-    assert after["supervisor_name"] == "Dev" and next(i for i in after["checklist"] if i["item_id"] == item)["checked"]
+    assert after["supervisor_name"] == "Dev" and [i["checked"] for i in after["checklist"] if i["item_id"] == item] == [True]
 
     # The same history on the vendor's side and the business admin's.
     async with maker() as s:
