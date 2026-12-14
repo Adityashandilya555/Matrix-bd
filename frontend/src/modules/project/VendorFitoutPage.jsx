@@ -2,7 +2,8 @@
 // Project module → Vendor fit-out. The Blue Tokai team's side of the vendor
 // platform, inside the normal Matrix shell: every site allocated to a fit-out
 // vendor with its live progress and delays, and (supervisors) allocating a site
-// to a vendor company.
+// to a vendor company. The business admin approves each allocation before the
+// vendor sees it, or sends it back with a reason.
 //
 // Allocating: pick the site from a search over the Project pipeline or all
 // sites (CA code, name, city); name, city and model come from BD, the budget is
@@ -15,7 +16,6 @@ import { useSession } from '../../state/SessionContext.jsx';
 import { createVendorProject, listSiteOptions, listVendors } from '../../services/api/vendorAdminApi.js';
 import { respondInitialization } from '../../services/api/projectApi.js';
 import FitoutBoard from '../vendor-portal/FitoutBoard.jsx';
-import SiteAllocations from '../vendor-portal/SiteAllocations.jsx';
 import { fmtDate, inr } from '../vendor-portal/format.js';
 import '../vendor-portal/vendor-portal.css';
 
@@ -153,8 +153,9 @@ function IssuePo({ vendors, onDone }) {
     if (!f.startDate) { setMsg({ tone: 'bad', text: 'Pick the start date.' }); return; }
     setBusy(true); setMsg(null);
     try {
-      await createVendorProject({ vendorId: f.vendorId, siteId: site.siteId, brand: f.brand, siteType: f.siteType, startDate: f.startDate });
-      setMsg({ tone: 'ok', text: `${site.name} allocated. The vendor sees it on their portal now.` });
+      const made = await createVendorProject({ vendorId: f.vendorId, siteId: site.siteId, brand: f.brand, siteType: f.siteType, startDate: f.startDate });
+      setMsg({ tone: 'ok', text: made?.status === 'active' ? `${site.name} allocated. The vendor sees it in their portal now.`
+        : `${site.name} sent to the business admin for approval. The vendor sees it once it is approved.` });
       setF(EMPTY); onDone();
     } catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not allocate the site.') }); }
     finally { setBusy(false); }
@@ -164,11 +165,12 @@ function IssuePo({ vendors, onDone }) {
 
   return (
     <form className="vp-card" onSubmit={submit}>
-      <h3>Allocate a site to a vendor (issue PO)</h3>
+      <div><h3>Allocate a site to a vendor (issue PO)</h3>
+        <div className="vp-small vp-muted">The business admin approves it before the vendor sees the site.</div></div>
       {msg && <div className={`vp-note ${msg.tone === 'bad' ? 'bad' : 'ok'}`} role="status">{msg.text}</div>}
       <SiteSearch value={site} onPick={pick} />
       {site && <StartGate site={site} onAccepted={onStartAccepted} />}
-      {site && site.openProjects > 0 && <div className="vp-note bad">This site is already allocated to a vendor.</div>}
+      {site && site.openProjects > 0 && <div className="vp-note bad">This site is already allocated to a vendor, or waiting for approval.</div>}
       <div className="vp-grid vp-g2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
         <label className="vp-field" htmlFor="po-name">Site name<input id="po-name" className="vp-input" readOnly value={site?.name || ''} placeholder="From the site" /></label>
         <label className="vp-field" htmlFor="po-city">City<input id="po-city" className="vp-input" readOnly value={site?.city || ''} placeholder="From the site" /></label>
@@ -205,7 +207,6 @@ export default function VendorFitoutPage() {
         <p className="vp-muted vp-small" style={{ marginTop: 4 }}>Sites allocated to fit-out vendors, with progress from the daily updates. Sites with a missing update or a late phase are highlighted.</p></div>
       {canIssue && <IssuePo vendors={vendors} onDone={() => setReloadKey((k) => k + 1)} />}
       <FitoutBoard canEdit={canIssue} reloadKey={reloadKey} emptyHint={canIssue ? 'Allocate the first site above.' : ''} />
-      {canIssue && <SiteAllocations reloadKey={reloadKey} />}
     </div></div>
   );
 }

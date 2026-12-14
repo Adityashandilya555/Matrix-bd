@@ -1193,6 +1193,11 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     delivery_plan     text,
     status            text NOT NULL DEFAULT 'active',
     handed_over_on    date,
+    approved_at       timestamp with time zone,
+    approved_by       uuid,
+    closed_at         timestamp with time zone,
+    closed_by         uuid,
+    closed_note       text,
     created_by        uuid,
     created_at        timestamp with time zone NOT NULL DEFAULT now(),
     updated_at        timestamp with time zone NOT NULL DEFAULT now(),
@@ -1202,8 +1207,10 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     CONSTRAINT vendor_projects_site_id_fkey FOREIGN KEY (site_id) REFERENCES public.sites(id) ON DELETE SET NULL,
     CONSTRAINT vendor_projects_accepted_by_fkey FOREIGN KEY (accepted_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_projects_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_projects_approved_by_fkey FOREIGN KEY (approved_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_projects_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT chk_vendor_projects_site_type CHECK (site_type IN ('mall', 'non_mall')),
-    CONSTRAINT chk_vendor_projects_status CHECK (status IN ('active', 'handed_over', 'cancelled')),
+    CONSTRAINT chk_vendor_projects_status CHECK (status IN ('pending', 'active', 'handed_over', 'cancelled')),
     CONSTRAINT chk_vendor_projects_po_value CHECK (po_value > 0)
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_tenant_vendor ON public.vendor_projects (tenant_id, vendor_id);

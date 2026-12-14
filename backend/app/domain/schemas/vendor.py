@@ -101,6 +101,20 @@ class ProjectCreateIn(BaseModel):
     start_date: Optional[str] = None
 
 
+class PoCloseIn(BaseModel):
+    """Why the business admin sends a PO back, or rolls it back."""
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class ChangeVendorIn(BaseModel):
+    """Another vendor for a site. The start date stays unless one is given."""
+
+    vendor_id: UUID
+    start_date: Optional[str] = None
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
 class StartDateIn(BaseModel):
     """A new start date for an allocated site (moves the project start date too)."""
 

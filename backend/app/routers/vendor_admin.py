@@ -1,8 +1,8 @@
 """Vendor platform administration — Blue Tokai's side.
 
 Business admin: settings, templates, vendor companies, codes, owner invites
-and approvals (business-admin portal → Vendors). Project module: the vendor
-project list and issuing a PO (Project → Vendor fit-out). A vendor token never
+and approvals, of people and of POs (business-admin portal → Vendors). Project
+module: the vendor project list and asking for a PO (Project → Vendor fit-out). A vendor token never
 reaches this router: /vendor-admin is outside the vendor allow-list in
 app/core/deps.py, and every route here also carries a Matrix role guard.
 """
@@ -16,8 +16,8 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, 
 from app.core.deps import DbDep
 from app.core.uploads import read_upload_capped
 from app.domain.schemas.vendor import (
-    ChecklistIn, HandlerChoiceIn, OwnerInviteIn, PhasesIn, ProjectCreateIn, StartDateIn, VendorCreateIn, VendorSettingsIn,
-    VendorUpdateIn,
+    ChangeVendorIn, ChecklistIn, HandlerChoiceIn, OwnerInviteIn, PhasesIn, PoCloseIn, ProjectCreateIn, StartDateIn,
+    VendorCreateIn, VendorSettingsIn, VendorUpdateIn,
 )
 from app.rbac.guards import require_module, require_role
 from app.rbac.roles import Role
@@ -151,8 +151,8 @@ async def put_handler_choice(vendor_id: UUID, body: HandlerChoiceIn, user: Busin
 
 @router.get("/pending")
 async def list_pending(user: BusinessAdmin, db: DbDep) -> dict:
-    """Everyone waiting to join a vendor workspace."""
-    return {"pending": await svc.list_pending(db, user["tenant_id"])}
+    """What waits for approval: people joining a vendor workspace, and POs."""
+    return {"pending": await svc.list_pending(db, user["tenant_id"]), "pos": await projects.waiting_pos(db, user["tenant_id"])}
 
 
 @router.post("/pending/{user_id}/approve")
@@ -184,10 +184,28 @@ async def site_options(
 
 @router.post("/projects")
 async def create_project(body: ProjectCreateIn, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
-    """Allocate a site to a vendor company (project supervisor or business admin).
-    Refused until the site's project start date is accepted."""
-    await projects.create_project(db, tenant_id=user["tenant_id"], actor=user, body=body.model_dump())
-    return {"projects": await projects.list_projects(db, user["tenant_id"])}
+    """Allocate a site to a vendor company. A project supervisor's waits for the
+    business admin's approval. Refused until the site's project start date is accepted."""
+    made = await projects.create_project(db, tenant_id=user["tenant_id"], actor=user, body=body.model_dump())
+    return {**made, "projects": await projects.list_projects(db, user["tenant_id"])}
+
+
+@router.post("/projects/{project_id}/approve")
+async def approve_po(project_id: str, user: BusinessAdmin, db: DbDep) -> dict:
+    """Approve a PO, which puts the site in the vendor's portal."""
+    return await projects.approve_po(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id)
+
+
+@router.post("/projects/{project_id}/close")
+async def close_po(project_id: str, body: PoCloseIn, user: BusinessAdmin, db: DbDep) -> dict:
+    """Send a waiting PO back to Project, or roll back one the vendor has."""
+    return await projects.close_po(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, reason=body.reason)
+
+
+@router.post("/projects/{project_id}/change-vendor")
+async def change_vendor(project_id: str, body: ChangeVendorIn, user: BusinessAdmin, db: DbDep) -> dict:
+    """Give the site to another vendor. Answers with the new PO."""
+    return await projects.change_vendor(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, body=body.model_dump())
 
 
 @router.patch("/projects/{project_id}/start-date")

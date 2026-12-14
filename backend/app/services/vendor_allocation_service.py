@@ -57,6 +57,23 @@ def _person(r: Any) -> dict:
     return {"id": str(r["id"]), "name": r["name"], "email": r["email"], "role": r["role"]}
 
 
+async def people_on_sites(session: AsyncSession, tenant_id: str | UUID) -> dict[str, list[dict]]:
+    """{project id: the Blue Tokai people on it}. Whoever can no longer be
+    allocated, say because they left Project, is marked not available."""
+    rows = (await session.execute(
+        text(f"""
+            SELECT m.project_id, u.id, u.name, u.email, u.role, {_AVAILABLE} AS available
+              FROM vendor_project_members m JOIN users u ON u.id = m.user_id
+             WHERE m.tenant_id = :tid AND {CLIENT_SIDE} ORDER BY u.name, u.email
+        """),  # skipcq: BAN-B608
+        {"tid": tenant_id},
+    )).mappings().all()
+    out: dict[str, list[dict]] = {}
+    for m in rows:
+        out.setdefault(str(m["project_id"]), []).append({**_person(m), "available": bool(m["available"])})
+    return out
+
+
 async def overview(session: AsyncSession, *, tenant_id: str | UUID, actor: dict) -> dict:
     """Every vendor's open sites with the Blue Tokai people on each and whom this
     person may add, plus the people to pick from."""
@@ -70,14 +87,7 @@ async def overview(session: AsyncSession, *, tenant_id: str | UUID, actor: dict)
         """),
         {"tid": tenant_id},
     )).mappings().all()
-    members = (await session.execute(
-        text(f"""
-            SELECT m.project_id, u.id, u.name, u.email, u.role, {_AVAILABLE} AS available
-              FROM vendor_project_members m JOIN users u ON u.id = m.user_id
-             WHERE m.tenant_id = :tid AND {CLIENT_SIDE} ORDER BY u.name, u.email
-        """),  # skipcq: BAN-B608
-        {"tid": tenant_id},
-    )).mappings().all()
+    on_site = await people_on_sites(session, tenant_id)
     people = (await session.execute(
         text(f"""
             SELECT u.id, u.name, u.email, u.role FROM users u
@@ -85,18 +95,15 @@ async def overview(session: AsyncSession, *, tenant_id: str | UUID, actor: dict)
         """),  # skipcq: BAN-B608
         {"tid": tenant_id},
     )).mappings().all()
-    on_site: dict[Any, list[dict]] = {}
-    for m in members:
-        on_site.setdefault(m["project_id"], []).append({**_person(m), "available": bool(m["available"])})
     return {
         "people": [_person(r) for r in people],
         "vendors": [{
             "id": str(v["id"]), "name": v["name"], "status": v["status"], "handler_choice": v["handler_choice"],
             "sites": [{
                 "id": str(p["id"]), "ca_code": p["ca_code"], "name": p["name"], "city": p["city"],
-                "people": on_site.get(p["id"], []),
+                "people": on_site.get(str(p["id"]), []),
                 "may_allocate": list(may_allocate(actor, handler_choice=v["handler_choice"],
-                                                  on_site={x["id"] for x in on_site.get(p["id"], [])})),
+                                                  on_site={x["id"] for x in on_site.get(str(p["id"]), [])})),
             } for p in sites if p["vendor_id"] == v["id"]],
         } for v in vendors],
     }

@@ -24,6 +24,8 @@ import {
   getObserverCode, rotateObserverCode, listPendingObservers, approveObserver, rejectObserver,
   listObservers, revokeObserver,
 } from '../../services/api/adapters/httpAdapter.js';
+import { listVendorPending } from '../../services/api/vendorAdminApi.js';
+import { waitingOnAdmin } from '../vendor-portal/format.js';
 
 import { T, Icon, IconButton, StatTile, TABULAR, getInitialTheme, persistTheme } from './ui/kit.jsx';
 import Sidebar from './ui/Sidebar.jsx';
@@ -91,6 +93,8 @@ export const REAL_FETCHERS = {
   // limit 1 and reads `total`, which the backend counts before paging. Counting
   // loaded rows undercounted every queue longer than the endpoint's 500 default.
   listLaunchQueue:   () => getLaunchQueue({ statusFilter: LAUNCH_ACTIONABLE_STATUSES.join(','), limit: 1 }),
+  // Also a count: vendor POs and people this admin has to approve.
+  listVendorWaiting: async () => ({ items: [], total: waitingOnAdmin(await listVendorPending()) }),
   listSites:         getAllSites,
   fetchSiteHistory:  getSiteHistory,
 };
@@ -196,6 +200,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
   // however long the queue grows — filtering a loaded page could only ever see
   // the first 500 rows.
   const launchActionable = launchQueue.total;
+  const [vendorWaiting, loadVendorWaiting] = useQueue(fetchers.listVendorWaiting || NO_ROWS);
   // Sites
   const [sites, loadSites] = useQueue(fetchers.listSites);
 
@@ -384,7 +389,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
 
   const refreshAll = async (silent = false) => {
     if (!silent) setRefreshingAll(true);
-    try { await Promise.all([reloadApprovals(true), loadSupervisors(true), loadExecutiveRequests(true), loadModuleAccessRequests(true), loadModuleAccessGrants(true), loadExecAccessRequests(true), loadExecAccessGrants(true), loadOrg(true), loadSites(true), loadLaunchQueue(true)]); }
+    try { await Promise.all([reloadApprovals(true), loadSupervisors(true), loadExecutiveRequests(true), loadModuleAccessRequests(true), loadModuleAccessGrants(true), loadExecAccessRequests(true), loadExecAccessGrants(true), loadOrg(true), loadSites(true), loadLaunchQueue(true), loadVendorWaiting(true)]); }
     finally { if (!silent) setRefreshingAll(false); }
   };
 
@@ -395,15 +400,16 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
       if (document.visibilityState !== 'hidden') refreshAll(true);
     }, 30000);
     return () => window.clearInterval(pollId);
-  }, [reloadApprovals, loadSupervisors, loadExecutiveRequests, loadOrg, loadSites, loadLaunchQueue]);
+  }, [reloadApprovals, loadSupervisors, loadExecutiveRequests, loadOrg, loadSites, loadLaunchQueue, loadVendorWaiting]);
 
   // Counts by tab key, not position, so adding a tab can't shift a badge onto
-  // its neighbour. Tabs without an entry (Financial Closure, Vendors, ...) load
+  // its neighbour. Tabs without an entry (Financial Closure, ...) load
   // their own counts inside the tab.
   const navCounts = {
     approvals: approvalSites.length,
     launch: launchActionable,
     departments: pendingAccessCount + executiveRequests.items.length + execAccessCount,
+    vendors: vendorWaiting.total,
   };
   const navItems = TABS.map((t) => (t.key in navCounts ? { ...t, count: navCounts[t.key] } : { ...t }));
 
@@ -441,6 +447,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
             : approvalStatus === 'error' ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: T.dangerText }}>
                 <Icon.alert size={15} /> Some queues couldn’t load — use Retry below.</span>)
+            : navCounts.departments + vendorWaiting.total > 0 ? <span>No sites are awaiting your approval.</span>
             : (<span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: T.successText }}>
                 <Icon.check size={16} /> You’re all caught up — nothing awaiting approval.</span>)}
 
@@ -452,6 +459,11 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
           {executiveRequests.items.length > 0 && (
             <span style={{ marginLeft: 10, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               · <Icon.doc size={14} style={{ color: T.warnText }} /> <span style={{ color: T.warnText }}>{executiveRequests.items.length} executive {executiveRequests.items.length === 1 ? 'request' : 'requests'}</span>
+            </span>
+          )}
+          {vendorWaiting.total > 0 && (
+            <span style={{ marginLeft: 10, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+              · <Icon.box size={14} style={{ color: T.warnText }} /> <span style={{ color: T.warnText }}>{vendorWaiting.total} vendor {vendorWaiting.total === 1 ? 'approval' : 'approvals'}</span>
             </span>
           )}
           {execAccessCount > 0 && (
@@ -497,7 +509,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
                 filter={sitesFilter} onFilterChange={setSitesFilter} />
             )}
             {tab === 'workspace' && <WorkspaceSwitcherPanel />}
-            {tab === 'vendors' && <VendorsTab />}
+            {tab === 'vendors' && <VendorsTab onDecided={() => loadVendorWaiting(true)} />}
             {tab === 'integrations' && <IntegrationsTab />}
           </div>
         </div>

@@ -100,4 +100,16 @@ describe('Launch Approvals sidebar badge', () => {
 
     expect(within(await navItem()).queryByText(/^[0-9]+$/)).toBeNull();
   });
+
+  it('counts vendor POs and joining people on the Vendors item and in the attention line', async () => {
+    render(<TeamDashboard onLogout={vi.fn()} workspaceName="Acme" fetchers={{
+      listDeliverables: emptyList, listGfc: emptyList, listFinance: emptyList,
+      listBudget: emptyList, listQualityAudit: emptyList, listClosure: emptyList,
+      listExecutiveReqs: emptyList, listOrg: emptyList, listSites: emptyList,
+      listSupervisors: emptyList, listPendingObservers: emptyList, listActiveObservers: emptyList,
+      listVendorWaiting: () => Promise.resolve({ items: [], total: 2 }),
+    }} />);
+    expect(await screen.findByText('2 vendor approvals')).toBeTruthy();
+    expect(within(screen.getByRole('button', { name: /^Vendors/ })).getByText('2')).toBeTruthy();
+  });
 });

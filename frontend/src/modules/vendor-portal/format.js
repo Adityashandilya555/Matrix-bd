@@ -9,12 +9,21 @@ export const STATUS_LABEL = { // skipcq: JS-0833
   handed: 'Handed over',
   po: 'PO issued',
   mobilising: 'Mobilising',
-  cancelled: 'Cancelled',
+  approval: 'Waiting for approval',
+  sent_back: 'Sent back',
+  cancelled: 'Closed',
 };
 
 export const STATUS_TONE = {
-  ontrack: 'ok', risk: 'warn', late: 'bad', handed: 'info', po: 'muted', mobilising: 'muted', cancelled: 'muted',
+  ontrack: 'ok', risk: 'warn', late: 'bad', handed: 'info', po: 'muted', mobilising: 'muted',
+  approval: 'warn', sent_back: 'bad', cancelled: 'muted',
 };
+
+export const siteLabel = (p) => [p.caCode, p.name].filter(Boolean).join(' ');
+
+// What the business admin has to decide: every PO, and the people whose
+// admission is theirs (a vendor owner may approve their own staff).
+export const waitingOnAdmin = (d) => (d?.pos || []).length + (d?.pending || []).filter((u) => u.approver === 'admin').length;
 
 export function inr(v) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
@@ -48,7 +57,7 @@ export function fmtDateTime(s) {
 }
 
 export function slipText(p) {
-  if (!p || ['handed', 'po', 'mobilising', 'cancelled'].includes(p.scheduleStatus)) return '';
+  if (!p || !['ontrack', 'risk', 'late'].includes(p.scheduleStatus)) return '';
   const n = Number(p.slipDays) || 0;
   if (n > 0) return `${n} day${n === 1 ? '' : 's'} behind`;
   if (n < 0) return `${-n} day${n === -1 ? '' : 's'} ahead`;

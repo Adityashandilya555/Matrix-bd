@@ -2,9 +2,9 @@
 // Business-admin portal → Vendors. Everything about the vendor platform a
 // workspace can customise lives here:
 //   Vendors    — vendor companies, their two join codes, owner invites
-//   Ongoing    — every allocated site with progress, late ones highlighted, and
-//                who from Blue Tokai handles each
-//   Approvals  — people waiting to join a vendor workspace
+//   Ongoing    — every allocated site with progress, late ones highlighted; who
+//                handles each (Allocation), changing its vendor, rolling a PO back
+//   Approvals  — POs waiting for the business admin, and people waiting to join
 //   Settings   — admission rule, daily cutoff, branding
 //   Templates  — plan phases and length per site type, checklists and who sees them
 import React from 'react';
@@ -17,8 +17,9 @@ import {
   Button, Card, EmptyState, ErrorState, Icon, SectionHeader, SegmentedNav, Skeleton, T,
 } from '../ui/kit.jsx';
 import FitoutBoard from '../../vendor-portal/FitoutBoard.jsx';
-import SiteAllocations from '../../vendor-portal/SiteAllocations.jsx';
-import { VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
+import PoActions from '../../vendor-portal/PoActions.jsx';
+import { SITE_TYPE_LABEL, VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
+import { fmtDate, fmtDateTime, inr, waitingOnAdmin } from '../../vendor-portal/format.js';
 
 const SUB_TABS = [
   { key: 'vendors', label: 'Vendors', icon: Icon.box },
@@ -131,7 +132,7 @@ function VendorsPanel() {
                 <div style={grid(220)}>
                   <CodeCell label="Vendor team code" hint="The vendor owner shares it with their staff and approves them." code={v.staffCode} busy={busy === `t-${v.id}`}
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
-                  <CodeCell label="Blue Tokai team code" hint="For your site staff who have no Matrix account. You approve them in Approvals, then allocate their sites in Ongoing fit-outs." code={v.clientCode} busy={busy === `c-${v.id}`}
+                  <CodeCell label="Blue Tokai team code" hint="For your site staff who have no Matrix account. You approve them in Approvals, then give them sites in Ongoing fit-outs → Allocation." code={v.clientCode} busy={busy === `c-${v.id}`}
                     onRotate={() => run(`c-${v.id}`, () => rotateVendorCode(v.id, 'client'), `New Blue Tokai team code for ${v.name}.`)} />
                   <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then((ok) => { if (ok) setInvite((x) => ({ ...x, [v.id]: '' })); }); }}>
                     <label style={labelStyle} htmlFor={`va-inv-${v.id}`}>Invite an owner</label>
@@ -149,37 +150,76 @@ function VendorsPanel() {
 }
 
 // ── Approvals ───────────────────────────────────────────────────────────────
-function ApprovalsPanel() {
-  const [state, load] = useLoad(listVendorPending);
+const JOINING = { owner: 'Vendor owner', client_staff: 'Blue Tokai staff', site_supervisor: 'Vendor staff' };
+const WAITING_KINDS = [['all', 'All'], ['po', 'PO approvals'], ['join', 'Joining requests']];
+
+// One list of POs and people joining: what the admin decides, longest waiting
+// first, then the requests a vendor owner decides.
+function waitingItems(data) {
+  const at = (x) => new Date(x.requestedAt || x.createdAt || 0).getTime();
+  const theirs = (x) => Number(x.kind === 'join' && x.approver !== 'admin');
+  return [...(data?.pos || []).map((p) => ({ kind: 'po', ...p })), ...(data?.pending || []).map((u) => ({ kind: 'join', ...u }))]
+    .sort((a, b) => theirs(a) - theirs(b) || at(a) - at(b));
+}
+
+function WaitingPo({ p, onDone }) {
+  return (
+    <div className="vp-card vp-wait">
+      <div><div className="vp-row"><span className="vp-tag po">PO approval</span><span className="vp-code">{p.caCode || 'No CA code'}</span></div>
+        <b className="vp-wait-title">{p.name}</b>
+        <div className="vp-small vp-muted">{[p.city, SITE_TYPE_LABEL[p.siteType], p.model, p.brand].filter(Boolean).join(' · ')}</div>
+        <div className="vp-small">For <b>{p.vendorName}</b> · starts {fmtDate(p.startDate, true)} · budget {inr(p.budget)}</div>
+        <div className="vp-small vp-muted">{p.requestedBy ? `Asked by ${p.requestedBy}, ` : 'Asked '}{fmtDateTime(p.requestedAt)}</div></div>
+      <PoActions p={p} onDone={onDone} />
+    </div>
+  );
+}
+
+function WaitingPerson({ u, busy, onDecide }) {
+  return (
+    <div className="vp-card vp-wait">
+      <div><div className="vp-row"><span className="vp-tag join">Joining</span><span className="vp-tag">{JOINING[u.vendorRole] || 'Vendor staff'}</span></div>
+        <b className="vp-wait-title">{u.email}</b>
+        <div className="vp-small">Wants to join <b>{u.vendorName}</b></div>
+        <div className="vp-small vp-muted">Asked {fmtDateTime(u.createdAt)}</div></div>
+      {u.approver === 'admin' ? (
+        <div className="vp-row"><button type="button" className="vp-btn primary" disabled={busy} onClick={() => onDecide(u, true)}>Approve</button>
+          <button type="button" className="vp-btn danger" disabled={busy} onClick={() => onDecide(u, false)}>Reject</button></div>
+      ) : <span className="vp-small vp-muted">The vendor owner decides</span>}
+    </div>
+  );
+}
+
+function ApprovalsPanel({ state, load, onDecided }) {
+  const [kind, setKind] = React.useState('all');
   const [busy, setBusy] = React.useState(null);
   const [msg, setMsg] = React.useState(null);
   const decide = async (u, approve) => {
     setBusy(u.id); setMsg(null);
-    try { await decideVendorPending(u.id, approve); setMsg({ tone: 'ok', text: approve ? `${u.email} approved. They set a password at first sign-in.` : `${u.email}'s request removed.` }); load(); }
+    try { await decideVendorPending(u.id, approve); setMsg({ tone: 'ok', text: approve ? `${u.email} approved. They set a password at first sign-in.` : `${u.email}'s request removed.` }); onDecided(); }
     catch (err) { setMsg({ tone: 'bad', text: errText(err, 'That did not work.') }); }
     finally { setBusy(null); }
   };
+  const items = waitingItems(state.data);
+  const of = (k) => items.filter((x) => k === 'all' || x.kind === k);
   return (
     <Card style={{ padding: 18 }}>
       <Notice msg={msg} />
-      <SectionHeader icon={Icon.check} title="People waiting to join a vendor workspace" count={state.data?.pending?.length} onRefresh={load} refreshing={state.refreshing}
-        description="Blue Tokai staff who joined with a Blue Tokai team code are always yours to approve. Vendor staff follow Settings → Admission: when owners approve their own staff, those requests show here as read-only." />
+      <SectionHeader icon={Icon.check} title="Waiting for approval" count={state.data ? items.length : undefined} onRefresh={load} refreshing={state.refreshing}
+        description="POs: a site Project allocated to a vendor, which the vendor sees only once you approve it. Joining: people who used a join code. Blue Tokai staff are always yours to approve; vendor staff follow Settings → Admission, so when owners approve their own staff those show here without buttons." />
       {state.status === 'loading' && <Loading />}
       {state.status === 'error' && <ErrorState message={state.message} onRetry={load} />}
-      {state.status === 'ready' && (state.data.pending?.length ? (
-        <div style={{ display: 'grid', gap: 8 }}>
-          {state.data.pending.map((u) => (
-            <div key={u.id} style={{ display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', padding: '10px 12px', border: `1px solid ${T.line}`, borderRadius: 10 }}>
-              <div><b>{u.email}</b><div style={{ fontSize: 12, color: T.textMuted }}>{u.vendorName} · {u.vendorRole === 'owner' ? 'Owner' : u.vendorRole === 'client_staff' ? 'Blue Tokai staff (joined with your code)' : 'Vendor site staff'}</div></div>
-              {u.approver === 'admin'
-                ? <div style={{ display: 'flex', gap: 6 }}>
-                    <Button size="sm" variant="success" loading={busy === u.id} onClick={() => decide(u, true)}>Approve</Button>
-                    <Button size="sm" variant="danger" disabled={busy === u.id} onClick={() => decide(u, false)}>Reject</Button></div>
-                : <span style={{ fontSize: 12, color: T.textMuted }}>The vendor owner decides</span>}
-            </div>
-          ))}
-        </div>
-      ) : <EmptyState title="No one is waiting" />)}
+      {state.status === 'ready' && (
+        <div className="vp-root vp-embedded"><div className="vp-stack" style={{ gap: 12 }}>
+          <div className="vp-chips" role="group" aria-label="Filter approvals">
+            {WAITING_KINDS.map(([k, l]) => <button key={k} type="button" className="vp-chip" aria-pressed={kind === k} onClick={() => setKind(k)}>{l} · {of(k).length}</button>)}
+          </div>
+          {of(kind).map((x) => (x.kind === 'po'
+            ? <WaitingPo key={x.id} p={x} onDone={(text) => { setMsg({ tone: 'ok', text }); onDecided(); }} />
+            : <WaitingPerson key={x.id} u={x} busy={busy === x.id} onDecide={decide} />))}
+          {!of(kind).length && <EmptyState title="Nothing is waiting" />}
+        </div></div>
+      )}
     </Card>
   );
 }
@@ -362,20 +402,25 @@ function TemplatesPanel() {
   );
 }
 
-export default function VendorsTab() {
+export default function VendorsTab({ onDecided }) {
   const [sub, setSub] = React.useState('vendors');
+  const [waiting, loadWaiting] = useLoad(listVendorPending);
+  // The count on the sub-tab, and the portal's own badge.
+  const decided = () => { loadWaiting(); onDecided?.(); };
+  const count = waitingOnAdmin(waiting.data);
+  const tabs = SUB_TABS.map((t) => (t.key === 'approvals' && count ? { ...t, count } : t));
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: T.text }}>Vendor platform</h1>
         <p style={{ margin: '4px 0 0', fontSize: 13, color: T.textMuted }}>Fit-out vendor companies, who can join them, and how their portal works.</p>
       </div>
-      <SegmentedNav tabs={SUB_TABS} active={sub} onChange={setSub} />
+      <SegmentedNav tabs={tabs} active={sub} onChange={setSub} />
       {sub === 'vendors' && <VendorsPanel />}
       {sub === 'ongoing' && (
-        <div className="vp-root vp-embedded"><div className="vp-stack"><FitoutBoard /><SiteAllocations isAdmin /></div></div>
+        <div className="vp-root vp-embedded"><FitoutBoard isAdmin onDecided={decided} /></div>
       )}
-      {sub === 'approvals' && <ApprovalsPanel />}
+      {sub === 'approvals' && <ApprovalsPanel state={waiting} load={loadWaiting} onDecided={decided} />}
       {sub === 'settings' && <SettingsPanel />}
       {sub === 'templates' && <TemplatesPanel />}
     </div>

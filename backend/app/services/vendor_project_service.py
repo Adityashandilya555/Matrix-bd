@@ -1,7 +1,9 @@
 """Vendor platform — fit-out projects (sites allocated to a vendor) and daily updates.
 
 Blue Tokai's Project team allocates a site to a vendor company once the
-project start date is accepted; the vendor accepts it and fills in the
+project start date is accepted. The business admin approves it ('pending' until
+then, and hidden from the vendor) or sends it back, and may later move the site
+to another vendor or roll the PO back. The vendor accepts it and fills in the
 initiation details once; Blue Tokai staff of the vendor (vendor_role
 'client_staff') change them from then on and file the daily update with
 per-phase progress. Every initiation change is kept in audit_logs. Every progress,
@@ -34,16 +36,21 @@ from app.domain.vendor_schedule import (
     compute, elapsed_day, is_past_cutoff, overall_pct, phase_delays, planned_fraction, planned_pct,
 )
 from app.services import vendor_service
+from app.services._common import actor_is_business_admin
 from app.services.audit_service import write_audit_event
+from app.services.vendor_allocation_service import CLIENT_SIDE, people_on_sites
 
 BRANDS = ("BTC", "GOT")
 # Statuses in which a site is being worked and can fall behind.
 _WORKING = ("ontrack", "risk", "late")
+# A site has at most one PO in one of these.
+_OPEN = ("pending", "active")
 
 _PROJECT_COLUMNS = """
     p.id, p.vendor_id, v.name AS vendor_name, p.site_id, p.ca_code, p.name, p.city, p.brand, p.model,
     p.site_type, p.po_number, p.po_value, p.budget_amount, p.po_date, p.start_date, p.accepted_at,
-    p.supervisor_name, p.supervisor_phone, p.crew_size, p.delivery_plan, p.status, p.handed_over_on
+    p.supervisor_name, p.supervisor_phone, p.crew_size, p.delivery_plan, p.status, p.handed_over_on,
+    p.created_at, p.approved_at, p.closed_at, p.closed_note, asker.name AS requested_by, closer.name AS closed_by
 """
 
 
@@ -67,12 +74,13 @@ def audience_for(user: dict) -> str:
 
 def _portal_scope(user: dict) -> dict:
     """Which projects a portal user may open, as _project_rows filters.
-    vendor_id and vendor_role come from app/core/deps.py, never the request."""
+    vendor_id and vendor_role come from app/core/deps.py, never the request.
+    A PO that is not approved, or was rolled back, is nobody's in the portal."""
     if audience_for(user) == "client":
-        return {"member_id": str(user["sub"])}
+        return {"member_id": str(user["sub"]), "portal": True}
     if not user.get("vendor_id"):                    # never an unscoped list
         raise _not_found()
-    scope = {"vendor_id": str(user["vendor_id"])}
+    scope = {"vendor_id": str(user["vendor_id"]), "portal": True}
     return scope if user.get("vendor_role") == "owner" else {**scope, "member_id": str(user["sub"])}
 
 
@@ -105,7 +113,7 @@ def _num(v: Any) -> Optional[float]:
 
 async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional[str] = None,
                         member_id: Optional[str] = None, project_id: Optional[str] = None,
-                        lock: bool = False) -> Sequence[Any]:
+                        portal: bool = False, lock: bool = False) -> Sequence[Any]:
     """The tenant's vendor projects. ``lock`` holds the rows until commit, so
     moving a start date and filing a daily update can never overlap."""
     if project_id is not None:
@@ -118,7 +126,10 @@ async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional
         text(f"""
             SELECT {_PROJECT_COLUMNS}
               FROM vendor_projects p JOIN vendors v ON v.id = p.vendor_id
+              LEFT JOIN users asker ON asker.id = p.created_by
+              LEFT JOIN users closer ON closer.id = p.closed_by
              WHERE p.tenant_id = :tid
+               AND (NOT CAST(:portal AS boolean) OR p.status IN ('active', 'handed_over'))
                AND (CAST(:vid AS text) IS NULL OR CAST(p.vendor_id AS text) = CAST(:vid AS text))
                AND (CAST(:mid AS uuid) IS NULL OR EXISTS (
                     SELECT 1 FROM vendor_project_members m WHERE m.project_id = p.id AND m.user_id = CAST(:mid AS uuid)))
@@ -126,7 +137,7 @@ async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional
              ORDER BY p.start_date DESC, p.created_at DESC
              {"FOR UPDATE OF p" if lock else ""}
         """),  # skipcq: BAN-B608
-        {"tid": tenant_id, "vid": vendor_id, "mid": member_id, "pid": project_id},
+        {"tid": tenant_id, "vid": vendor_id, "mid": member_id, "pid": project_id, "portal": portal},
     )).mappings().all()
 
 
@@ -207,6 +218,15 @@ def _flags(s, delays: dict[str, int]) -> list[str]:
     return out
 
 
+def _shown_status(p: Any, s) -> str:
+    """The schedule status, or where the PO stands when it is not with the vendor."""
+    if p["status"] == "pending":
+        return "approval"
+    if p["status"] == "cancelled" and p["approved_at"] is None:
+        return "sent_back"
+    return s.schedule_status
+
+
 def _summary(ctx: _Ctx, p: Any, ups: list[dict]) -> dict:
     phases, _, s = _schedule(ctx, p, ups)
     delays = _delays(ctx, p, ups, phases, s)
@@ -218,7 +238,7 @@ def _summary(ctx: _Ctx, p: Any, ups: list[dict]) -> dict:
         "ca_code": p["ca_code"], "name": p["name"], "city": p["city"], "brand": p["brand"], "model": p["model"],
         "site_type": p["site_type"], "po_number": p["po_number"], "po_value": _num(p["po_value"]),
         "budget": _num(p["budget_amount"]),
-        "start_date": p["start_date"], "status": p["status"], "schedule_status": s.schedule_status,
+        "start_date": p["start_date"], "status": p["status"], "schedule_status": _shown_status(p, s),
         "day": s.day, "duration": s.duration, "actual_pct": s.actual_pct, "planned_pct": s.planned_pct,
         "slip_days": s.slip_days, "target_date": s.target_date, "updated_today": s.updated_today,
         "missed": s.missed_in_row, "last_update": ups[-1]["report_date"] if ups else None,
@@ -319,12 +339,30 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
 
 # ── Blue Tokai side (Project module + business admin) ────────────────────────
 
+def _po_facts(p: Any, people: dict[str, list[dict]]) -> dict:
+    """Blue Tokai's side of a site, never sent to the vendor portal: who is on
+    it, who asked for the PO, and why it ended."""
+    return {"people": people.get(str(p["id"]), []), "requested_by": p["requested_by"], "requested_at": p["created_at"],
+            "closed_by": p["closed_by"], "closed_at": p["closed_at"], "closed_note": p["closed_note"]}
+
+
 async def list_projects(session: AsyncSession, tenant_id: str | UUID) -> list[dict]:
     """Every vendor project in the tenant, with live progress and attention flags."""
     ctx = await tenant_context(session, tenant_id)
     rows = await _project_rows(session, tenant_id)
     ups = await _updates_for(session, [r["id"] for r in rows])
-    return [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
+    people = await people_on_sites(session, tenant_id)
+    return [{**_summary(ctx, r, ups.get(str(r["id"]), [])), **_po_facts(r, people)} for r in rows]
+
+
+async def waiting_pos(session: AsyncSession, tenant_id: str | UUID) -> list[dict]:
+    """The POs the business admin still has to decide, oldest first."""
+    rows = [r for r in await _project_rows(session, tenant_id) if r["status"] == "pending"]
+    return [{"id": str(r["id"]), "vendor_id": str(r["vendor_id"]),
+             **{k: r[k] for k in ("status", "ca_code", "name", "city", "brand", "model", "site_type", "vendor_name",
+                                  "start_date", "requested_by")},
+             "budget": _num(r["budget_amount"]), "requested_at": r["created_at"]}
+            for r in sorted(rows, key=lambda r: r["created_at"])]
 
 
 async def project_detail_admin(session: AsyncSession, tenant_id: str | UUID, project_id: str) -> dict:
@@ -339,7 +377,7 @@ async def project_detail_admin(session: AsyncSession, tenant_id: str | UUID, pro
     out = await _detail(session, ctx, tenant_id, p, ups, "admin")
     out["updates"] = [e for e in _log_entries(ctx, p, ups, phases, duration)["entries"] if not e["missed"]]
     out["can_submit_update"] = False
-    return out
+    return {**out, **_po_facts(p, await people_on_sites(session, tenant_id))}
 
 
 def _date_or_422(value: Any, label: str) -> date:
@@ -371,7 +409,7 @@ async def site_options(session: AsyncSession, tenant_id: str | UUID, *, q: str =
                    pr.initialization_date, pr.initialization_status,
                    b.budget_total AS budget,
                    (SELECT count(*) FROM vendor_projects vp
-                     WHERE vp.site_id = s.id AND vp.tenant_id = s.tenant_id AND vp.status = 'active') AS open_projects
+                     WHERE vp.site_id = s.id AND vp.tenant_id = s.tenant_id AND vp.status IN ('pending', 'active')) AS open_projects
               FROM sites s
               LEFT JOIN project_reviews pr ON pr.site_id = s.id AND pr.tenant_id = s.tenant_id
               LEFT JOIN site_budgets b ON b.site_id = s.id AND b.tenant_id = s.tenant_id
@@ -427,17 +465,8 @@ async def _lock_review(session: AsyncSession, tenant_id, site_id) -> Optional[mo
     )).scalar_one_or_none()
 
 
-async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
-    """Allocate a site to an active vendor company (issue the PO).
-
-    The site comes from BD (name, city, model, CA code); the budget is the
-    site's approved GFC budget; the start date is the accepted project start
-    date. A different start date entered here moves the project start date too.
-    """
-    vendor = await vendor_service.fetch_vendor(session, tenant_id, body.get("vendor_id"))
-    if vendor["status"] != "active":
-        raise _unprocessable("Pick an active vendor.")
-    site_id = body.get("site_id")
+async def _allocatable_site(session: AsyncSession, tenant_id, site_id) -> Any:
+    """The picked site, locked until commit."""
     try:
         site_uuid = UUID(str(site_id))
     except (TypeError, ValueError):
@@ -452,60 +481,197 @@ async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor:
     )).mappings().first()
     if not site:
         raise _unprocessable("That site cannot be allocated. It is not in this workspace, or it was rejected or archived.")
+    return site
+
+
+async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
+    """Allocate a site to an active vendor company (issue the PO). It waits for
+    the business admin's approval, unless the business admin is the one issuing it.
+
+    The site comes from BD (name, city, model, CA code); the budget is the
+    site's approved GFC budget; the start date is the accepted project start
+    date. A different start date entered here moves the project start date too.
+    """
+    vendor = await vendor_service.fetch_vendor(session, tenant_id, body.get("vendor_id"))
+    if vendor["status"] != "active":
+        raise _unprocessable("Pick an active vendor.")
+    site = await _allocatable_site(session, tenant_id, body.get("site_id"))
     brand = body.get("brand") or None
     if brand is not None and brand not in BRANDS:
         raise _unprocessable("Choose BTC or GOT as the brand.")
+    po_status = "active" if actor_is_business_admin(actor) else "pending"
     site_type = body.get("site_type") if body.get("site_type") in vendor_service.SITE_TYPES else "non_mall"
     project_id = uuid.uuid4()
     async with transaction(session):
-        review = await _lock_review(session, tenant_id, site_uuid)
+        review = await _lock_review(session, tenant_id, site["id"])
         if review is None or review.initialization_status != "approved" or review.initialization_date is None:
             raise _start_not_accepted(review.initialization_status if review else None)
         start = _date_or_422(body.get("start_date"), "Start date") if body.get("start_date") else review.initialization_date
         busy = (await session.execute(
-            text("SELECT 1 FROM vendor_projects WHERE site_id = :sid AND tenant_id = :tid AND status = 'active'"),
-            {"sid": site_uuid, "tid": tenant_id},
+            text("SELECT 1 FROM vendor_projects WHERE site_id = :sid AND tenant_id = :tid AND status IN ('pending', 'active')"),
+            {"sid": site["id"], "tid": tenant_id},
         )).first()
         if busy:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already allocated to a vendor.")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already allocated to a vendor, or waiting for approval.")
         budget = (await session.execute(
             text("""
                 SELECT budget_total FROM site_budgets
                  WHERE site_id = :sid AND tenant_id = :tid AND phase = 'gfc' AND status = 'approved'
             """),
-            {"sid": site_uuid, "tid": tenant_id},
+            {"sid": site["id"], "tid": tenant_id},
         )).scalar()
         await _sync_project_start(session, tenant_id=tenant_id, actor=actor, review=review, start=start,
                                   why=f"changed while allocating the site to {vendor['name']}")
         await session.execute(
             text("""
                 INSERT INTO vendor_projects (id, tenant_id, vendor_id, site_id, ca_code, name, city, brand, model,
-                    site_type, budget_amount, po_date, start_date, created_by)
+                    site_type, budget_amount, po_date, start_date, created_by, status, approved_at, approved_by)
                 VALUES (:id, :tid, CAST(:vid AS uuid), :sid, :ca, :name, :city, :brand, :model,
-                    :st, :budget, :pod, :start, :uid)
+                    :st, :budget, :pod, :start, :uid, :status,
+                    CASE WHEN :status = 'active' THEN now() END, CASE WHEN :status = 'active' THEN CAST(:uid AS uuid) END)
             """),
-            {"id": project_id, "tid": tenant_id, "vid": str(vendor["id"]), "sid": site_uuid,
+            {"id": project_id, "tid": tenant_id, "vid": str(vendor["id"]), "sid": site["id"],
              "ca": site["ca_code"] or None, "name": site["name"], "city": site["city"], "brand": brand,
              "model": site["model"], "st": site_type, "budget": budget, "pod": date.today(), "start": start,
-             "uid": actor["sub"]},
+             "uid": actor["sub"], "status": po_status},
         )
         await write_audit_event(
-            session, tenant_id=tenant_id, site_id=site_uuid, actor_id=actor["sub"], actor_name=actor.get("name"),
-            action="vendor_po_issued", entity_type="vendor_project", entity_id=project_id,
+            session, tenant_id=tenant_id, site_id=site["id"], actor_id=actor["sub"], actor_name=actor.get("name"),
+            action="vendor_po_issued" if po_status == "active" else "vendor_po_requested", entity_type="vendor_project", entity_id=project_id,
             detail=f"{site['name']} to {vendor['name']} starting {start.isoformat()}",
         )
-    return {"id": str(project_id)}
+    return {"id": str(project_id), "status": po_status}
+
+
+async def _lock_open_po(session: AsyncSession, tenant_id, project_id: str) -> Any:
+    """The PO's row, locked until commit; refused once it is closed or handed over."""
+    rows = await _project_rows(session, tenant_id, project_id=project_id, lock=True)
+    if not rows:
+        raise _not_found()
+    if rows[0]["status"] not in _OPEN:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is no longer open.")
+    return rows[0]
+
+
+async def _work_started(session: AsyncSession, tenant_id, site_id) -> bool:
+    """Whether a daily update was ever filed for the site, under any of its vendors."""
+    return (await session.execute(
+        text("""
+            SELECT 1 FROM vendor_daily_updates d JOIN vendor_projects p ON p.id = d.project_id
+             WHERE p.site_id = :sid AND p.tenant_id = :tid LIMIT 1
+        """),
+        {"sid": site_id, "tid": tenant_id},
+    )).first() is not None
+
+
+async def _audit_po(session: AsyncSession, *, tenant_id, actor: dict, p: Any, action: str, **more) -> None:
+    await write_audit_event(
+        session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
+        action=action, entity_type="vendor_project", entity_id=p["id"], **more,
+    )
+
+
+async def approve_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str) -> dict:
+    """The business admin approves a PO: the vendor sees the site from now on,
+    and their time to accept it starts today."""
+    async with transaction(session):
+        p = await _lock_open_po(session, tenant_id, project_id)
+        if p["status"] != "pending":
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This PO is already approved.")
+        if (await vendor_service.fetch_vendor(session, tenant_id, p["vendor_id"]))["status"] != "active":
+            raise _unprocessable(f"{p['vendor_name']} is suspended. Reactivate it or change the vendor first.")
+        await session.execute(
+            text("""
+                UPDATE vendor_projects SET status = 'active', approved_at = now(), approved_by = :uid, po_date = :d, updated_at = now()
+                 WHERE id = :pid AND tenant_id = :tid
+            """),
+            {"uid": actor["sub"], "d": date.today(), "pid": p["id"], "tid": tenant_id},
+        )
+        await _audit_po(session, tenant_id=tenant_id, actor=actor, p=p, action="vendor_po_approved", detail=f"{p['name']} to {p['vendor_name']}")
+    return await project_detail_admin(session, tenant_id, project_id)
+
+
+async def _close(session: AsyncSession, *, tenant_id, actor: dict, p: Any, note: str) -> None:
+    """End a PO. Its updates and history stay on record; everyone on it is taken
+    off, so it leaves their pages and a sign-in that rested on it ends."""
+    await session.execute(
+        text("""
+            UPDATE vendor_projects SET status = 'cancelled', closed_at = now(), closed_by = :uid, closed_note = :note, updated_at = now()
+             WHERE id = :pid AND tenant_id = :tid
+        """),
+        {"uid": actor["sub"], "note": note, "pid": p["id"], "tid": tenant_id},
+    )
+    await session.execute(text("DELETE FROM vendor_project_members WHERE project_id = :pid AND tenant_id = :tid"),
+                          {"pid": p["id"], "tid": tenant_id})
+
+
+async def close_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, reason: str) -> dict:
+    """The business admin sends a waiting PO back to Project, or rolls back one
+    the vendor already has. Either way the site can be allocated again."""
+    note = vendor_service.clean_text(reason, 500)
+    if not note:
+        raise _unprocessable("Say why, so Project knows what to change.")
+    async with transaction(session):
+        p = await _lock_open_po(session, tenant_id, project_id)
+        await _close(session, tenant_id=tenant_id, actor=actor, p=p, note=note)
+        await _audit_po(session, tenant_id=tenant_id, actor=actor, p=p, from_value=p["vendor_name"], detail=note,
+                        action="vendor_po_sent_back" if p["status"] == "pending" else "vendor_po_rolled_back")
+    return await project_detail_admin(session, tenant_id, project_id)
+
+
+async def change_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, body: dict) -> dict:
+    """The business admin gives a site to another vendor.
+
+    The current PO is closed and a new one opened, already approved, instead of
+    renaming the vendor on it: the new company starts with empty initiation
+    details and never sees the previous one's people, history or updates. The
+    Blue Tokai people on the site stay on it. The project start date follows a
+    new start only while no work has been reported on the site.
+    """
+    new_id = uuid.uuid4()
+    async with transaction(session):
+        p = await _lock_open_po(session, tenant_id, project_id)
+        vendor = await vendor_service.fetch_vendor(session, tenant_id, body.get("vendor_id"))
+        if vendor["status"] != "active" or str(vendor["id"]) == str(p["vendor_id"]):
+            raise _unprocessable("Pick another active vendor.")
+        start = _date_or_422(body["start_date"], "Start date") if body.get("start_date") else p["start_date"]
+        here = {"new": new_id, "old": p["id"], "tid": tenant_id, "uid": actor["sub"]}
+        await session.execute(
+            text("""
+                INSERT INTO vendor_projects (id, tenant_id, vendor_id, site_id, ca_code, name, city, brand, model, site_type,
+                    budget_amount, po_date, start_date, created_by, status, approved_at, approved_by)
+                SELECT :new, tenant_id, CAST(:vid AS uuid), site_id, ca_code, name, city, brand, model, site_type,
+                       COALESCE(budget_amount, po_value), :pod, :start, :uid, 'active', now(), :uid
+                  FROM vendor_projects WHERE id = :old AND tenant_id = :tid
+            """),
+            {**here, "vid": str(vendor["id"]), "pod": date.today(), "start": start},
+        )
+        await session.execute(
+            text(f"""
+                INSERT INTO vendor_project_members (project_id, user_id, tenant_id, assigned_by)
+                SELECT :new, m.user_id, m.tenant_id, :uid FROM vendor_project_members m JOIN users u ON u.id = m.user_id
+                 WHERE m.project_id = :old AND m.tenant_id = :tid AND {CLIENT_SIDE}
+            """),  # skipcq: BAN-B608
+            here,
+        )
+        why = vendor_service.clean_text(body.get("reason"), 500)
+        await _close(session, tenant_id=tenant_id, actor=actor, p=p, note=f"Moved to {vendor['name']}.{f' {why}' if why else ''}")
+        if p["site_id"] and start != p["start_date"] and not await _work_started(session, tenant_id, p["site_id"]):
+            review = await _lock_review(session, tenant_id, p["site_id"])
+            if review is not None:
+                await _sync_project_start(session, tenant_id=tenant_id, actor=actor, review=review, start=start,
+                                          why=f"changed while moving the site to {vendor['name']}")
+        await _audit_po(session, tenant_id=tenant_id, actor=actor, p={**p, "id": new_id}, action="vendor_changed",
+                        from_value=p["vendor_name"], to_value=vendor["name"], detail=why)
+    return await project_detail_admin(session, tenant_id, str(new_id))
 
 
 async def change_start_date(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, start_date: Any) -> dict:
     """Move an allocated site's start date, and the project start date with it.
-    Only before the first daily update, so day numbers already on record never shift."""
-    rows = await _project_rows(session, tenant_id, project_id=project_id, lock=True)
-    if not rows:
-        raise _not_found()
-    p = rows[0]
-    if p["status"] != "active":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is no longer open.")
+    Only before the first daily update, so day numbers already on record never
+    shift. Once work was reported under an earlier vendor, the project did start,
+    so only this vendor's date moves."""
+    p = await _lock_open_po(session, tenant_id, project_id)
     start = _date_or_422(start_date, "Start date")
     async with transaction(session):
         has_updates = (await session.execute(
@@ -518,7 +684,7 @@ async def change_start_date(session: AsyncSession, *, tenant_id: str | UUID, act
             text("UPDATE vendor_projects SET start_date = :s, updated_at = now() WHERE id = :pid AND tenant_id = :tid"),
             {"s": start, "pid": p["id"], "tid": tenant_id},
         )
-        if p["site_id"]:
+        if p["site_id"] and not await _work_started(session, tenant_id, p["site_id"]):
             review = await _lock_review(session, tenant_id, p["site_id"])
             if review is not None:
                 await _sync_project_start(session, tenant_id=tenant_id, actor=actor, review=review, start=start,
@@ -656,12 +822,12 @@ async def accept_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict
         res = await session.execute(
             text("""
                 UPDATE vendor_projects SET accepted_at = now(), accepted_by = :uid, updated_at = now()
-                 WHERE id = CAST(:pid AS uuid) AND tenant_id = :tid AND accepted_at IS NULL
+                 WHERE id = CAST(:pid AS uuid) AND tenant_id = :tid AND accepted_at IS NULL AND status = 'active'
             """),
             {"uid": actor["sub"], "pid": str(p["id"]), "tid": tenant_id},
         )
         if getattr(res, "rowcount", 0) == 0:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already accepted.")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site was accepted or taken back just now. Reload the page.")
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
             action="vendor_po_accepted", entity_type="vendor_project", entity_id=p["id"],

@@ -10,11 +10,14 @@
 //   PATCH    /vendor-admin/vendors/{id}                  edit / suspend
 //   POST     /vendor-admin/vendors/{id}/codes/{staff|client}/rotate   vendor team / Blue Tokai team code
 //   POST     /vendor-admin/vendors/{id}/invite-owner     owner account
-//   GET      /vendor-admin/pending                       people waiting for approval
+//   GET      /vendor-admin/pending                       people and POs waiting for approval
 //   POST     /vendor-admin/pending/{userId}/approve|reject
+//   POST     /vendor-admin/projects/{id}/approve         approve a PO: the vendor sees the site from then on
+//   POST     /vendor-admin/projects/{id}/close           send a waiting PO back, or roll one back
+//   POST     /vendor-admin/projects/{id}/change-vendor   give the site to another vendor (answers with the new PO)
 // Project module (Vendor fit-out page) and business admin:
 //   GET      /vendor-admin/site-options?q=&scope=        sites to allocate (pipeline | all)
-//   GET/POST /vendor-admin/projects                      list / allocate a site (issue the PO)
+//   GET/POST /vendor-admin/projects                      list / allocate a site (a supervisor's waits for approval)
 //   GET      /vendor-admin/projects/{id}                 detail + update log
 //   PATCH    /vendor-admin/projects/{id}/start-date      move the start (and the project start date)
 //   GET      /vendor-admin/allocations                   Blue Tokai people on each vendor site, and who may be added
@@ -91,6 +94,11 @@ export const createVendorProject = (p) => send('post', '/vendor-admin/projects',
 });
 export const changeVendorStartDate = (projectId, startDate) =>
   send('patch', `/vendor-admin/projects/${id(projectId)}/start-date`, { start_date: startDate });
+export const approvePo = (projectId) => send('post', `/vendor-admin/projects/${id(projectId)}/approve`);
+export const closePo = (projectId, reason) => send('post', `/vendor-admin/projects/${id(projectId)}/close`, { reason });
+export const changePoVendor = (projectId, v) => send('post', `/vendor-admin/projects/${id(projectId)}/change-vendor`, {
+  vendor_id: v.vendorId, start_date: v.startDate || null, reason: v.reason || null,
+});
 
 export const listSiteAllocations = () => get('/vendor-admin/allocations');
 export const allocateToSite = (projectId, userId) =>
