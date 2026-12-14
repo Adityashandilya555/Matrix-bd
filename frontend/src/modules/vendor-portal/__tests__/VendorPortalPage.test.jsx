@@ -3,7 +3,7 @@
 // sites from the API, and shows the owner-only Team page only to owners.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { setAuthToken, clearAuthToken } from '../../../services/api/authToken.js';
 
@@ -14,7 +14,7 @@ vi.mock('../../../services/api/vendorPortalApi.js', () => ({
   getVendorHome: (...a) => getVendorHome(...a),
   getVendorProject: vi.fn(), listVendorUpdates: vi.fn(), acceptVendorPo: vi.fn(),
   saveVendorInitiation: vi.fn(), submitVendorUpdate: vi.fn(), getVendorStaff: vi.fn(),
-  rotateVendorStaffCode: vi.fn(), decideVendorStaff: vi.fn(),
+  rotateVendorStaffCode: vi.fn(), decideVendorStaff: vi.fn(), saveVendorStaffSites: vi.fn(),
 }));
 vi.mock('../../../services/api/supabaseAuth.js', () => ({ signOut: vi.fn() }));
 
@@ -74,6 +74,32 @@ describe('VendorPortalPage', () => {
     renderAt('/vendor/staff');
     expect(await screen.findByText('Koramangala 5th Block')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Team' })).toBeNull();
+  });
+
+  it('shows Blue Tokai staff every site of theirs, with the vendor each belongs to', async () => {
+    getVendorMe.mockResolvedValue({ ...ME('client_staff'), vendor: null });
+    getVendorHome.mockResolvedValue({ ...HOME, projects: [{ ...HOME.projects[0], vendorName: 'Shreeji' }, { ...HOME.projects[0], id: 'p2', name: 'Indiranagar', vendorName: 'Acme' }] });
+    act(() => setAuthToken(token('vendor')));
+    renderAt();
+    expect(await screen.findByRole('heading', { name: 'My vendor sites' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Koramangala.*Shreeji/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Indiranagar.*Acme/ })).toBeInTheDocument();
+  });
+
+  it('lets the owner choose which sites a staff member sees', async () => {
+    getVendorMe.mockResolvedValue(ME('owner'));
+    vendorApi.getVendorStaff.mockResolvedValue({
+      sites: [{ id: 'p1', caCode: 'CA-1', name: 'Koramangala', city: 'Bengaluru' }, { id: 'p2', caCode: 'CA-2', name: 'Indiranagar', city: 'Bengaluru' }],
+      staff: [{ id: 'o1', name: 'Mehta', email: 'o@s.example', vendorRole: 'owner', siteIds: [] }, { id: 's1', name: 'Ravi', email: 'r@s.example', vendorRole: 'site_supervisor', siteIds: ['p1'] }],
+      clientTeam: [{ id: 'c1', name: 'Asha', email: 'a@b.example', siteIds: ['p2'] }], pending: [], staffCode: 'SHR-1111', canApprove: true,
+    });
+    vendorApi.saveVendorStaffSites.mockResolvedValue({});
+    act(() => setAuthToken(token('vendor')));
+    renderAt('/vendor/staff');
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Indiranagar/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save sites' }));
+    expect(vendorApi.saveVendorStaffSites).toHaveBeenCalledWith('s1', ['p1', 'p2']);
+    expect(await screen.findByText('Sites saved for Ravi.')).toBeInTheDocument();
   });
 
   // index.html locks the page to the viewport, so .vp-root is the scroll pane;

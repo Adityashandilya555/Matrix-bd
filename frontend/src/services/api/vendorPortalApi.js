@@ -7,11 +7,12 @@
 //   GET  /vendor/home                            → KPIs, alerts, allocated sites
 //   GET  /vendor/projects/{id}                   → one site in full
 //   POST /vendor/projects/{id}/accept            → vendor team accepts the site
-//   PUT  /vendor/projects/{id}/initiation        → vendor team: supervisor, crew, plan, their checklist
-//   PUT  /vendor/projects/{id}/brand-checks      → Blue Tokai staff: their checklist
+//   PUT  /vendor/projects/{id}/initiation        → supervisor, crew, plan, checklist: the vendor team until
+//                                                  it is complete, then Blue Tokai staff; only what changed
 //   GET  /vendor/projects/{id}/updates           → daily-update log
 //   PUT  /vendor/projects/{id}/updates/today     → Blue Tokai staff: submit or edit today's update
 //   GET  /vendor/staff                           → staff, pending requests, staff code
+//   PUT  /vendor/staff/{userId}/sites            → owner: the sites this person sees
 //   POST /vendor/staff/code/rotate               → new staff code
 //   POST /vendor/staff/pending/{userId}/approve  → admit a staff member
 //   POST /vendor/staff/pending/{userId}/reject
@@ -31,9 +32,8 @@ export const getVendorProject = (id) => get(`/vendor/projects/${encodeURICompone
 export const listVendorUpdates = (id) => get(`/vendor/projects/${encodeURIComponent(id)}/updates`);
 
 export const acceptVendorPo = (id) => post(`/vendor/projects/${encodeURIComponent(id)}/accept`);
-export const saveVendorBrandChecks = (id, checks) =>
-  put(`/vendor/projects/${encodeURIComponent(id)}/brand-checks`, { checks });
 
+// A field left undefined is not sent, so it keeps whatever it holds by now.
 export const saveVendorInitiation = (id, f) =>
   put(`/vendor/projects/${encodeURIComponent(id)}/initiation`, {
     supervisor_name: f.supervisorName,
@@ -55,6 +55,8 @@ export const submitVendorUpdate = (id, f) =>
   });
 
 export const getVendorStaff = () => get('/vendor/staff');
+export const saveVendorStaffSites = (userId, projectIds) =>
+  put(`/vendor/staff/${encodeURIComponent(userId)}/sites`, { project_ids: projectIds });
 export const rotateVendorStaffCode = () => post('/vendor/staff/code/rotate');
 export const decideVendorStaff = (userId, approve) =>
   post(`/vendor/staff/pending/${encodeURIComponent(userId)}/${approve ? 'approve' : 'reject'}`);

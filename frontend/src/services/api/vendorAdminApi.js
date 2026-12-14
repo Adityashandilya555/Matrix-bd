@@ -17,6 +17,11 @@
 //   GET/POST /vendor-admin/projects                      list / allocate a site (issue the PO)
 //   GET      /vendor-admin/projects/{id}                 detail + update log
 //   PATCH    /vendor-admin/projects/{id}/start-date      move the start (and the project start date)
+//   GET      /vendor-admin/allocations                   Blue Tokai people on each vendor site, and who may be added
+//   PUT/DELETE /vendor-admin/projects/{id}/people/{userId}   put someone on a site / take them off
+//   PUT      /vendor-admin/vendors/{id}/handler-choice   who picks them: the business admin or Project
+// Anyone signed in to Matrix:
+//   GET      /notifications/vendor-sites                 the sites allocated to me, for the header bell
 import { createApiClient } from './axiosClient.js';
 import { camelize } from './vendorCase.js';
 
@@ -86,3 +91,12 @@ export const createVendorProject = (p) => send('post', '/vendor-admin/projects',
 });
 export const changeVendorStartDate = (projectId, startDate) =>
   send('patch', `/vendor-admin/projects/${id(projectId)}/start-date`, { start_date: startDate });
+
+export const listSiteAllocations = () => get('/vendor-admin/allocations');
+export const allocateToSite = (projectId, userId) =>
+  send('put', `/vendor-admin/projects/${id(projectId)}/people/${id(userId)}`);
+export const removeFromSite = (projectId, userId) =>
+  send('delete', `/vendor-admin/projects/${id(projectId)}/people/${id(userId)}`);
+export const setHandlerChoice = (vendorId, choice) =>
+  send('put', `/vendor-admin/vendors/${id(vendorId)}/handler-choice`, { choice });
+export const listMyVendorSites = () => get('/notifications/vendor-sites');

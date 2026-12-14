@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.core.security import AuthError, decode_token
 from app.rbac.roles import Role
 from app.db.session import get_db
+from app.services import auth_repo
 
 
 _log = logging.getLogger("matrix.deps")
@@ -136,34 +137,35 @@ _VENDOR_ALLOWED_PREFIXES = tuple(
 _VENDOR_REFUSED = "_vendor_refused"
 
 
-async def _load_vendor_link(db: AsyncSession, claims: dict, db_role: str) -> None:
-    """Attach the CURRENT vendor link to a vendor's claims, read from the DB.
+async def _load_vendor_link(db: AsyncSession, claims: dict, db_role: str) -> str:
+    """Attach the CURRENT vendor link to a Vendor-side session's claims, read
+    from the DB, and return the role the session runs with.
+
+    Two kinds of session qualify. A vendor account always runs as 'vendor'. A
+    Project person allocated to vendor sites runs as 'vendor' only on a token
+    issued by the Vendor side of the login; their ordinary Matrix token is
+    untouched. Running as 'vendor' is a step DOWN for them: the session is
+    confined to /vendor/* like any other and ignores the override headers.
 
     The token's vendor_id is only a hint for the UI; this re-read makes
-    suspending a vendor (or moving a user) take effect on the next request.
-    Never raises — a refusal is flagged and raised by _assert_vendor_scope
-    after the db.rollback(), exactly like _OVERRIDE_REFUSED (#103).
+    suspending a vendor, moving a user or taking someone off their last site take
+    effect on the next request. Never raises — a refusal is flagged and raised by
+    _assert_vendor_scope after the db.rollback(), exactly like _OVERRIDE_REFUSED
+    (#103).
     """
-    if db_role != Role.VENDOR.value:
+    if db_role != Role.VENDOR.value and claims.get("platform") != "vendor":
         claims["vendor_id"] = None
         claims["platform"] = None
-        return
-    link = (await db.execute(
-        text("""
-            SELECT vu.vendor_id, vu.vendor_role, v.status
-              FROM vendor_users vu
-              JOIN vendors v ON v.id = vu.vendor_id
-             WHERE vu.user_id = :uid AND vu.tenant_id = :tid
-        """),
-        {"uid": claims["sub"], "tid": claims["tenant_id"]},
-    )).mappings().first()
-    if link and link["status"] == "active":
-        claims["vendor_id"] = str(link["vendor_id"])
+        return db_role
+    link = await auth_repo.get_portal_link(db, user_id=claims["sub"], tenant_id=claims["tenant_id"], role=db_role)
+    if link and link["vendor_status"] == "active":
+        claims["vendor_id"] = str(link["vendor_id"]) if link["vendor_id"] else None
         claims["vendor_role"] = link["vendor_role"]
         claims["platform"] = "vendor"
     else:
         claims["vendor_id"] = None
         claims[_VENDOR_REFUSED] = True
+    return Role.VENDOR.value
 
 
 def _assert_vendor_scope(claims: dict, request: Request) -> None:
@@ -428,12 +430,11 @@ async def get_current_user(
     if not row or not row["is_active"]:
         raise AuthError("Account is inactive or no longer exists. Sign in again.")
 
-    db_role = row["role"]
+    db_role = await _load_vendor_link(db, claims, row["role"])
     claims["role"] = db_role
     claims["real_role"] = db_role
     claims["has_executive_access"] = row.get("has_executive_access", False)
     claims["has_pending_executive_request"] = row.get("has_pending_executive_request", False)
-    await _load_vendor_link(db, claims, db_role)
     _apply_workspace_override(
         claims,
         db_role=db_role,

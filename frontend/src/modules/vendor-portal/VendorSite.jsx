@@ -4,16 +4,18 @@
 // Plan phases, checklist items and the daily cutoff come from the workspace's
 // vendor settings; the server computes every progress and status figure.
 // Who does what: the vendor team accepts the site, fills in people and the
-// delivery plan and ticks vendor items; the client's (Blue Tokai) staff tick
-// Blue Tokai items and file the daily update. Each side only receives the
-// checklist items the business admin made visible to it.
+// delivery plan and ticks vendor items. Once every detail is in, they show as
+// values and only the client's (Blue Tokai) staff change them; each change is
+// listed under the tab for both sides. Blue Tokai staff also tick their own
+// items and file the daily update. Each side only receives the checklist items
+// the business admin made visible to it.
 import React from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
-  acceptVendorPo, getVendorProject, listVendorUpdates, saveVendorBrandChecks, saveVendorInitiation, submitVendorUpdate,
+  acceptVendorPo, getVendorProject, listVendorUpdates, saveVendorInitiation, submitVendorUpdate,
 } from '../../services/api/vendorPortalApi.js';
 import ProgressCurve from './ProgressCurve.jsx';
-import { AttentionLine, PhaseTable, SITE_TYPE_LABEL, StatusPill } from './FitoutParts.jsx';
+import { AttentionLine, FitoutTabs, InitiationHistory, PhaseTable, SITE_TYPE_LABEL, StatusPill } from './FitoutParts.jsx';
 import { fmtDate, fmtDateTime, inr, slipText } from './format.js';
 
 const TABS = [['overview', 'Overview'], ['init', 'Initiation'], ['update', 'Daily update']];
@@ -59,14 +61,26 @@ function CheckGroup({ title, items, checks, onToggle, editable }) {
   );
 }
 
+// An input while this side may change the value, plain text when it may not.
+function Detail({ id, label, value, editable, children }) {
+  return editable
+    ? <label className="vp-field" htmlFor={id}>{label}{children}</label>
+    : <div className="vp-field">{label}<div className="vp-value">{value || 'Not filled in yet'}</div></div>;
+}
+
+const initiationForm = (p) => ({
+  supervisorName: p.supervisorName || '', supervisorPhone: p.supervisorPhone || '',
+  crewSize: p.crewSize || 10, deliveryPlan: p.deliveryPlan || '',
+  checks: Object.fromEntries((p.checklist || []).map((c) => [c.itemId, Boolean(c.checked)])),
+});
+
 function Initiation({ p, onSaved }) {
   const isClient = p.audience === 'client';
+  // The vendor fills it in once; from then on only the client's team changes it.
+  const canEdit = isClient === Boolean(p.initiationLocked);
   const accepted = Boolean(p.acceptedAt);
-  const [f, setF] = React.useState({
-    supervisorName: p.supervisorName || '', supervisorPhone: p.supervisorPhone || '',
-    crewSize: p.crewSize || 10, deliveryPlan: p.deliveryPlan || '',
-    checks: Object.fromEntries((p.checklist || []).map((c) => [c.itemId, Boolean(c.checked)])),
-  });
+  const [f, setF] = React.useState(() => initiationForm(p));
+  React.useEffect(() => { setF(initiationForm(p)); }, [p]);
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState(null);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -74,6 +88,18 @@ function Initiation({ p, onSaved }) {
   const vendorItems = (p.checklist || []).filter((c) => c.kind === 'mobilisation_vendor');
   const brandItems = (p.checklist || []).filter((c) => c.kind === 'mobilisation_brand');
 
+  // Only what this person changed, so a save never undoes someone else's.
+  const changes = () => {
+    const out = {};
+    if (canEdit) {
+      for (const k of ['supervisorName', 'supervisorPhone', 'deliveryPlan']) if (f[k].trim() !== (p[k] || '')) out[k] = f[k];
+      if (Number(f.crewSize) !== p.crewSize) out.crewSize = Number(f.crewSize) || null;
+    }
+    const mine = [...(canEdit ? vendorItems : []), ...(isClient ? brandItems : [])];
+    const ticks = mine.filter((c) => f.checks[c.itemId] !== Boolean(c.checked)).map((c) => [c.itemId, f.checks[c.itemId]]);
+    if (ticks.length) out.checks = Object.fromEntries(ticks);
+    return out;
+  };
   const accept = async () => {
     setBusy(true); setMsg(null);
     try { await acceptVendorPo(p.id); setMsg({ tone: 'ok', text: 'Site accepted. Daily updates open on the start date.' }); onSaved(); }
@@ -82,23 +108,22 @@ function Initiation({ p, onSaved }) {
   };
   const save = async (e) => {
     e.preventDefault();
+    const body = changes();
+    if (!Object.keys(body).length) { setMsg({ tone: 'ok', text: 'Nothing to save.' }); return; }
     setBusy(true); setMsg(null);
-    try {
-      if (isClient) {
-        const checks = Object.fromEntries(brandItems.map((c) => [c.itemId, Boolean(f.checks[c.itemId])]));
-        await saveVendorBrandChecks(p.id, checks);
-        setMsg({ tone: 'ok', text: 'Checklist saved.' });
-      } else {
-        await saveVendorInitiation(p.id, { ...f, crewSize: Number(f.crewSize) || 1 });
-        setMsg({ tone: 'ok', text: 'Initiation details saved.' });
-      }
-      onSaved();
-    } catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not save.') }); }
+    try { await saveVendorInitiation(p.id, body); setMsg({ tone: 'ok', text: 'Saved.' }); onSaved(); }
+    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'Could not save.') }); }
     finally { setBusy(false); }
   };
+  const note = isClient
+    ? (p.initiationLocked ? 'The vendor filled these in. You can change them and both checklists; every change is listed below for the vendor too.'
+      : 'The vendor is still filling these in. You can change them once all four details are in.')
+    : (p.initiationLocked ? "These details are complete. Only your client's team can change them now; every change is listed below."
+      : "Tick your checks first. Once all four details (supervisor, phone, crew size, delivery plan) are saved, only your client's team can change this page.");
 
   return (
     <form className="vp-grid vp-g2" onSubmit={save}>
+      <div className="vp-note" style={{ gridColumn: '1 / -1' }}>{note}</div>
       <div className="vp-card"><h3>1 · Site acceptance</h3>
         {accepted
           ? <div className="vp-note ok">Accepted on {fmtDate(p.acceptedAt, true)}. Start date {fmtDate(p.startDate, true)}.</div>
@@ -110,22 +135,25 @@ function Initiation({ p, onSaved }) {
               </>)}
       </div>
       <div className="vp-card"><h3>2 · People on site</h3>
-        <label className="vp-field" htmlFor="vp-sup">Named full-time supervisor<input id="vp-sup" className="vp-input" value={f.supervisorName} onChange={set('supervisorName')} placeholder="Full name" readOnly={isClient} /></label>
-        <label className="vp-field" htmlFor="vp-ph">Supervisor phone<input id="vp-ph" className="vp-input" type="tel" value={f.supervisorPhone} onChange={set('supervisorPhone')} readOnly={isClient} /></label>
-        <label className="vp-field" htmlFor="vp-crew">Planned crew size<input id="vp-crew" className="vp-input" type="number" min="1" value={f.crewSize} onChange={set('crewSize')} readOnly={isClient} /></label>
+        <Detail id="vp-sup" label="Named full-time supervisor" value={p.supervisorName} editable={canEdit}><input id="vp-sup" className="vp-input" maxLength={120} value={f.supervisorName} onChange={set('supervisorName')} placeholder="Full name" /></Detail>
+        <Detail id="vp-ph" label="Supervisor phone" value={p.supervisorPhone} editable={canEdit}><input id="vp-ph" className="vp-input" type="tel" maxLength={40} value={f.supervisorPhone} onChange={set('supervisorPhone')} /></Detail>
+        <Detail id="vp-crew" label="Planned crew size" value={p.crewSize} editable={canEdit}><input id="vp-crew" className="vp-input" type="number" min="1" max="500" value={f.crewSize} onChange={set('crewSize')} /></Detail>
       </div>
       <div className="vp-card"><h3>3 · Material delivery plan</h3>
-        <label className="vp-field" htmlFor="vp-dp">Lots and delivery days<textarea id="vp-dp" className="vp-input" value={f.deliveryPlan} onChange={set('deliveryPlan')} placeholder="Lot 1 (D1): …" readOnly={isClient} /></label>
+        <Detail id="vp-dp" label="Lots and delivery days" value={p.deliveryPlan} editable={canEdit}><textarea id="vp-dp" className="vp-input" maxLength={4000} value={f.deliveryPlan} onChange={set('deliveryPlan')} placeholder="Lot 1 (D1): …" /></Detail>
       </div>
       <div className="vp-card"><h3>4 · Mobilisation checklist</h3>
-        <CheckGroup title={isClient ? 'Vendor checks' : 'Your checks'} items={vendorItems} checks={f.checks} onToggle={toggle} editable={!isClient} />
+        <CheckGroup title={isClient ? 'Vendor checks' : 'Your checks'} items={vendorItems} checks={f.checks} onToggle={toggle} editable={canEdit} />
         <CheckGroup title={isClient ? 'Your checks (Blue Tokai)' : 'Client checks'} items={brandItems} checks={f.checks} onToggle={toggle} editable={isClient} />
         {!vendorItems.length && !brandItems.length && <p className="vp-small vp-muted">No checklist items are shown to you.</p>}
       </div>
-      <div className="vp-row">
-        <button type="submit" className="vp-btn primary" disabled={busy}>{isClient ? 'Save checklist' : 'Save initiation details'}</button>
-        {msg && <span className={`vp-small ${msg.tone === 'bad' ? 'vp-error' : 'vp-muted'}`} role="status">{msg.text}</span>}
-      </div>
+      {(canEdit || (isClient && brandItems.length > 0) || msg) && (
+        <div className="vp-row" style={{ gridColumn: '1 / -1' }}>
+          {(canEdit || isClient) && <button type="submit" className="vp-btn primary" disabled={busy}>{canEdit ? 'Save initiation details' : 'Save checklist'}</button>}
+          {msg && <span className={`vp-small ${msg.tone === 'bad' ? 'vp-error' : 'vp-muted'}`} role="status">{msg.text}</span>}
+        </div>
+      )}
+      <div style={{ gridColumn: '1 / -1' }}><InitiationHistory history={p.initiationHistory} /></div>
     </form>
   );
 }
@@ -233,7 +261,7 @@ export default function VendorSite() {
   if (state.status === 'error') {
     return (
       <div className="vp-card"><h2>{state.notFound ? 'Site not found' : 'Could not load this site'}</h2>
-        <p className="vp-muted">{state.notFound ? 'It may not be allocated to your company.' : state.message}</p>
+        <p className="vp-muted">{state.notFound ? 'It may not be allocated to you.' : state.message}</p>
         <div><button type="button" className="vp-btn" onClick={() => navigate('/vendor')}>Back to my sites</button></div></div>
     );
   }
@@ -243,18 +271,16 @@ export default function VendorSite() {
       <button type="button" className="vp-btn sm" style={{ justifySelf: 'start' }} onClick={() => navigate('/vendor')}>← My sites</button>
       <div className="vp-row vp-between" style={{ alignItems: 'flex-end' }}>
         <div><div className="vp-row"><span className="vp-mono">{p.caCode || 'No CA code'}</span><StatusPill status={p.scheduleStatus} /><span className="vp-small vp-muted">{slipText(p)}</span></div>
-          <h1 className="vp-h1">{p.name}</h1><div className="vp-small vp-muted">{p.city} · {p.brand || '—'} · {SITE_TYPE_LABEL[p.siteType]}{p.model ? ` · ${p.model}` : ''}</div></div>
+          <h1 className="vp-h1">{p.name}</h1><div className="vp-small vp-muted">{p.audience === 'client' && p.vendorName ? `${p.vendorName} · ` : ''}{p.city} · {p.brand || '—'} · {SITE_TYPE_LABEL[p.siteType]}{p.model ? ` · ${p.model}` : ''}</div></div>
         <div className="vp-row" style={{ gap: 22 }}>
           <div><div className="vp-eyebrow">Progress</div><div className="vp-num"><b style={{ fontSize: 18 }}>{Math.round(p.actualPct)}%</b> <span className="vp-muted">plan {Math.round(p.plannedPct)}%</span></div></div>
           <div><div className="vp-eyebrow">Day</div><div className="vp-num"><b style={{ fontSize: 18 }}>{p.day >= 1 ? p.day : '–'}</b> <span className="vp-muted">of {p.duration}</span></div></div>
           <div><div className="vp-eyebrow">Handover</div><div className="vp-num"><b style={{ fontSize: 18 }}>{fmtDate(p.targetDate)}</b></div></div>
         </div>
       </div>
-      <div className="vp-tabs" role="tablist">
-        {TABS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setParams(k === 'overview' ? {} : { tab: k })}>{l}</button>)}
-      </div>
+      <FitoutTabs key={p.id} tabs={TABS} tab={tab} p={p} onTab={(k) => setParams(k === 'overview' ? {} : { tab: k })} />
       {tab === 'overview' && <Overview p={p} />}
-      {tab === 'init' && <Initiation key={`${p.id}-${p.acceptedAt}`} p={p} onSaved={load} />}
+      {tab === 'init' && <Initiation key={p.id} p={p} onSaved={load} />}
       {tab === 'update' && <DailyUpdate key={`${p.id}-${p.today?.submittedAt || ''}`} p={p} onSaved={load} />}
     </div>
   );

@@ -278,16 +278,54 @@ async def get_vendor_join_code(db: AsyncSession, code: str, tenant_id: Any) -> O
     )).mappings().first()
 
 
-async def get_vendor_link(db: AsyncSession, user_id: Any) -> Optional[RowMapping]:
+async def get_vendor_link(db: AsyncSession, user_id: Any, tenant_id: Any) -> Optional[RowMapping]:
     """The vendor company a vendor user belongs to, with its name and status."""
     return (await db.execute(
         text("""
             SELECT vu.vendor_id, vu.vendor_role, v.name AS vendor_name, v.status AS vendor_status
               FROM vendor_users vu
               JOIN vendors v ON v.id = vu.vendor_id
-             WHERE vu.user_id = :uid
+             WHERE vu.user_id = :uid AND vu.tenant_id = :tid
         """),
-        {"uid": user_id},
+        {"uid": user_id, "tid": tenant_id},
+    )).mappings().first()
+
+
+# Who works in Project, as a condition on a `users u` row: an active supervisor
+# or executive who belongs to the module or holds an approved grant into it.
+# Read on every use, so leaving Project ends their vendor portal access too. A
+# constant, never request data.
+IN_PROJECT = """
+    u.is_active AND u.role IN ('supervisor', 'executive') AND (
+        EXISTS (SELECT 1 FROM user_module_memberships um
+                 WHERE um.user_id = u.id AND um.tenant_id = u.tenant_id AND um.module = 'project')
+        OR EXISTS (SELECT 1 FROM supervisor_module_access_grants g
+                    WHERE g.supervisor_id = u.id AND g.tenant_id = u.tenant_id
+                      AND g.module = 'project' AND g.status = 'approved')
+        OR EXISTS (SELECT 1 FROM executive_module_access_grants eg
+                     JOIN users ts ON ts.id = eg.target_supervisor_id AND ts.role = 'supervisor' AND ts.is_active
+                    WHERE eg.executive_id = u.id AND eg.tenant_id = u.tenant_id
+                      AND eg.module = 'project' AND eg.status = 'approved'))
+"""
+
+
+async def get_portal_link(db: AsyncSession, *, user_id: Any, tenant_id: Any, role: str) -> Optional[Mapping[str, Any]]:
+    """The link a Vendor-side session runs on, in the shape of get_vendor_link.
+
+    A vendor account has its own company. A Project person allocated to at least
+    one vendor site signs in there with their Matrix account: they are Blue Tokai
+    staff of those sites, whichever vendors they belong to, so no vendor is named.
+    """
+    if role == "vendor":
+        return await get_vendor_link(db, user_id, tenant_id)
+    return (await db.execute(
+        text(f"""
+            SELECT NULL AS vendor_id, 'client_staff' AS vendor_role, NULL AS vendor_name, 'active' AS vendor_status
+              FROM users u
+             WHERE u.id = :uid AND u.tenant_id = :tid AND {IN_PROJECT}
+               AND EXISTS (SELECT 1 FROM vendor_project_members m WHERE m.user_id = u.id AND m.tenant_id = u.tenant_id)
+        """),  # skipcq: BAN-B608
+        {"uid": user_id, "tid": tenant_id},
     )).mappings().first()
 
 

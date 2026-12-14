@@ -78,18 +78,18 @@ async def test_owner_cannot_see_or_decide_blue_tokai_staff(make_session, fake_re
 
 
 async def test_owner_team_page_hides_the_blue_tokai_code_and_queue(make_session, fake_result):
-    people = [
-        {"id": uuid.uuid4(), "email": "o@v.example", "name": "Owner", "vendor_role": "owner", "approved_at": None},
-        {"id": uuid.uuid4(), "email": "asha@bt.example", "name": "Asha", "vendor_role": "client_staff", "approved_at": None},
-    ]
+    owner, site = uuid.uuid4(), uuid.uuid4()
+    people = [{"id": owner, "email": "o@v.example", "name": "Owner", "vendor_role": "owner", "approved_at": None}]
+    on_site = [{"project_id": site, "id": uuid.uuid4(), "name": "Asha", "email": "asha@bt.example"}]
     codes = [{"vendor_id": VENDOR, "kind": "staff", "code": "SHR-1111"}, {"vendor_id": VENDOR, "kind": "client", "code": "SHR-2222"}]
     db = make_session(fake_result(mappings_rows=[_settings_row()]), fake_result(mappings_rows=people),
-                      fake_result(mappings_rows=codes), fake_result(mappings_rows=[]))
+                      fake_result(mappings_rows=[{"id": site, "ca_code": None, "name": "Indiranagar", "city": "Bengaluru"}]),
+                      fake_result(mappings_rows=on_site), fake_result(mappings_rows=codes), fake_result(mappings_rows=[]))
     out = await vendor_service.owner_staff_view(db, tenant_id=TENANT, vendor_id=VENDOR)
     assert out["staff_code"] == "SHR-1111" and "SHR-2222" not in str(out)
     assert [p["vendor_role"] for p in out["staff"]] == ["owner"]
-    assert [p["name"] for p in out["client_team"]] == ["Asha"]
-    assert db.execute_params[3]["team"] is True          # pending list leaves out Blue Tokai joiners
+    assert [(p["name"], p["site_ids"]) for p in out["client_team"]] == [("Asha", [str(site)])]
+    assert db.execute_params[5]["team"] is True          # pending list leaves out Blue Tokai joiners
 
 
 async def test_signup_with_the_blue_tokai_code_joins_as_client_staff(make_session, fake_result):
@@ -260,11 +260,9 @@ def test_audience():
 
 
 @pytest.mark.parametrize("call,actor", [
-    (lambda db, a: projects.submit_today(db, tenant_id=TENANT, actor=a, vendor_id=VENDOR, project_id=str(uuid.uuid4()), body={}), VENDOR_STAFF),
-    (lambda db, a: projects.submit_today(db, tenant_id=TENANT, actor=a, vendor_id=VENDOR, project_id=str(uuid.uuid4()), body={}), {"vendor_role": "owner", "sub": "o"}),
-    (lambda db, a: projects.accept_po(db, tenant_id=TENANT, actor=a, vendor_id=VENDOR, project_id=str(uuid.uuid4())), CLIENT_STAFF),
-    (lambda db, a: projects.save_initiation(db, tenant_id=TENANT, actor=a, vendor_id=VENDOR, project_id=str(uuid.uuid4()), body={}), CLIENT_STAFF),
-    (lambda db, a: projects.save_brand_checks(db, tenant_id=TENANT, actor=a, vendor_id=VENDOR, project_id=str(uuid.uuid4()), checks={}), VENDOR_STAFF),
+    (lambda db, a: projects.submit_today(db, tenant_id=TENANT, actor=a, project_id=str(uuid.uuid4()), body={}), VENDOR_STAFF),
+    (lambda db, a: projects.submit_today(db, tenant_id=TENANT, actor=a, project_id=str(uuid.uuid4()), body={}), {"vendor_role": "owner", "sub": "o"}),
+    (lambda db, a: projects.accept_po(db, tenant_id=TENANT, actor=a, project_id=str(uuid.uuid4())), CLIENT_STAFF),
 ])
 async def test_portal_permissions(make_session, call, actor):
     db = make_session()

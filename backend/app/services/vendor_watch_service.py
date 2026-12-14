@@ -8,7 +8,7 @@ flag queues one email through ``notification_outbox`` to:
 
 * the workspace's business admins,
 * the vendor's owner(s), and
-* the Blue Tokai staff assigned to that vendor (vendor_role 'client_staff').
+* the Blue Tokai people allocated to that site (vendor_project_members).
 
 app.main runs it every VENDOR_WATCH_INTERVAL_SECS (0 turns it off).
 """
@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import transaction
 from app.services import notification_service
 from app.services import vendor_project_service as projects
+from app.services.vendor_allocation_service import CLIENT_SIDE
 
 log = logging.getLogger("matrix.vendor_watch")
 
@@ -46,15 +47,17 @@ def _message(p: dict, kinds: list[str]) -> tuple[str, str]:
     return f"Fit-out needs attention: {label}", "\n".join(lines)
 
 
-async def _recipients(session: AsyncSession, tenant_id: Any, vendor_id: str) -> list[UUID]:
+async def _recipients(session: AsyncSession, tenant_id: Any, project_id: str, vendor_id: str) -> list[UUID]:
     admins = await notification_service.recipients_for_business_admins(session, tenant_id=tenant_id)
     team = (await session.execute(
-        text("""
+        text(f"""
             SELECT u.id FROM users u JOIN vendor_users vu ON vu.user_id = u.id
-             WHERE u.tenant_id = :tid AND u.is_active AND vu.vendor_id = CAST(:vid AS uuid)
-               AND vu.vendor_role IN ('owner', 'client_staff')
-        """),
-        {"tid": tenant_id, "vid": vendor_id},
+             WHERE u.tenant_id = :tid AND u.is_active AND vu.vendor_id = CAST(:vid AS uuid) AND vu.vendor_role = 'owner'
+            UNION
+            SELECT u.id FROM users u JOIN vendor_project_members m ON m.user_id = u.id
+             WHERE u.tenant_id = :tid AND u.is_active AND m.project_id = CAST(:pid AS uuid) AND {CLIENT_SIDE}
+        """),  # skipcq: BAN-B608
+        {"tid": tenant_id, "vid": vendor_id, "pid": project_id},
     )).scalars().all()
     seen: dict[str, UUID] = {}
     for rid in [*admins, *team]:
@@ -87,7 +90,7 @@ async def scan_tenant(session: AsyncSession, tenant_id: Any) -> int:
                 continue
             new_total += len(fresh)
             subject, body = _message(p, fresh)
-            recipients = await _recipients(session, tenant_id, p["vendor_id"])
+            recipients = await _recipients(session, tenant_id, p["id"], p["vendor_id"])
             await notification_service.enqueue(
                 session, tenant_id=tenant_id, event="vendor_site_attention", recipient_ids=recipients,
                 site_id=p["site_id"], channels=("email",), subject=subject, body=body,

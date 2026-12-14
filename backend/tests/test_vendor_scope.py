@@ -17,6 +17,7 @@ from fastapi import HTTPException
 from app.core import deps
 from app.core.security import AuthError
 from app.rbac.roles import READ_ALL_ROLES, Role
+from app.services import vendor_project_service as projects
 
 
 def _req(path: str, method: str = "GET"):
@@ -63,15 +64,42 @@ async def test_link_is_read_from_the_db_and_non_vendors_cost_no_query(make_sessi
     assert db.executed == [] and claims["vendor_id"] is None
 
     vid = str(uuid.uuid4())
-    db = make_session(fake_result(mappings_rows=[{"vendor_id": vid, "vendor_role": "owner", "status": "active"}]))
+    db = make_session(fake_result(mappings_rows=[{"vendor_id": vid, "vendor_role": "owner", "vendor_status": "active"}]))
     claims = _vendor_claims(vendor_id="forged-in-token")
     await deps._load_vendor_link(db, claims, "vendor")
     assert claims["vendor_id"] == vid and claims["vendor_role"] == "owner"
 
-    db = make_session(fake_result(mappings_rows=[{"vendor_id": vid, "vendor_role": "owner", "status": "suspended"}]))
+    db = make_session(fake_result(mappings_rows=[{"vendor_id": vid, "vendor_role": "owner", "vendor_status": "suspended"}]))
     claims = _vendor_claims()
     await deps._load_vendor_link(db, claims, "vendor")
     assert claims["vendor_id"] is None and claims[deps._VENDOR_REFUSED] is True
+
+
+async def test_a_project_person_is_vendor_staff_only_on_a_vendor_side_token(make_session, fake_result):
+    link = {"vendor_id": None, "vendor_role": "client_staff", "vendor_name": None, "vendor_status": "active"}
+    claims = _vendor_claims(platform="vendor", vendor_id="forged-in-token")
+    role = await deps._load_vendor_link(make_session(fake_result(mappings_rows=[link])), claims, "executive")
+    assert (role, claims["vendor_id"], claims["vendor_role"]) == ("vendor", None, "client_staff")
+
+    claims = _vendor_claims(platform="vendor")                        # no site left, or no longer in Project
+    role = await deps._load_vendor_link(make_session(fake_result(mappings_rows=[])), claims, "executive")
+    assert role == "vendor" and claims[deps._VENDOR_REFUSED] is True
+
+    # Their ordinary Matrix token keeps their Matrix role and costs no query.
+    db = make_session()
+    claims = {"sub": "u", "tenant_id": "t", "role": "executive", "platform": None, "vendor_id": None}
+    assert await deps._load_vendor_link(db, claims, "executive") == "executive" and db.executed == []
+
+
+def test_which_sites_a_portal_user_may_open():
+    me = {"sub": "u1", "vendor_id": "v1"}
+    assert projects._portal_scope({**me, "vendor_role": "owner"}) == {"vendor_id": "v1"}
+    assert projects._portal_scope({**me, "vendor_role": "site_supervisor"}) == {"vendor_id": "v1", "member_id": "u1"}
+    # Blue Tokai staff: their own sites from any vendor, even when they joined through one vendor's code.
+    assert projects._portal_scope({**me, "vendor_role": "client_staff"}) == {"member_id": "u1"}
+    for role in ("owner", "site_supervisor", None):                   # never an unscoped list
+        with pytest.raises(HTTPException):
+            projects._portal_scope({"sub": "u1", "vendor_id": None, "vendor_role": role})
 
 
 def test_override_headers_never_change_a_vendor():

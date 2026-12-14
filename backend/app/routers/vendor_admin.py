@@ -9,17 +9,19 @@ app/core/deps.py, and every route here also carries a Matrix role guard.
 from __future__ import annotations
 
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 
 from app.core.deps import DbDep
 from app.core.uploads import read_upload_capped
 from app.domain.schemas.vendor import (
-    ChecklistIn, OwnerInviteIn, PhasesIn, ProjectCreateIn, StartDateIn, VendorCreateIn, VendorSettingsIn,
+    ChecklistIn, HandlerChoiceIn, OwnerInviteIn, PhasesIn, ProjectCreateIn, StartDateIn, VendorCreateIn, VendorSettingsIn,
     VendorUpdateIn,
 )
 from app.rbac.guards import require_module, require_role
 from app.rbac.roles import Role
+from app.services import vendor_allocation_service as allocation
 from app.services import vendor_project_service as projects
 from app.services import vendor_service as svc
 from app.services.storage_service import safe_object_name, upload_bytes
@@ -118,6 +120,33 @@ async def rotate_code(vendor_id: str, kind: str, user: BusinessAdmin, db: DbDep)
 async def invite_owner(vendor_id: str, body: OwnerInviteIn, user: BusinessAdmin, db: DbDep) -> dict:
     """Create an owner account for a vendor."""
     return await svc.invite_owner(db, tenant_id=user["tenant_id"], actor=user, vendor_id=vendor_id, email=str(body.email), name=body.name)
+
+
+@router.get("/allocations")
+async def list_allocations(user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
+    """The Blue Tokai people on each vendor site, and whom the caller may add."""
+    return await allocation.overview(db, tenant_id=user["tenant_id"], actor=user)
+
+
+@router.put("/projects/{project_id}/people/{user_id}")
+async def allocate_person(project_id: UUID, user_id: UUID, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
+    """Put a Blue Tokai person on a site (business admin, or a supervisor within their reach)."""
+    await allocation.allocate(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, user_id=user_id)
+    return await allocation.overview(db, tenant_id=user["tenant_id"], actor=user)
+
+
+@router.delete("/projects/{project_id}/people/{user_id}")
+async def remove_person(project_id: UUID, user_id: UUID, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
+    """Take a Blue Tokai person off a site."""
+    await allocation.remove(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, user_id=user_id)
+    return await allocation.overview(db, tenant_id=user["tenant_id"], actor=user)
+
+
+@router.put("/vendors/{vendor_id}/handler-choice")
+async def put_handler_choice(vendor_id: UUID, body: HandlerChoiceIn, user: BusinessAdmin, db: DbDep) -> dict:
+    """Pick the Blue Tokai people of this vendor's sites yourself, or leave it to Project."""
+    await allocation.set_choice(db, tenant_id=user["tenant_id"], actor=user, vendor_id=vendor_id, choice=body.choice)
+    return await allocation.overview(db, tenant_id=user["tenant_id"], actor=user)
 
 
 @router.get("/pending")

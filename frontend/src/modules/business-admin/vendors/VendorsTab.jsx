@@ -2,7 +2,8 @@
 // Business-admin portal → Vendors. Everything about the vendor platform a
 // workspace can customise lives here:
 //   Vendors    — vendor companies, their two join codes, owner invites
-//   Ongoing    — every allocated site with progress; late ones highlighted
+//   Ongoing    — every allocated site with progress, late ones highlighted, and
+//                who from Blue Tokai handles each
 //   Approvals  — people waiting to join a vendor workspace
 //   Settings   — admission rule, daily cutoff, branding
 //   Templates  — plan phases and length per site type, checklists and who sees them
@@ -16,6 +17,7 @@ import {
   Button, Card, EmptyState, ErrorState, Icon, SectionHeader, SegmentedNav, Skeleton, T,
 } from '../ui/kit.jsx';
 import FitoutBoard from '../../vendor-portal/FitoutBoard.jsx';
+import SiteAllocations from '../../vendor-portal/SiteAllocations.jsx';
 import { VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
 
 const SUB_TABS = [
@@ -99,7 +101,7 @@ function VendorsPanel() {
       <Notice msg={msg} />
       <Card style={{ padding: 18 }}>
         <SectionHeader icon={Icon.box} title="Add a vendor company"
-          description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (you share it with your staff responsible for the vendor and approve them)." />
+          description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)." />
         <form onSubmit={create} style={grid(200)}>
           <label style={labelStyle} htmlFor="va-name">Company name<input id="va-name" style={inputStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
           <label style={labelStyle} htmlFor="va-legal">Legal name<input id="va-legal" style={inputStyle} value={form.legalName} onChange={(e) => setForm({ ...form, legalName: e.target.value })} /></label>
@@ -129,7 +131,7 @@ function VendorsPanel() {
                 <div style={grid(220)}>
                   <CodeCell label="Vendor team code" hint="The vendor owner shares it with their staff and approves them." code={v.staffCode} busy={busy === `t-${v.id}`}
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
-                  <CodeCell label="Blue Tokai team code" hint="Share with your staff responsible for this vendor. You approve them in Approvals." code={v.clientCode} busy={busy === `c-${v.id}`}
+                  <CodeCell label="Blue Tokai team code" hint="For your site staff who have no Matrix account. You approve them in Approvals, then allocate their sites in Ongoing fit-outs." code={v.clientCode} busy={busy === `c-${v.id}`}
                     onRotate={() => run(`c-${v.id}`, () => rotateVendorCode(v.id, 'client'), `New Blue Tokai team code for ${v.name}.`)} />
                   <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then((ok) => { if (ok) setInvite((x) => ({ ...x, [v.id]: '' })); }); }}>
                     <label style={labelStyle} htmlFor={`va-inv-${v.id}`}>Invite an owner</label>
@@ -331,7 +333,7 @@ function ChecklistEditor({ items, onSaved }) {
   );
   return (
     <Card style={{ padding: 18 }}>
-      <SectionHeader icon={Icon.check} title="Mobilisation checklists" description="Shown on every site's Initiation tab. Vendors tick their list; your staff tick yours. Choose who sees each item: everyone, only your team (and you), or only the vendor team (and you). You always see every item and its status." />
+      <SectionHeader icon={Icon.check} title="Mobilisation checklists" description="Shown on every site's Initiation tab. Vendors tick their list until their initiation details are complete; after that only your staff on the site change either list, so an item only the vendor team sees stays as the vendor left it. Choose who sees each item: everyone, only your team (and you), or only the vendor team (and you). You always see every item and its status." />
       <Notice msg={msg} />
       <div style={grid(280)}>{section('mobilisation_vendor', 'Vendor ticks')}{section('mobilisation_brand', 'Your team ticks')}</div>
       <div style={{ marginTop: 12 }}><Button size="sm" variant="solid" loading={busy} onClick={save}>Save checklists</Button></div>
@@ -371,7 +373,7 @@ export default function VendorsTab() {
       <SegmentedNav tabs={SUB_TABS} active={sub} onChange={setSub} />
       {sub === 'vendors' && <VendorsPanel />}
       {sub === 'ongoing' && (
-        <div className="vp-root vp-embedded"><FitoutBoard /></div>
+        <div className="vp-root vp-embedded"><div className="vp-stack"><FitoutBoard /><SiteAllocations isAdmin /></div></div>
       )}
       {sub === 'approvals' && <ApprovalsPanel />}
       {sub === 'settings' && <SettingsPanel />}

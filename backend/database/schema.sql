@@ -265,6 +265,7 @@ CREATE TABLE public.audit_logs (
 );
 CREATE INDEX idx_audit_logs_site_id_created_at ON public.audit_logs(site_id, created_at);
 CREATE INDEX idx_audit_logs_tenant_id_created_at ON public.audit_logs(tenant_id, created_at);
+CREATE INDEX idx_audit_logs_vendor_initiation ON public.audit_logs(entity_id, created_at) WHERE action = 'vendor_initiation_changed';
 
 -- ── reversible_actions ───────────────────────────────────────────────────────
 -- Before-value snapshots for the whitelisted undoable actions (20260812).
@@ -1041,7 +1042,8 @@ CREATE INDEX idx_emag_target_supervisor_live
   ON public.executive_module_access_grants (target_supervisor_id, module)
   WHERE status = 'approved';
 
--- ── Vendor platform (migrations 20261104_vendor_platform_foundation.sql, 20261214_vendor_fitout_v2.sql)
+-- ── Vendor platform (migrations 20261104_vendor_platform_foundation.sql, 20261214_vendor_fitout_v2.sql,
+-- 20261215_vendor_site_allocation.sql)
 -- users.role also admits 'vendor' (users_role_check). Reference copy only;
 -- the migration is the source of truth.
 CREATE TABLE IF NOT EXISTS public.vendors (
@@ -1054,10 +1056,12 @@ CREATE TABLE IF NOT EXISTS public.vendors (
     created_by  uuid,
     created_at  timestamp with time zone NOT NULL DEFAULT now(),
     updated_at  timestamp with time zone NOT NULL DEFAULT now(),
+    handler_choice text NOT NULL DEFAULT 'project',  -- who picks the Blue Tokai people of its sites
     CONSTRAINT vendors_pkey PRIMARY KEY (id),
     CONSTRAINT vendors_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
     CONSTRAINT vendors_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL,
-    CONSTRAINT chk_vendors_status CHECK (status IN ('active', 'suspended'))
+    CONSTRAINT chk_vendors_status CHECK (status IN ('active', 'suspended')),
+    CONSTRAINT chk_vendors_handler_choice CHECK (handler_choice IN ('admin', 'project'))
 );
 CREATE INDEX IF NOT EXISTS idx_vendors_tenant ON public.vendors (tenant_id);
 
@@ -1204,6 +1208,22 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_tenant_vendor ON public.vendor_projects (tenant_id, vendor_id);
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_site ON public.vendor_projects (site_id);
+
+-- Who works on which vendor site: Blue Tokai people (from any vendor's sites)
+-- and the vendor's own staff. The vendor owner sees every site and has no rows.
+CREATE TABLE IF NOT EXISTS public.vendor_project_members (
+    project_id   uuid NOT NULL,
+    user_id      uuid NOT NULL,
+    tenant_id    uuid NOT NULL,
+    assigned_by  uuid,
+    assigned_at  timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT vendor_project_members_pkey PRIMARY KEY (project_id, user_id),
+    CONSTRAINT vendor_project_members_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_project_members_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_project_members_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_project_members_assigned_by_fkey FOREIGN KEY (assigned_by) REFERENCES public.users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vendor_project_members_user ON public.vendor_project_members (user_id);
 
 CREATE TABLE IF NOT EXISTS public.vendor_project_checks (
     project_id  uuid NOT NULL,

@@ -67,17 +67,24 @@ async def _world(engine, *, site_status="approved"):
             "staff": {"sub": uid, "name": "Asha", "vendor_role": "client_staff"}}
 
 
+async def _allocate_to(s, made, w):
+    """Put the world's Blue Tokai person on the site."""
+    await s.execute(text("insert into vendor_project_members (project_id, user_id, tenant_id) values (:p, :u, :t)"),
+                    {"p": uuid.UUID(made["id"]), "u": w["staff"]["sub"], "t": w["tid"]})
+
+
 async def test_a_start_date_cannot_move_under_a_daily_update_being_saved(engine, maker):
     w = await _world(engine)
     async with maker() as s:
         made = await projects.create_project(s, tenant_id=w["tid"], actor=w["sup"],
                                              body={"vendor_id": w["vid"], "site_id": str(w["sid"])})
         await s.execute(text("update vendor_projects set accepted_at = now() where id = :p"), {"p": uuid.UUID(made["id"])})
+        await _allocate_to(s, made, w)
         await s.commit()
 
     async with maker() as filing, maker() as moving:
         # The update is written but not committed when the start date is moved.
-        await projects.submit_today(filing, tenant_id=w["tid"], actor=w["staff"], vendor_id=w["vid"], project_id=made["id"], body={})
+        await projects.submit_today(filing, tenant_id=w["tid"], actor=w["staff"], project_id=made["id"], body={})
         move = asyncio.create_task(projects.change_start_date(
             moving, tenant_id=w["tid"], actor=w["sup"], project_id=made["id"], start_date=w["start"] + timedelta(days=2)))
         await asyncio.sleep(0.5)

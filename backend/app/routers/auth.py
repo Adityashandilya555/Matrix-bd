@@ -325,9 +325,11 @@ async def login_check(payload: LoginCheckIn, request: Request, db: DbDep) -> dic
     if not tenant:
         return unknown if _is_internal else {"account_state": "checked"}
     user = await get_user_by_tenant_email(
-        db, tenant["id"], payload.email, columns="is_active, password_hash, role"
+        db, tenant["id"], payload.email, columns="id, is_active, password_hash, role"
     )
     side = _side_mismatch(user, payload.platform) if user else None
+    if user and side == "unknown" and await auth_repo.get_portal_link(db, user_id=user["id"], tenant_id=tenant["id"], role=user["role"]):
+        side = None  # a Project person allocated to a vendor site signs in here with their own account
     if not user or side == "unknown":
         return unknown if _is_internal else {"account_state": "checked"}
 
@@ -609,7 +611,10 @@ async def signup_vendor(payload: VendorSignupIn, db: DbDep) -> SignupAcceptedOut
         if existing["is_active"] or existing["role"] != "vendor":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail="That email already has an account in this workspace.",
+                detail="That email already has an account in this workspace." + (
+                    " Ask Project to allocate you to a vendor site, then sign in here with your usual password."
+                    if vendor_role == "client_staff" and existing["role"] != "vendor" else ""
+                ),
             )
         # Waiting on a different team's code: say so, rather than answer "pending"
         # and leave them with the wrong approver. Never re-route it from this
@@ -679,7 +684,8 @@ _NOT_A_VENDOR = (
 
 async def _vendor_login(payload: "LoginIn", db) -> "LoginOut":
     """Vendor side of the login fork: the tenant's workspace code + a vendor
-    account of that tenant.
+    account of that tenant, or a Project person's own Matrix account once they
+    are allocated to a vendor site.
 
     Same gates as a Matrix login (unknown code, unknown email, pending,
     password) plus an active vendor company. The token carries role 'vendor'
@@ -688,7 +694,9 @@ async def _vendor_login(payload: "LoginIn", db) -> "LoginOut":
     row = await auth_repo.get_login_row(db, workspace_code=payload.workspace_code, email=payload.email)
     if row is None:
         return _unknown_code_reply(payload)
-    link = await auth_repo.get_vendor_link(db, row["user_id"]) if row["user_id"] and row["role"] == "vendor" else None
+    link = await auth_repo.get_portal_link(
+        db, user_id=row["user_id"], tenant_id=row["tenant_id"], role=row["role"],
+    ) if row["user_id"] else None
     if link is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_A_VENDOR)
     if link["vendor_status"] != "active":
@@ -709,17 +717,18 @@ async def _vendor_login(payload: "LoginIn", db) -> "LoginOut":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=settings.login_missing_password_message)
     if not await verify_password_async(provided, stored_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect email or password.")
+    vendor_id = str(link["vendor_id"]) if link["vendor_id"] else None
     token = issue_token(
         sub=str(row["user_id"]), email=row["email"],
         name=row["user_name"] or row["email"].split("@")[0], role="vendor",
-        tenant_id=str(row["tenant_id"]), city=row["assigned_city"], vendor_id=str(link["vendor_id"]),
+        tenant_id=str(row["tenant_id"]), city=row["assigned_city"], vendor_id=vendor_id,
     )
     return LoginOut(
         access_token=token,
         user={
             "id": str(row["user_id"]), "email": row["email"], "name": row["user_name"], "role": "vendor",
             "tenant_id": str(row["tenant_id"]), "tenant_name": row["tenant_name"],
-            "vendor_id": str(link["vendor_id"]), "vendor_name": link["vendor_name"],
+            "vendor_id": vendor_id, "vendor_name": link["vendor_name"],
         },
     )
 
@@ -824,24 +833,26 @@ async def refresh(
             detail="Account is inactive or no longer exists. Sign in again.",
         )
 
-    vendor_id = None
-    if row["role"] == "vendor":
-        link = await auth_repo.get_vendor_link(db, row["id"])
+    # A Vendor-side session stays one: a Project person's is never re-minted as
+    # their full Matrix token.
+    role, vendor_id = row["role"], None
+    if role == "vendor" or claims.get("platform") == "vendor":
+        link = await auth_repo.get_portal_link(db, user_id=row["id"], tenant_id=row["tenant_id"], role=role)
         if link is None or link["vendor_status"] != "active":
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Your vendor account is suspended or no longer exists. Sign in again.",
             )
-        vendor_id = str(link["vendor_id"])
+        role, vendor_id = "vendor", str(link["vendor_id"]) if link["vendor_id"] else None
 
-    membership = await auth_repo.get_primary_membership(db, row["id"])
+    membership = {} if role == "vendor" else await auth_repo.get_primary_membership(db, row["id"])
     supervisor_id = membership.get("supervisor_id")
     token = issue_token(
         vendor_id=vendor_id,
         sub=str(row["id"]),
         email=row["email"],
         name=row["name"] or row["email"].split("@")[0],
-        role=row["role"],
+        role=role,
         tenant_id=str(row["tenant_id"]),
         city=row["assigned_city"],
         module=membership.get("module"),
@@ -854,7 +865,7 @@ async def refresh(
             "id":          str(row["id"]),
             "email":       row["email"],
             "name":        row["name"],
-            "role":        row["role"],
+            "role":        role,
             "tenant_id":   str(row["tenant_id"]),
             "tenant_name": row["tenant_name"],
             "city":        row["assigned_city"],

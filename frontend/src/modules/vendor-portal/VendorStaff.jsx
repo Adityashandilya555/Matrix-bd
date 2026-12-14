@@ -1,12 +1,34 @@
 // skipcq: JS-0833
-// Owner-only: the vendor team code, people waiting to join, and the active
-// team. The client's (Blue Tokai) staff assigned to this vendor join with the
-// client's own code and are approved by the client; they are listed read-only. Whether the owner may approve depends on the workspace's
-// admission setting — when the client approves everyone, the owner sees the
-// queue but the decision buttons are replaced by a note.
+// Owner-only: the vendor team code, people waiting to join, and the active team
+// with the sites each of them sees. The client's (Blue Tokai) people on this
+// vendor's sites are allocated by the client and listed read-only. Whether the
+// owner may approve depends on the workspace's admission setting — when the
+// client approves everyone, the owner sees the queue but the decision buttons
+// are replaced by a note.
 import React from 'react';
-import { decideVendorStaff, getVendorStaff, rotateVendorStaffCode } from '../../services/api/vendorPortalApi.js';
+import { decideVendorStaff, getVendorStaff, rotateVendorStaffCode, saveVendorStaffSites } from '../../services/api/vendorPortalApi.js';
 import { fmtDate } from './format.js';
+
+const siteLabel = (p) => `${p.caCode ? `${p.caCode} · ` : ''}${p.name}`;
+
+// The sites one staff member sees. New staff see none until the owner picks.
+function StaffSites({ person, sites, busy, onSave }) {
+  const [picked, setPicked] = React.useState(person.siteIds);
+  React.useEffect(() => { setPicked(person.siteIds); }, [person.siteIds]);
+  if (!sites.length) return <span className="vp-muted">No open sites</span>;
+  const changed = picked.length !== person.siteIds.length || picked.some((id) => !person.siteIds.includes(id));
+  return (
+    <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
+      <legend className="vp-small vp-muted">{picked.length ? `Sees ${picked.length} of ${sites.length} sites` : 'Sees no sites yet'}</legend>
+      {sites.map((p) => (
+        <label key={p.id} className="vp-check"><input type="checkbox" checked={picked.includes(p.id)}
+          onChange={(e) => setPicked(e.target.checked ? [...picked, p.id] : picked.filter((id) => id !== p.id))} />
+          <span>{siteLabel(p)}<span className="vp-small vp-muted"> · {p.city}</span></span></label>
+      ))}
+      {changed && <button type="button" className="vp-btn sm primary" disabled={busy} onClick={() => onSave(picked)}>Save sites</button>}
+    </fieldset>
+  );
+}
 
 export default function VendorStaff() {
   const [state, setState] = React.useState({ status: 'loading' });
@@ -27,7 +49,8 @@ export default function VendorStaff() {
 
   if (state.status === 'loading') return <p className="vp-muted">Loading your team…</p>;
   if (state.status === 'error') return <div className="vp-card"><p className="vp-error">{state.message}</p></div>;
-  const { staff = [], pending = [], staffCode, canApprove, clientTeam = [] } = state.data;
+  const { staff = [], pending = [], staffCode, canApprove, clientTeam = [], sites = [] } = state.data;
+  const named = (ids) => sites.filter((p) => ids.includes(p.id)).map(siteLabel).join(', ');
 
   return (
     <div className="vp-stack">
@@ -47,27 +70,31 @@ export default function VendorStaff() {
             <tr key={u.id}><td>{u.email}<div className="vp-small vp-muted">Requested {fmtDate(u.createdAt)}</div></td>
               <td style={{ textAlign: 'right' }}>{canApprove && (
                 <div className="vp-row" style={{ justifyContent: 'flex-end' }}>
-                  <button type="button" className="vp-btn sm primary" disabled={busy === u.id} onClick={() => act(u.id, () => decideVendorStaff(u.id, true), `${u.email} can now sign in and set a password.`)}>Approve</button>
+                  <button type="button" className="vp-btn sm primary" disabled={busy === u.id} onClick={() => act(u.id, () => decideVendorStaff(u.id, true), `${u.email} can now sign in and set a password. Choose their sites below.`)}>Approve</button>
                   <button type="button" className="vp-btn sm" disabled={busy === u.id} onClick={() => act(u.id, () => decideVendorStaff(u.id, false), `${u.email}'s request was removed.`)}>Reject</button>
                 </div>)}</td></tr>
           ))}</tbody></table></div>
         ) : <p className="vp-muted">No one is waiting.</p>}
       </div>
       <div className="vp-card"><h3>Active team</h3>
-        <div className="vp-tbl"><table><thead><tr><th>Person</th><th>Role</th><th>Since</th></tr></thead><tbody>
+        <p className="vp-small vp-muted">Owners see every site. Choose which sites each of your site supervisors sees.</p>
+        <div className="vp-tbl"><table><thead><tr><th>Person</th><th>Role</th><th>Since</th><th>Sites</th></tr></thead><tbody>
           {staff.map((u) => (
             <tr key={u.id}><td>{u.name || u.email}<div className="vp-small vp-muted">{u.email}</div></td>
-              <td>{u.vendorRole === 'owner' ? 'Owner' : 'Site supervisor'}</td><td>{fmtDate(u.approvedAt)}</td></tr>
+              <td>{u.vendorRole === 'owner' ? 'Owner' : 'Site supervisor'}</td><td>{fmtDate(u.approvedAt)}</td>
+              <td>{u.vendorRole === 'owner' ? 'All sites'
+                : <StaffSites person={u} sites={sites} busy={busy === `sites-${u.id}`}
+                    onSave={(ids) => act(`sites-${u.id}`, () => saveVendorStaffSites(u.id, ids), `Sites saved for ${u.name || u.email}.`)} />}</td></tr>
           ))}
         </tbody></table></div>
       </div>
       <div className="vp-card"><h3>Client team on your sites ({clientTeam.length})</h3>
-        <p className="vp-small vp-muted">Your client&#39;s staff who follow your sites and file the daily update. Your client manages this list.</p>
+        <p className="vp-small vp-muted">Your client&#39;s people who follow your sites and file the daily update. Your client manages this list.</p>
         {clientTeam.length ? (
           <div className="vp-tbl"><table><tbody>{clientTeam.map((u) => (
-            <tr key={u.id}><td>{u.name || u.email}<div className="vp-small vp-muted">{u.email}</div></td></tr>
+            <tr key={u.id}><td>{u.name || u.email}<div className="vp-small vp-muted">{u.email}</div></td><td>{named(u.siteIds)}</td></tr>
           ))}</tbody></table></div>
-        ) : <p className="vp-muted">No one from your client has joined yet.</p>}
+        ) : <p className="vp-muted">No one from your client is on your sites yet.</p>}
       </div>
     </div>
   );

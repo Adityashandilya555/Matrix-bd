@@ -1,18 +1,21 @@
 // skipcq: JS-0833
 // Every site allocated to a fit-out vendor, for Blue Tokai's side: Project →
 // Vendor fit-out and Business admin → Vendors → Ongoing fit-outs. Sites with no
-// daily update or a phase past its end day are highlighted; the detail shows
-// phases with their delay, both checklists and the daily-update log.
+// daily update or a phase past its end day are highlighted; the detail has the
+// portal's three tabs, read-only: overview with the phases and their delay,
+// initiation with its values, checklists and change history, and the daily log.
 import React from 'react';
 import { changeVendorStartDate, getVendorProjectAdmin, listVendorProjects } from '../../services/api/vendorAdminApi.js';
 import ProgressCurve from './ProgressCurve.jsx';
 import {
-  AttentionLine, ChecklistView, PhaseTable, SITE_TYPE_LABEL, SiteFilters, StatusPill, attentionText, filterSites,
+  AttentionLine, ChecklistView, FitoutTabs, InitiationHistory, PhaseTable, SITE_TYPE_LABEL, SiteFilters, StatusPill,
+  attentionText, filterSites,
 } from './FitoutParts.jsx';
 import { fmtDate, fmtDateTime, inr, lakh, slipText } from './format.js';
 import './vendor-portal.css';
 
 const errText = (err, fallback) => err?.detail || err?.message || fallback;
+const TABS = [['overview', 'Overview'], ['init', 'Initiation'], ['update', 'Daily updates']];
 
 function StartDate({ p, onChanged }) {
   const [value, setValue] = React.useState(p.startDate || '');
@@ -39,6 +42,7 @@ function StartDate({ p, onChanged }) {
 
 export function FitoutDetail({ projectId, onClose, canEdit = false }) { // skipcq: JS-0833
   const [state, setState] = React.useState({ status: 'loading' });
+  const [tab, setTab] = React.useState('overview');
   const load = React.useCallback(() => {
     getVendorProjectAdmin(projectId).then((data) => setState({ status: 'ready', data }))
       .catch((err) => setState({ status: 'error', message: errText(err, 'Could not load this site.') }));
@@ -57,22 +61,33 @@ export function FitoutDetail({ projectId, onClose, canEdit = false }) { // skipc
         {onClose && <button type="button" className="vp-btn sm" onClick={onClose}>Close</button>}
       </div>
       {why && <div className="vp-note bad"><b>Needs attention:</b> {why}.</div>}
-      <dl className="vp-kv">
-        <dt>Budget (approved)</dt><dd>{inr(p.budget ?? p.poValue)}</dd>
-        <dt>Accepted by vendor</dt><dd>{p.acceptedAt ? fmtDate(p.acceptedAt, true) : 'Waiting for the vendor'}</dd>
-        <dt>Start</dt><dd>{fmtDate(p.startDate, true)}</dd>
-        <dt>Target handover</dt><dd>{fmtDate(p.targetDate, true)}</dd>
-        <dt>Forecast</dt><dd>{fmtDate(p.forecastDate, true)}</dd>
-        <dt>Vendor supervisor</dt><dd>{p.supervisorName ? `${p.supervisorName} · ${p.supervisorPhone || ''}` : 'Not named'}</dd>
-      </dl>
-      {canEdit && p.status === 'active' && !(p.updates || []).length && <StartDate p={p} onChanged={load} />}
-      <h3>Phases</h3>
-      <PhaseTable phases={p.phases} />
-      <ProgressCurve curve={p.curve} duration={p.duration} today={p.status === 'active' ? p.day : 0} />
-      <h3>Mobilisation checklists</h3>
-      <ChecklistView items={p.checklist} showVisibility />
-      <h3>Daily updates</h3>
-      {(p.updates || []).length ? (
+      <FitoutTabs tabs={TABS} tab={tab} onTab={setTab} p={p} />
+      {tab === 'overview' && (<>
+        <dl className="vp-kv">
+          <dt>Budget (approved)</dt><dd>{inr(p.budget ?? p.poValue)}</dd>
+          <dt>Accepted by vendor</dt><dd>{p.acceptedAt ? fmtDate(p.acceptedAt, true) : 'Waiting for the vendor'}</dd>
+          <dt>Start</dt><dd>{fmtDate(p.startDate, true)}</dd>
+          <dt>Target handover</dt><dd>{fmtDate(p.targetDate, true)}</dd>
+          <dt>Forecast</dt><dd>{fmtDate(p.forecastDate, true)}</dd>
+        </dl>
+        {canEdit && p.status === 'active' && !(p.updates || []).length && <StartDate p={p} onChanged={load} />}
+        <h3>Phases</h3>
+        <PhaseTable phases={p.phases} />
+        <ProgressCurve curve={p.curve} duration={p.duration} today={p.status === 'active' ? p.day : 0} />
+      </>)}
+      {tab === 'init' && (<>
+        <div className="vp-note">{p.initiationLocked ? 'Complete. Only Blue Tokai staff on this site can change it, in the vendor portal.' : 'The vendor is still filling this in.'}</div>
+        <dl className="vp-kv">
+          <dt>Vendor supervisor</dt><dd>{p.supervisorName || 'Not named'}</dd>
+          <dt>Supervisor phone</dt><dd>{p.supervisorPhone || '—'}</dd>
+          <dt>Planned crew size</dt><dd>{p.crewSize || '—'}</dd>
+          <dt>Material delivery plan</dt><dd className="vp-prewrap">{p.deliveryPlan || '—'}</dd>
+        </dl>
+        <h3>Mobilisation checklists</h3>
+        <ChecklistView items={p.checklist} showVisibility />
+        <InitiationHistory history={p.initiationHistory} />
+      </>)}
+      {tab === 'update' && ((p.updates || []).length ? (
         <div className="vp-tbl"><table><thead><tr><th>Date</th><th>Progress</th><th>On site</th><th>Note</th></tr></thead><tbody>
           {p.updates.map((u) => (
             <tr key={u.reportDate}><td>{fmtDate(u.reportDate)}<div className="vp-small vp-muted">Day {u.dayNo} · {fmtDateTime(u.submittedAt)}{u.submittedLate ? ' · late' : ''}</div></td>
@@ -80,7 +95,7 @@ export function FitoutDetail({ projectId, onClose, canEdit = false }) { // skipc
               <td>{u.manpower}{u.ppeOk ? '' : ' · PPE lapse'}{u.supervisorOnSite ? '' : ' · no supervisor'}</td>
               <td>{u.note}{u.hindranceText && <div className="vp-small" style={{ color: 'var(--vp-warn)' }}>Blocker: {u.hindranceText}</div>}</td></tr>
           ))}</tbody></table></div>
-      ) : <p className="vp-muted">No daily updates yet.</p>}
+      ) : <p className="vp-muted">No daily updates yet.</p>)}
     </div>
   );
 }

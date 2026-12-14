@@ -62,10 +62,30 @@ async def test_a_matrix_user_on_the_vendor_side_is_not_a_vendor(make_session, fa
     with pytest.raises(HTTPException) as e:
         await auth.login(_login("vendor"), db)
     assert e.value.status_code == 404 and "registered as a vendor" in e.value.detail
-    assert len(db.executed) == 1          # no vendor-link lookup for a non-vendor
+    assert "vendor_project_members" in db.executed[1]   # asked, and they are allocated to no site
     with pytest.raises(HTTPException) as e:
         await auth.login(_login("vendor"), make_session(fake_result(mappings_rows=[_row(user_id=None, role=None)])))
     assert e.value.status_code == 404
+
+
+async def test_a_project_person_with_a_vendor_site_signs_in_on_the_vendor_side_as_client_staff(make_session, fake_result):
+    link = _link(vendor_role="client_staff", vendor_id=None, vendor_name=None)      # no one vendor: their sites decide
+    me = _row(role="executive", email="asha@bluetokai.example")
+    db = make_session(fake_result(mappings_rows=[me]), fake_result(mappings_rows=[link]))
+    out = await auth.login(_login("vendor", email="asha@bluetokai.example"), db)
+    claims = decode_token(out.access_token)
+    assert (claims["role"], claims["vendor_id"], claims["platform"], claims["module"]) == ("vendor", None, "vendor", None)
+
+    # Refreshing never hands back a Matrix token, and stops once they have no site left.
+    row = {"id": USER, "email": me["email"], "name": "Asha", "role": "executive", "tenant_id": TENANT,
+           "tenant_name": "Blue Tokai", "assigned_city": None}
+    bearer = f"Bearer {out.access_token}"
+    out = await auth.refresh(make_session(fake_result(mappings_rows=[row]), fake_result(mappings_rows=[link])), bearer)
+    claims = decode_token(out.access_token)
+    assert (claims["role"], claims["platform"], out.user["role"]) == ("vendor", "vendor", "vendor")
+    with pytest.raises(HTTPException) as e:
+        await auth.refresh(make_session(fake_result(mappings_rows=[row]), fake_result(mappings_rows=[])), bearer)
+    assert e.value.status_code == 401
 
 
 async def test_a_vendor_on_the_retail_side_is_sent_to_vendor_login(make_session, fake_result):
@@ -117,7 +137,7 @@ def _trusted(monkeypatch):
 async def test_login_check_answers_per_side(_trusted, make_session, fake_result):
     tenant = fake_result(mappings_rows=[{"id": TENANT}])
     vendor_user = {"is_active": True, "password_hash": "$2b$", "role": "vendor"}
-    matrix_user = {"is_active": True, "password_hash": "$2b$", "role": "supervisor"}
+    matrix_user = {"id": USER, "is_active": True, "password_hash": "$2b$", "role": "supervisor"}
     check = lambda platform: auth.LoginCheckIn(email="a@b.example", workspace_code=CODE, platform=platform)  # noqa: E731
     r = await auth.login_check(check(None), _internal_request(), make_session(tenant, fake_result(mappings_rows=[vendor_user])))
     assert r["account_state"] == "vendor_account"
@@ -125,6 +145,9 @@ async def test_login_check_answers_per_side(_trusted, make_session, fake_result)
     assert r["account_state"] == "active"
     r = await auth.login_check(check("vendor"), _internal_request(), make_session(fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[matrix_user])))
     assert r["account_state"] == "unknown"
+    r = await auth.login_check(check("vendor"), _internal_request(), make_session(
+        fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[matrix_user]), fake_result(mappings_rows=[_link()])))
+    assert r["account_state"] == "active"                # allocated to a vendor site
     r = await auth.login_check(check(None), _internal_request(), make_session(fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[matrix_user])))
     assert r["account_state"] == "active"
 
@@ -162,4 +185,9 @@ async def test_vendor_signup_refuses_a_matrix_users_email(make_session, fake_res
     with pytest.raises(HTTPException) as e:
         await auth.signup_vendor(_signup(email="exec@bluetokai.example"), make_session(
             fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[staff]), fake_result(mappings_rows=[matrix_user])))
-    assert e.value.status_code == 409
+    assert e.value.status_code == 409 and "allocate" not in e.value.detail
+    # With the Blue Tokai code the way in is an allocation, so say so.
+    with pytest.raises(HTTPException) as e:
+        await auth.signup_vendor(_signup(email="exec@bluetokai.example"), make_session(
+            fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[{**staff, "kind": "client"}]), fake_result(mappings_rows=[matrix_user])))
+    assert e.value.status_code == 409 and "allocate you to a vendor site" in e.value.detail
