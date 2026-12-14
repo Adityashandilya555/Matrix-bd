@@ -465,18 +465,8 @@ async def _lock_review(session: AsyncSession, tenant_id, site_id) -> Optional[mo
     )).scalar_one_or_none()
 
 
-async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
-    """Allocate a site to an active vendor company (issue the PO). It waits for
-    the business admin's approval, unless the business admin is the one issuing it.
-
-    The site comes from BD (name, city, model, CA code); the budget is the
-    site's approved GFC budget; the start date is the accepted project start
-    date. A different start date entered here moves the project start date too.
-    """
-    vendor = await vendor_service.fetch_vendor(session, tenant_id, body.get("vendor_id"))
-    if vendor["status"] != "active":
-        raise _unprocessable("Pick an active vendor.")
-    site_id = body.get("site_id")
+async def _allocatable_site(session: AsyncSession, tenant_id, site_id) -> Any:
+    """The picked site, locked until commit."""
     try:
         site_uuid = UUID(str(site_id))
     except (TypeError, ValueError):
@@ -491,20 +481,35 @@ async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor:
     )).mappings().first()
     if not site:
         raise _unprocessable("That site cannot be allocated. It is not in this workspace, or it was rejected or archived.")
+    return site
+
+
+async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
+    """Allocate a site to an active vendor company (issue the PO). It waits for
+    the business admin's approval, unless the business admin is the one issuing it.
+
+    The site comes from BD (name, city, model, CA code); the budget is the
+    site's approved GFC budget; the start date is the accepted project start
+    date. A different start date entered here moves the project start date too.
+    """
+    vendor = await vendor_service.fetch_vendor(session, tenant_id, body.get("vendor_id"))
+    if vendor["status"] != "active":
+        raise _unprocessable("Pick an active vendor.")
+    site = await _allocatable_site(session, tenant_id, body.get("site_id"))
     brand = body.get("brand") or None
     if brand is not None and brand not in BRANDS:
         raise _unprocessable("Choose BTC or GOT as the brand.")
-    approved = actor_is_business_admin(actor)
+    po_status = "active" if actor_is_business_admin(actor) else "pending"
     site_type = body.get("site_type") if body.get("site_type") in vendor_service.SITE_TYPES else "non_mall"
     project_id = uuid.uuid4()
     async with transaction(session):
-        review = await _lock_review(session, tenant_id, site_uuid)
+        review = await _lock_review(session, tenant_id, site["id"])
         if review is None or review.initialization_status != "approved" or review.initialization_date is None:
             raise _start_not_accepted(review.initialization_status if review else None)
         start = _date_or_422(body.get("start_date"), "Start date") if body.get("start_date") else review.initialization_date
         busy = (await session.execute(
             text("SELECT 1 FROM vendor_projects WHERE site_id = :sid AND tenant_id = :tid AND status IN ('pending', 'active')"),
-            {"sid": site_uuid, "tid": tenant_id},
+            {"sid": site["id"], "tid": tenant_id},
         )).first()
         if busy:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already allocated to a vendor, or waiting for approval.")
@@ -513,7 +518,7 @@ async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor:
                 SELECT budget_total FROM site_budgets
                  WHERE site_id = :sid AND tenant_id = :tid AND phase = 'gfc' AND status = 'approved'
             """),
-            {"sid": site_uuid, "tid": tenant_id},
+            {"sid": site["id"], "tid": tenant_id},
         )).scalar()
         await _sync_project_start(session, tenant_id=tenant_id, actor=actor, review=review, start=start,
                                   why=f"changed while allocating the site to {vendor['name']}")
@@ -522,19 +527,20 @@ async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor:
                 INSERT INTO vendor_projects (id, tenant_id, vendor_id, site_id, ca_code, name, city, brand, model,
                     site_type, budget_amount, po_date, start_date, created_by, status, approved_at, approved_by)
                 VALUES (:id, :tid, CAST(:vid AS uuid), :sid, :ca, :name, :city, :brand, :model,
-                    :st, :budget, :pod, :start, :uid, :status, CASE WHEN :status = 'active' THEN now() END, :by)
+                    :st, :budget, :pod, :start, :uid, :status,
+                    CASE WHEN :status = 'active' THEN now() END, CASE WHEN :status = 'active' THEN CAST(:uid AS uuid) END)
             """),
-            {"id": project_id, "tid": tenant_id, "vid": str(vendor["id"]), "sid": site_uuid,
+            {"id": project_id, "tid": tenant_id, "vid": str(vendor["id"]), "sid": site["id"],
              "ca": site["ca_code"] or None, "name": site["name"], "city": site["city"], "brand": brand,
              "model": site["model"], "st": site_type, "budget": budget, "pod": date.today(), "start": start,
-             "uid": actor["sub"], "status": "active" if approved else "pending", "by": actor["sub"] if approved else None},
+             "uid": actor["sub"], "status": po_status},
         )
         await write_audit_event(
-            session, tenant_id=tenant_id, site_id=site_uuid, actor_id=actor["sub"], actor_name=actor.get("name"),
-            action="vendor_po_issued" if approved else "vendor_po_requested", entity_type="vendor_project", entity_id=project_id,
+            session, tenant_id=tenant_id, site_id=site["id"], actor_id=actor["sub"], actor_name=actor.get("name"),
+            action="vendor_po_issued" if po_status == "active" else "vendor_po_requested", entity_type="vendor_project", entity_id=project_id,
             detail=f"{site['name']} to {vendor['name']} starting {start.isoformat()}",
         )
-    return {"id": str(project_id), "status": "active" if approved else "pending"}
+    return {"id": str(project_id), "status": po_status}
 
 
 async def _lock_open_po(session: AsyncSession, tenant_id, project_id: str) -> Any:
