@@ -8,12 +8,12 @@ import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const getVendorProject = vi.fn();
 const listVendorUpdates = vi.fn();
-const saveVendorBrandChecks = vi.fn();
+const saveVendorInitiation = vi.fn();
 vi.mock('../../../services/api/vendorPortalApi.js', () => ({
   getVendorProject: (...a) => getVendorProject(...a),
   listVendorUpdates: (...a) => listVendorUpdates(...a),
-  saveVendorBrandChecks: (...a) => saveVendorBrandChecks(...a),
-  acceptVendorPo: vi.fn(), saveVendorInitiation: vi.fn(), submitVendorUpdate: vi.fn(),
+  saveVendorInitiation: (...a) => saveVendorInitiation(...a),
+  acceptVendorPo: vi.fn(), submitVendorUpdate: vi.fn(),
 }));
 
 const { default: VendorSite } = await import('../VendorSite.jsx');
@@ -41,7 +41,7 @@ const renderSite = (tab = '') => render(
 beforeEach(() => {
   getVendorProject.mockReset();
   listVendorUpdates.mockReset().mockResolvedValue({ entries: [], submittedDays: 0, expectedDays: 11 });
-  saveVendorBrandChecks.mockReset().mockResolvedValue({});
+  saveVendorInitiation.mockReset().mockResolvedValue({});
 });
 
 describe('VendorSite by audience', () => {
@@ -83,7 +83,53 @@ describe('VendorSite by audience', () => {
     expect(screen.queryByRole('button', { name: 'Accept site' })).toBeNull();
     fireEvent.click(brand);
     fireEvent.click(screen.getByRole('button', { name: 'Save checklist' }));
-    expect(saveVendorBrandChecks).toHaveBeenCalledWith('p1', { b1: true });
+    expect(saveVendorInitiation).toHaveBeenCalledWith('p1', { checks: { b1: true } });
+  });
+});
+
+describe('Initiation once the vendor has filled it in', () => {
+  const FILLED = { supervisorName: 'Dev', supervisorPhone: '98450', crewSize: 12, deliveryPlan: 'Lot 1 Monday', initiationLocked: true };
+  const HISTORY = [
+    { at: '2026-12-14T09:00:00Z', by: 'Asha', field: 'crew_size', label: 'Crew size', from: '10', to: '12' },
+    { at: '2026-12-14T09:00:00Z', by: 'Asha', field: 'check:v1', label: 'Hoarding up', from: 'Not ticked', to: 'Ticked' },
+    { at: '2026-12-13T09:00:00Z', by: 'Ravi', field: 'delivery_plan', label: 'Material delivery plan', from: null, to: 'Lot 1 Monday' },
+  ];
+
+  it('shows the vendor the values and the history, with nothing to edit', async () => {
+    getVendorProject.mockResolvedValue({ ...PROJECT('vendor'), ...FILLED, initiationHistory: HISTORY });
+    renderSite('?tab=init');
+    expect(await screen.findByText('Dev')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByRole('checkbox', { name: 'Hoarding up' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
+    expect(screen.getAllByText('Asha')).toHaveLength(1);           // one save, two changes
+    expect(screen.getByText('Ravi')).toBeInTheDocument();
+  });
+
+  it('lets Blue Tokai staff change it, sending only what they changed', async () => {
+    getVendorProject.mockResolvedValue({ ...PROJECT('client'), ...FILLED });
+    renderSite('?tab=init');
+    fireEvent.change(await screen.findByLabelText('Planned crew size'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Hoarding up' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save initiation details' }));
+    expect(saveVendorInitiation).toHaveBeenCalledWith('p1', { crewSize: 15, checks: { v1: false } });
+  });
+
+  it('highlights the tab from a change until it is opened', async () => {
+    const kept = new Map();                                        // some Node versions give jsdom no localStorage
+    vi.stubGlobal('localStorage', { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) });
+    getVendorProject.mockResolvedValue({ ...PROJECT('vendor'), ...FILLED, initiationHistory: HISTORY });
+    const { unmount } = renderSite();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Initiation Changed' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    expect(screen.getByRole('tab', { name: 'Initiation' })).toBeInTheDocument();
+    unmount();
+    const { unmount: again } = renderSite();
+    expect(await screen.findByRole('tab', { name: 'Initiation' })).toBeInTheDocument();
+    again();
+    getVendorProject.mockResolvedValue({ ...PROJECT('vendor'), ...FILLED, initiationHistory: [{ ...HISTORY[0], at: '2026-12-14T11:00:00Z' }, ...HISTORY] });
+    renderSite();
+    expect(await screen.findByRole('tab', { name: 'Initiation Changed' })).toBeInTheDocument();
   });
 });
 

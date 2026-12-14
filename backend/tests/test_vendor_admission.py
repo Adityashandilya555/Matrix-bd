@@ -103,7 +103,7 @@ def test_matrix_assign_role_refuses_vendor_signups():
 async def test_vendor_project_queries_are_scoped_by_vendor(make_session, fake_result):
     db = make_session(fake_result(mappings_rows=[]))
     with pytest.raises(HTTPException) as e:
-        await vendor_project_service.vendor_project_detail(db, tenant_id=TENANT, vendor_id=VENDOR, project_id=str(uuid.uuid4()))
+        await vendor_project_service.vendor_project_detail(db, tenant_id=TENANT, user={"sub": "o", "vendor_id": VENDOR, "vendor_role": "owner"}, project_id=str(uuid.uuid4()))
     assert e.value.status_code == 404
     assert "p.tenant_id = :tid" in db.executed[0]
     assert db.execute_params[0]["vid"] == VENDOR

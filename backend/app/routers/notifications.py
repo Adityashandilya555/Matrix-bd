@@ -12,6 +12,7 @@ from sqlalchemy import desc, select
 
 from app.core.deps import CurrentUser, DbDep, TenantId
 from app.db import models
+from app.services.vendor_project_service import my_allocated_sites
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
@@ -50,3 +51,10 @@ async def list_notifications(
         ],
         "total": len(rows),
     }
+
+
+@router.get("/vendor-sites", summary="The vendor sites the current user is allocated to, for the header bell")
+async def my_vendor_sites(db: DbDep, current_user: CurrentUser, tenant_id: TenantId) -> dict:
+    """Computed live, so a reminder goes away once today's update is filed.
+    Empty for anyone who is allocated to no vendor site."""
+    return {"items": await my_allocated_sites(db, tenant_id=tenant_id, user_id=current_user["sub"])}

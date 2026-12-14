@@ -405,8 +405,13 @@ async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dic
             SELECT v.id, v.name, v.legal_name, v.gstin, v.status, v.created_at,
                    (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
                      WHERE vu.vendor_id = v.id AND u.is_active AND vu.vendor_role <> 'client_staff') AS user_count,
-                   (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
-                     WHERE vu.vendor_id = v.id AND u.is_active AND vu.vendor_role = 'client_staff') AS client_count,
+                   (SELECT count(*) FROM (
+                        SELECT vu.user_id FROM vendor_users vu WHERE vu.vendor_id = v.id AND vu.vendor_role = 'client_staff'
+                        UNION
+                        SELECT m.user_id FROM vendor_project_members m JOIN vendor_projects p ON p.id = m.project_id
+                         WHERE p.vendor_id = v.id
+                           AND NOT EXISTS (SELECT 1 FROM vendor_users own WHERE own.user_id = m.user_id AND own.vendor_role <> 'client_staff')
+                      ) c JOIN users u ON u.id = c.user_id WHERE u.is_active) AS client_count,
                    (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
                      WHERE vu.vendor_id = v.id AND NOT u.is_active) AS pending_count,
                    (SELECT count(*) FROM vendor_projects p WHERE p.vendor_id = v.id) AS project_count
@@ -680,23 +685,44 @@ async def decide_pending(
 
 async def owner_staff_view(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str) -> dict:
     """The vendor owner's Team page: the vendor team code, waiting people, the
-    active team, and (read-only) the client's staff on this vendor's sites.
-    The Blue Tokai team code and its join requests are never shown here."""
+    company's open sites with the active team's sites, and (read-only) the
+    client's people on those sites. The Blue Tokai team code and its join
+    requests are never shown here."""
     mode = (await get_settings(session, tenant_id))["admission_mode"]
+    here = {"tid": tenant_id, "vid": vendor_id}
     people = (await session.execute(
         text("""
             SELECT u.id, u.email, u.name, vu.vendor_role, vu.approved_at
               FROM users u JOIN vendor_users vu ON vu.user_id = u.id
              WHERE u.tenant_id = :tid AND vu.vendor_id = CAST(:vid AS uuid) AND u.is_active = true
+               AND vu.vendor_role <> 'client_staff'
              ORDER BY vu.vendor_role, u.email
-        """),
-        {"tid": tenant_id, "vid": vendor_id},
+        """), here,
     )).mappings().all()
+    sites = (await session.execute(
+        text("""
+            SELECT id, ca_code, name, city FROM vendor_projects
+             WHERE tenant_id = :tid AND vendor_id = CAST(:vid AS uuid) AND status = 'active' ORDER BY start_date DESC, name
+        """), here,
+    )).mappings().all()
+    on_site = (await session.execute(
+        text("""
+            SELECT m.project_id, u.id, u.name, u.email
+              FROM vendor_project_members m JOIN vendor_projects p ON p.id = m.project_id JOIN users u ON u.id = m.user_id
+             WHERE p.tenant_id = :tid AND p.vendor_id = CAST(:vid AS uuid) AND p.status = 'active' AND u.is_active
+             ORDER BY u.name, u.email
+        """), here,
+    )).mappings().all()
+    site_ids: dict[str, list[str]] = {}
+    for m in on_site:
+        site_ids.setdefault(str(m["id"]), []).append(str(m["project_id"]))
+    own = {str(r["id"]) for r in people}
+    client = {str(m["id"]): m for m in on_site if str(m["id"]) not in own}
     codes = await _live_codes(session, tenant_id)
     return {
-        "staff": [{**dict(r), "id": str(r["id"])} for r in people if r["vendor_role"] != "client_staff"],
-        "client_team": [{"id": str(r["id"]), "name": r["name"], "email": r["email"]}
-                        for r in people if r["vendor_role"] == "client_staff"],
+        "sites": [{**dict(p), "id": str(p["id"])} for p in sites],
+        "staff": [{**dict(r), "id": str(r["id"]), "site_ids": site_ids.get(str(r["id"]), [])} for r in people],
+        "client_team": [{"id": uid, "name": m["name"], "email": m["email"], "site_ids": site_ids[uid]} for uid, m in client.items()],
         "pending": [{"id": str(r["id"]), "email": r["email"], "created_at": r["created_at"]}
                     for r in await _pending_rows(session, tenant_id, vendor_id, vendor_team_only=True)],
         "staff_code": codes.get((str(vendor_id), "staff")),

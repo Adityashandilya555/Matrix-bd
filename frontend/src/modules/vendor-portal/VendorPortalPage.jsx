@@ -61,8 +61,9 @@ function PortalShell({ onLogout }) {
   const ctx = React.useMemo(() => (data ? {
     user: data.user, vendor: data.vendor, brand: data.brand,
     isOwner: data.user?.vendorRole === 'owner',
-    // Blue Tokai staff assigned to this vendor: they file the daily update and
-    // tick the client's checklist; the vendor team accepts and mobilises.
+    // Blue Tokai staff: they see the sites allocated to them from any vendor, so
+    // `vendor` is null. They file the daily update and tick the client's
+    // checklist; the vendor team accepts and mobilises.
     isClient: data.user?.vendorRole === 'client_staff',
     reloadMe: load,
   } : null), [data, load]);
@@ -99,7 +100,7 @@ function PortalShell({ onLogout }) {
             {isOwner && <NavLink to="/vendor/staff">Team</NavLink>}
           </nav>
           <div className="vp-who">
-            <span><b>{vendor?.name}</b> · {user?.name || user?.email}{isClient ? ` · ${brand?.tenantName || 'Client'} team` : ''}</span>
+            <span><b>{isClient ? `${brand?.tenantName || 'Client'} team` : vendor?.name}</b> · {user?.name || user?.email}</span>
             <button type="button" className="vp-btn sm" onClick={onLogout}>Sign out</button>
           </div>
         </div></header>

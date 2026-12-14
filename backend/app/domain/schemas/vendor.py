@@ -6,6 +6,7 @@ tenant's settings (durations, admission mode) happens in the services.
 from __future__ import annotations
 
 from typing import Any, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -112,8 +113,20 @@ class BrandChecksIn(BaseModel):
     checks: dict[str, bool] = Field(default_factory=dict)
 
 
+class HandlerChoiceIn(BaseModel):
+    """Who picks the Blue Tokai people of a vendor's sites: the business admin or Project."""
+
+    choice: Literal["admin", "project"]
+
+
+class StaffSitesIn(BaseModel):
+    """The sites a vendor owner lets one of their staff see."""
+
+    project_ids: list[UUID] = Field(max_length=500)
+
+
 class InitiationIn(BaseModel):
-    """Vendor initiation details and their half of the checklist."""
+    """Initiation details and checklist ticks. A field left out stays as it is."""
 
     supervisor_name: Optional[str] = Field(default=None, max_length=120)
     supervisor_phone: Optional[str] = Field(default=None, max_length=40)

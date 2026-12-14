@@ -114,11 +114,13 @@ def issue_token(
         app_md["module_role"] = module_role
     if supervisor_id is not None:
         app_md["supervisor_id"] = supervisor_id
-    if vendor_id is not None:
-        # Vendor platform session (role 'vendor'). A UI routing hint only: the
-        # server re-reads the vendor link from vendor_users on every request.
-        app_md["vendor_id"] = vendor_id
+    if role == "vendor":
+        # Vendor platform session. 'platform' is what makes a Project person's
+        # session a Vendor-side one; vendor_id (none for them) is a UI hint. The
+        # server re-reads the link on every request.
         app_md["platform"] = "vendor"
+        if vendor_id is not None:
+            app_md["vendor_id"] = vendor_id
     claims = {
         "sub":   sub,
         "aud":   settings.supabase_jwt_audience,

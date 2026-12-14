@@ -2,13 +2,16 @@
 
 Blue Tokai's Project team allocates a site to a vendor company once the
 project start date is accepted; the vendor accepts it and fills in the
-initiation details; Blue Tokai staff assigned to the vendor (vendor_role
-'client_staff') file the daily update with per-phase progress. Every progress,
+initiation details once; Blue Tokai staff of the vendor (vendor_role
+'client_staff') change them from then on and file the daily update with
+per-phase progress. Every initiation change is kept in audit_logs. Every progress,
 status, delay and forecast figure is computed here from the tenant's plan
 template (app/domain/vendor_schedule.py), never in the browser.
 
-Vendor-portal callers are scoped by the vendor_id app/core/deps.py read from
-vendor_users; a project of another vendor is a 404, never a 403, so its
+Vendor-portal callers are scoped by ``_portal_scope``: the vendor owner sees the
+company's sites, the vendor's staff those the owner chose for them, Blue Tokai
+staff those allocated to them, whichever vendors they belong to
+(vendor_project_members). Any other project is a 404, never a 403, so its
 existence is not confirmed. Their ``audience`` ('vendor' for the vendor team,
 'client' for Blue Tokai staff) decides which checklist items they see and what
 they may do.
@@ -44,9 +47,33 @@ _PROJECT_COLUMNS = """
 """
 
 
+# The initiation details, with the label the change history shows.
+_INITIATION = {"supervisor_name": "Site supervisor", "supervisor_phone": "Phone", "crew_size": "Crew size",
+               "delivery_plan": "Material delivery plan"}
+# One audit_logs row per changed detail or tick; schema.sql has a partial index on this action.
+_INITIATION_CHANGED = "vendor_initiation_changed"
+
+
+def initiation_locked(p: Any) -> bool:
+    """The vendor fills in the initiation once: with every detail in, only Blue
+    Tokai staff change it, checklist included."""
+    return all(p[f] for f in _INITIATION)
+
+
 def audience_for(user: dict) -> str:
     """'client' for Blue Tokai staff signed in to the vendor portal, else 'vendor'."""
     return "client" if user.get("vendor_role") == "client_staff" else "vendor"
+
+
+def _portal_scope(user: dict) -> dict:
+    """Which projects a portal user may open, as _project_rows filters.
+    vendor_id and vendor_role come from app/core/deps.py, never the request."""
+    if audience_for(user) == "client":
+        return {"member_id": str(user["sub"])}
+    if not user.get("vendor_id"):                    # never an unscoped list
+        raise _not_found()
+    scope = {"vendor_id": str(user["vendor_id"])}
+    return scope if user.get("vendor_role") == "owner" else {**scope, "member_id": str(user["sub"])}
 
 
 def _now_local(settings: dict) -> datetime:
@@ -77,7 +104,8 @@ def _num(v: Any) -> Optional[float]:
 
 
 async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional[str] = None,
-                        project_id: Optional[str] = None, lock: bool = False) -> Sequence[Any]:
+                        member_id: Optional[str] = None, project_id: Optional[str] = None,
+                        lock: bool = False) -> Sequence[Any]:
     """The tenant's vendor projects. ``lock`` holds the rows until commit, so
     moving a start date and filing a daily update can never overlap."""
     if project_id is not None:
@@ -92,11 +120,13 @@ async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional
               FROM vendor_projects p JOIN vendors v ON v.id = p.vendor_id
              WHERE p.tenant_id = :tid
                AND (CAST(:vid AS text) IS NULL OR CAST(p.vendor_id AS text) = CAST(:vid AS text))
+               AND (CAST(:mid AS uuid) IS NULL OR EXISTS (
+                    SELECT 1 FROM vendor_project_members m WHERE m.project_id = p.id AND m.user_id = CAST(:mid AS uuid)))
                AND (CAST(:pid AS text) IS NULL OR CAST(p.id AS text) = CAST(:pid AS text))
              ORDER BY p.start_date DESC, p.created_at DESC
              {"FOR UPDATE OF p" if lock else ""}
         """),  # skipcq: BAN-B608
-        {"tid": tenant_id, "vid": vendor_id, "pid": project_id},
+        {"tid": tenant_id, "vid": vendor_id, "mid": member_id, "pid": project_id},
     )).mappings().all()
 
 
@@ -235,11 +265,31 @@ async def _checklist_for(session: AsyncSession, tenant_id, project_id, audience:
             for it in items if vendor_service.visible_to(it, audience)]
 
 
+async def _initiation_history(session: AsyncSession, tenant_id, project_id, checklist: list[dict], audience: str) -> list[dict]:
+    """Who changed which initiation detail or tick, newest first. ``checklist``
+    is what this audience sees: a change to any other item is left out, so a
+    hidden item is not revealed here."""
+    # ponytail: the newest 200 changes, no paging; add it when a site outgrows that.
+    rows = (await session.execute(
+        text("""
+            SELECT actor_name, field_name, detail, from_value, to_value, created_at FROM audit_logs
+             WHERE tenant_id = :tid AND entity_id = CAST(:pid AS uuid) AND action = 'vendor_initiation_changed'
+             ORDER BY created_at DESC, field_name LIMIT 200
+        """),
+        {"tid": tenant_id, "pid": str(project_id)},
+    )).mappings().all()
+    seen = {f"check:{it['item_id']}" for it in checklist}
+    return [{"at": r["created_at"], "by": r["actor_name"], "field": r["field_name"], "label": r["detail"],
+             "from": r["from_value"], "to": r["to_value"]}
+            for r in rows if audience == "admin" or r["field_name"] in _INITIATION or r["field_name"] in seen]
+
+
 async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list[dict], audience: str) -> dict:
     phases, duration, s = _schedule(ctx, p, ups)
     latest = ups[-1]["progress"] if ups else {}
     today_up = ups[-1] if ups and ups[-1]["report_date"] == ctx.today else None
     delays = _delays(ctx, p, ups, phases, s)
+    checklist = await _checklist_for(session, tenant_id, p["id"], audience)
     return {
         **_summary(ctx, p, ups),
         "po_date": p["po_date"], "accepted_at": p["accepted_at"], "accept_by": p["po_date"] + timedelta(days=2),
@@ -250,7 +300,9 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
                     "weight": ph.weight, "planned_pct": round(planned_fraction(ph, s.ref_day) * 100, 2),
                     "actual_pct": float(latest.get(ph.key, 0) or 0), "delay_days": delays.get(ph.key, 0)}
                    for ph in phases],
-        "checklist": await _checklist_for(session, tenant_id, p["id"], audience),
+        "checklist": checklist,
+        "initiation_locked": initiation_locked(p),
+        "initiation_history": await _initiation_history(session, tenant_id, p["id"], checklist, audience),
         "curve": {
             "planned": [[d, round(planned_pct(phases, d), 2)] for d in range(duration + 1)],
             "actual": [[0, 0]] + [[u["day_no"], round(overall_pct(phases, u["progress"]), 2)] for u in ups if u["day_no"] <= duration],
@@ -537,10 +589,11 @@ def _home_kpis(projects: list[dict], alerts: list[dict]) -> dict:
     }
 
 
-async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, audience: str = "vendor") -> dict:
-    """KPIs, today's to-dos and the vendor's allocated sites."""
+async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, user: dict) -> dict:
+    """KPIs, today's to-dos and every site this person works on."""
+    audience = audience_for(user)
     ctx = await tenant_context(session, tenant_id)
-    rows = await _project_rows(session, tenant_id, vendor_id=vendor_id)
+    rows = await _project_rows(session, tenant_id, **_portal_scope(user))
     ups = await _updates_for(session, [r["id"] for r in rows])
     projects = [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
     cutoff = ctx.settings["update_cutoff_local"].strftime("%H:%M")
@@ -548,37 +601,53 @@ async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, vendor_id
     return {"kpis": _home_kpis(projects, alerts), "alerts": alerts, "projects": projects, "audience": audience}
 
 
-async def _vendor_project(session: AsyncSession, tenant_id, vendor_id: str, project_id: str, *, lock: bool = False) -> Any:
-    rows = await _project_rows(session, tenant_id, vendor_id=vendor_id, project_id=project_id, lock=lock)
+async def my_allocated_sites(session: AsyncSession, *, tenant_id: str | UUID, user_id: str | UUID) -> list[dict]:
+    """The open sites a Blue Tokai person is allocated to, for the bell in the
+    Matrix header, with today's update still to file first."""
+    rows = [r for r in await _project_rows(session, tenant_id, member_id=str(user_id)) if r["status"] == "active"]
+    if not rows:
+        return []
+    ctx = await tenant_context(session, tenant_id)
+    ups = await _updates_for(session, [r["id"] for r in rows])
+    out = []
+    for r in rows:
+        p = _summary(ctx, r, ups.get(str(r["id"]), []))
+        waiting = p["schedule_status"] == "po"
+        out.append({**{k: p[k] for k in ("id", "ca_code", "name", "city", "vendor_name", "missed", "start_date", "updated_today")},
+                    "waiting_for_vendor": waiting, "update_due": not waiting and p["day"] >= 1 and not p["updated_today"]})
+    return sorted(out, key=lambda p: not p["update_due"])
+
+
+async def _vendor_project(session: AsyncSession, tenant_id, user: dict, project_id: str, *, lock: bool = False) -> Any:
+    rows = await _project_rows(session, tenant_id, **_portal_scope(user), project_id=project_id, lock=lock)
     if not rows:
         raise _not_found()
     return rows[0]
 
 
-async def vendor_project_detail(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, project_id: str,
-                                audience: str = "vendor") -> dict:
-    """One of the vendor's own sites."""
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
+async def vendor_project_detail(session: AsyncSession, *, tenant_id: str | UUID, user: dict, project_id: str) -> dict:
+    """One of this person's sites."""
+    p = await _vendor_project(session, tenant_id, user, project_id)
     ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
-    return await _detail(session, ctx, tenant_id, p, ups, audience)
+    return await _detail(session, ctx, tenant_id, p, ups, audience_for(user))
 
 
-async def vendor_update_log(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, project_id: str) -> dict:
+async def vendor_update_log(session: AsyncSession, *, tenant_id: str | UUID, user: dict, project_id: str) -> dict:
     """The daily-update log, including days with no update."""
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
+    p = await _vendor_project(session, tenant_id, user, project_id)
     ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, duration, _ = _schedule(ctx, p, ups)
     return _log_entries(ctx, p, ups, phases, duration)
 
 
-async def accept_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str) -> dict:
+async def accept_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str) -> dict:
     """The vendor team accepts the allocation. The start date is the accepted
     project start date set by the client; the vendor does not change it."""
     if audience_for(actor) != "vendor":
         raise _forbidden("The vendor accepts the site.")
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
+    p = await _vendor_project(session, tenant_id, actor, project_id)
     if p["accepted_at"] is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This site is already accepted.")
     if p["status"] != "active":
@@ -598,87 +667,100 @@ async def accept_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict
             action="vendor_po_accepted", entity_type="vendor_project", entity_id=p["id"],
             detail=f"start={p['start_date'].isoformat()}",
         )
-    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id)
+    return await vendor_project_detail(session, tenant_id=tenant_id, user=actor, project_id=project_id)
 
 
-async def _save_ticks(session: AsyncSession, *, project_id, checks: dict, allowed: set[str], actor_id) -> None:
-    for item_id, checked in (checks or {}).items():
-        if str(item_id) not in allowed:
-            continue
-        await session.execute(
-            text("""
-                INSERT INTO vendor_project_checks (project_id, item_id, checked, checked_by, checked_at)
-                VALUES (CAST(:pid AS uuid), CAST(:iid AS uuid), :c, :uid, now())
-                ON CONFLICT (project_id, item_id) DO UPDATE SET checked = EXCLUDED.checked,
-                    checked_by = EXCLUDED.checked_by, checked_at = now()
-            """),
-            {"pid": str(project_id), "iid": str(item_id), "c": bool(checked), "uid": actor_id},
-        )
-
-
-async def _tickable(session: AsyncSession, tenant_id, kind: str, audience: str) -> set[str]:
-    """Ids of active items of `kind` the audience can see (and so may tick)."""
-    return {it["id"] for it in await vendor_service.get_checklist(session, tenant_id, active_only=True)
-            if it["kind"] == kind and vendor_service.visible_to(it, audience)}
-
-
-async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, body: dict) -> dict:
-    """People on site, delivery plan and the VENDOR half of the mobilisation
-    checklist (vendor team only). Blue Tokai items are ignored here."""
-    if audience_for(actor) != "vendor":
-        raise _forbidden("The vendor fills in the initiation details.")
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    try:
-        crew = max(1, min(500, int(body.get("crew_size") or 1)))
-    except (TypeError, ValueError):
-        crew = p["crew_size"] or 1
-    allowed = await _tickable(session, tenant_id, "mobilisation_vendor", "vendor")
+async def _change_initiation(session: AsyncSession, *, tenant_id, actor: dict, p: Any, fields: dict, ticks: dict[str, bool],
+                             labels: dict[str, str]) -> None:
+    """Write the changed details and ticks with one history entry each, plus one
+    line for the site's activity feed. The caller holds the project row lock, so
+    the 'from' values are the ones being replaced."""
+    if not fields and not ticks:
+        return
+    by = {"tenant_id": tenant_id, "actor_id": actor["sub"], "actor_name": actor.get("name"),
+          "entity_type": "vendor_project", "entity_id": p["id"]}
     async with transaction(session):
-        await session.execute(
-            text("""
-                UPDATE vendor_projects SET supervisor_name = :sn, supervisor_phone = :sp, crew_size = :crew,
-                       delivery_plan = :dp, updated_at = now()
-                 WHERE id = CAST(:pid AS uuid) AND tenant_id = :tid
-            """),
-            {"sn": vendor_service.clean_text(body.get("supervisor_name"), 120),
-             "sp": vendor_service.clean_text(body.get("supervisor_phone"), 40),
-             "crew": crew, "dp": vendor_service.clean_text(body.get("delivery_plan"), 4000),
-             "pid": str(p["id"]), "tid": tenant_id},
-        )
-        await _save_ticks(session, project_id=p["id"], checks=body.get("checks") or {}, allowed=allowed, actor_id=actor["sub"])
-        await write_audit_event(
-            session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
-            action="vendor_initiation_saved", entity_type="vendor_project", entity_id=p["id"],
-        )
-    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id,
-                                       audience="vendor")
+        if fields:
+            await session.execute(
+                text("""
+                    UPDATE vendor_projects SET supervisor_name = :supervisor_name, supervisor_phone = :supervisor_phone,
+                           crew_size = :crew_size, delivery_plan = :delivery_plan, updated_at = now()
+                     WHERE id = CAST(:pid AS uuid) AND tenant_id = :tid
+                """),
+                {**{f: p[f] for f in _INITIATION}, **fields, "pid": str(p["id"]), "tid": tenant_id},
+            )
+        for f, value in fields.items():
+            await write_audit_event(
+                session, **by, site_id=None, action=_INITIATION_CHANGED, field_name=f, detail=_INITIATION[f],
+                from_value=None if p[f] is None else str(p[f]), to_value=None if value is None else str(value),
+            )
+        for item_id, checked in ticks.items():
+            await session.execute(
+                text("""
+                    INSERT INTO vendor_project_checks (project_id, item_id, checked, checked_by, checked_at)
+                    VALUES (CAST(:pid AS uuid), CAST(:iid AS uuid), :c, :uid, now())
+                    ON CONFLICT (project_id, item_id) DO UPDATE SET checked = EXCLUDED.checked,
+                        checked_by = EXCLUDED.checked_by, checked_at = now()
+                """),
+                {"pid": str(p["id"]), "iid": item_id, "c": checked, "uid": actor["sub"]},
+            )
+            await write_audit_event(
+                session, **by, site_id=None, action=_INITIATION_CHANGED, field_name=f"check:{item_id}", detail=labels[item_id],
+                from_value="Not ticked" if checked else "Ticked", to_value="Ticked" if checked else "Not ticked",
+            )
+        await write_audit_event(session, **by, site_id=p["site_id"], action="vendor_initiation_saved")
 
 
-async def save_brand_checks(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, checks: dict) -> dict:
-    """Blue Tokai staff tick Blue Tokai's half of the mobilisation checklist."""
-    if audience_for(actor) != "client":
-        raise _forbidden("Only the client's team ticks these items.")
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    allowed = await _tickable(session, tenant_id, "mobilisation_brand", "client")
-    async with transaction(session):
-        await _save_ticks(session, project_id=p["id"], checks=checks, allowed=allowed, actor_id=actor["sub"])
-        await write_audit_event(
-            session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
-            action="vendor_brand_checks_saved", entity_type="vendor_project", entity_id=p["id"],
-        )
-    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id,
-                                       audience="client")
+async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, body: dict) -> dict:
+    """People on site, delivery plan and the mobilisation checklist. Only what
+    ``body`` holds and what differs is written.
+
+    The vendor team fills in the details and ticks its own items until every
+    detail is in. From then on only Blue Tokai staff change them, and they may
+    not blank one (that would hand it back to the vendor). Blue Tokai staff tick
+    their own items at any time. Ticks on any other item are ignored.
+    """
+    audience = audience_for(actor)
+    client = audience == "client"
+    p = await _vendor_project(session, tenant_id, actor, project_id, lock=True)
+    locked = initiation_locked(p)
+    if locked and not client:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="These details are complete. Only the client's team can change them now.")
+    sent = {f: body[f] for f in _INITIATION if f in body}
+    if sent and client and not locked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="The vendor has not filled in these details yet. You can change them once they are complete.")
+    for f, limit in (("supervisor_name", 120), ("supervisor_phone", 40), ("delivery_plan", 4000)):
+        if f in sent:
+            sent[f] = vendor_service.clean_text(sent[f], limit)
+    if sent.get("crew_size") is not None:
+        sent["crew_size"] = max(1, min(500, sent["crew_size"]))
+    blank = next((f for f, v in sent.items() if v is None), None)
+    if blank and client:
+        raise _unprocessable(f"{_INITIATION[blank]} cannot be empty.")
+    kinds = {"mobilisation_brand"} if client else {"mobilisation_vendor"}
+    if client and locked:
+        kinds.add("mobilisation_vendor")
+    items = {it["item_id"]: it for it in await _checklist_for(session, tenant_id, p["id"], audience) if it["kind"] in kinds}
+    await _change_initiation(
+        session, tenant_id=tenant_id, actor=actor, p=p,
+        fields={f: v for f, v in sent.items() if v != p[f]},
+        ticks={i: bool(c) for i, c in (body.get("checks") or {}).items() if i in items and bool(c) != items[i]["checked"]},
+        labels={i: it["label"] for i, it in items.items()},
+    )
+    return await vendor_project_detail(session, tenant_id=tenant_id, user=actor, project_id=project_id)
 
 
-async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, project_id: str, body: dict) -> dict:
-    """Create or edit TODAY's update (no backfill). Filed by Blue Tokai staff
-    assigned to the vendor, never by the vendor team. Progress is cumulative %
+async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, body: dict) -> dict:
+    """Create or edit TODAY's update (no backfill). Filed by the Blue Tokai staff
+    allocated to the site, never by the vendor team. Progress is cumulative %
     per phase, clamped to 0..100; phases not sent keep their last value."""
     if audience_for(actor) != "client":
         raise _forbidden("The client's site team files the daily update.")
     # Locked: the day number below comes from the start date, which must not
     # move (change_start_date) before this update is saved.
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id, lock=True)
+    p = await _vendor_project(session, tenant_id, actor, project_id, lock=True)
     ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, _, s = _schedule(ctx, p, ups)
@@ -733,5 +815,4 @@ async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: d
             action="vendor_daily_update", entity_type="vendor_project", entity_id=p["id"],
             detail=f"day={s.day} overall={round(overall_pct(phases, progress), 1)}",
         )
-    return await vendor_project_detail(session, tenant_id=tenant_id, vendor_id=vendor_id, project_id=project_id,
-                                       audience="client")
+    return await vendor_project_detail(session, tenant_id=tenant_id, user=actor, project_id=project_id)

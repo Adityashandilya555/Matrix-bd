@@ -103,9 +103,11 @@ class ScheduleResult:
 def _missed_in_row(*, today: date, start_date: date, update_dates: set[date], updated_today: bool,
                    past_cutoff: bool) -> int:
     """Consecutive days with no update, counting back from yesterday (or from
-    today once the cutoff has passed without today's update)."""
+    today once the cutoff has passed). Today's update ends the gap at once."""
+    if updated_today:
+        return 0
     missed = 0
-    d = today if (past_cutoff and not updated_today) else today - timedelta(days=1)
+    d = today if past_cutoff else today - timedelta(days=1)
     while d >= start_date and d not in update_dates and missed < 60:
         missed += 1
         d -= timedelta(days=1)

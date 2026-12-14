@@ -15,6 +15,7 @@ import { useSession } from '../../state/SessionContext.jsx';
 import { createVendorProject, listSiteOptions, listVendors } from '../../services/api/vendorAdminApi.js';
 import { respondInitialization } from '../../services/api/projectApi.js';
 import FitoutBoard from '../vendor-portal/FitoutBoard.jsx';
+import SiteAllocations from '../vendor-portal/SiteAllocations.jsx';
 import { fmtDate, inr } from '../vendor-portal/format.js';
 import '../vendor-portal/vendor-portal.css';
 
@@ -204,6 +205,7 @@ export default function VendorFitoutPage() {
         <p className="vp-muted vp-small" style={{ marginTop: 4 }}>Sites allocated to fit-out vendors, with progress from the daily updates. Sites with a missing update or a late phase are highlighted.</p></div>
       {canIssue && <IssuePo vendors={vendors} onDone={() => setReloadKey((k) => k + 1)} />}
       <FitoutBoard canEdit={canIssue} reloadKey={reloadKey} emptyHint={canIssue ? 'Allocate the first site above.' : ''} />
+      {canIssue && <SiteAllocations reloadKey={reloadKey} />}
     </div></div>
   );
 }

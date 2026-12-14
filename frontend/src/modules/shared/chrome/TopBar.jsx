@@ -4,6 +4,7 @@ import Avatar from '../primitives/Avatar.jsx';
 import { useSession } from '../../../state/SessionContext.jsx';
 import { PRODUCT_NAME } from '../../../router/routes.js';
 import { requestExecutiveAccess } from '../../../services/api/authService.js';
+import VendorSitesBell from './VendorSitesBell.jsx';
 
 // Render body preserved exactly from Chrome.jsx TopBar component.
 export default function TopBar({ user, role, dark, onToggleDark, onNewPipeline, sidebarCollapsed = false, onToggleSidebar }) {
@@ -108,6 +109,8 @@ export default function TopBar({ user, role, dark, onToggleDark, onNewPipeline, 
         padding: '0 20px', minWidth: 0,
       }}>
         <span style={{ flex: 1 }}/>
+
+        <VendorSitesBell/>
 
         <button onClick={onToggleDark} title={dark ? 'Switch to light' : 'Switch to dark'} className="zm-tb-btn" style={{
           width: 34, height: 34, padding: 0, borderRadius: 8,

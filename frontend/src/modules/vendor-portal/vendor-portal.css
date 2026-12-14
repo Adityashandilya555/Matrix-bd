@@ -115,3 +115,12 @@ textarea.vp-input { min-height: 72px; resize: vertical; }
 .vp-option:hover, .vp-option:focus-visible { background: var(--zm-surface-2); }
 .vp-option:focus-visible { outline: 2px solid var(--vp-accent); outline-offset: -2px; }
 .vp-input[readonly] { background: var(--zm-surface-2); color: var(--zm-fg-2); }
+/* Initiation: filled-in values shown as text, and the tab that just changed. */
+.vp-value { color: var(--zm-fg); font-size: 14px; font-weight: 400; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vp-prewrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.vp-tabs button.changed { color: var(--vp-warn); border-bottom-color: var(--vp-warn); }
+.vp-tabs button .vp-pill { margin-left: 8px; }
+.vp-person { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--zm-line); border-radius: 999px; padding: 3px 6px 3px 11px; font-size: 12.5px; }
+.vp-person button { border: 0; background: none; color: var(--zm-fg-2); font: inherit; font-size: 15px; line-height: 1; padding: 4px 6px; border-radius: 999px; cursor: pointer; }
+.vp-person button:hover { color: var(--vp-bad); }
+.vp-person button:focus-visible { outline: 2px solid var(--vp-accent); outline-offset: 1px; }

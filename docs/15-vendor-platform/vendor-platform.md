@@ -12,10 +12,11 @@ Outside fit-out vendor companies get real accounts inside the brand's tenant. Th
 ```
 
 - **One workspace code:** there is no separate vendor code. Vendor accounts are vendor-role users of the tenant.
+- **Blue Tokai people with a Matrix account:** a Project supervisor or executive who is allocated to a vendor site signs in on the Vendor side with their usual email and password. That session runs as `client_staff` with no `vendor_id`, reaches only the portal, and stays a portal session on refresh. Their Matrix session is separate and unchanged. Taking them off their last site, or out of Project, ends the portal session on its next request.
 - **Retail unchanged:** the Retail side sends no `platform`, so its requests and every Matrix response are the same as before the fork. `/tenancy/branding` and the password setup and reset routes are byte-identical to `main`.
 - **Wrong side:**
   - A vendor account on the Retail side is refused with "Go back and choose Vendor login". `/auth/login/check` reports `vendor_account` to the page, which links to the Vendor side.
-  - A Matrix user on the Vendor side reads as "not registered as a vendor", with a link to Retail.
+  - A Matrix user with no allocated site reads as "not registered as a vendor" on the Vendor side, with a link to Retail.
 - **Unknown codes:** both sides share `_unknown_code_reply`: the soft 202 for legacy short codes, 404 otherwise.
 - **Vendor gates:** an active vendor company, not pending, and a password. The first password is set through the normal first-sign-in step.
 - **Password resets:** vendor reset requests go to the same platform-admin queue as Matrix ones.
@@ -24,7 +25,7 @@ Outside fit-out vendor companies get real accounts inside the brand's tenant. Th
 
 > **Source of Truth**
 > - `backend/app/routers/auth.py` — `login`, `_vendor_login`, `_unknown_code_reply`, `_refuse_vendor_account`, `_side_mismatch`, `login_check`, `signup_vendor`, `refresh`.
-> - `backend/app/services/auth_repo.py` — `get_vendor_join_code`, `get_vendor_link`.
+> - `backend/app/services/auth_repo.py` — `get_vendor_join_code`, `get_vendor_link`, `get_portal_link`.
 > - `frontend/src/modules/landing/BrandedLoginPage.jsx` — `SideChooser`, `LoginPanel platform`, `routeFromToken`; route `/login/:code/:side?` in `frontend/src/router/AppRouter.jsx`.
 
 ## Starting from an empty database
@@ -34,9 +35,10 @@ No vendor data exists until a business admin creates it:
 1. Business admin → **Vendors** → add the company. It gets two short codes (`ABC-1234`): a vendor team code and a Blue Tokai team code.
 2. Invite its owner by email. The account is approved, with no password yet.
 3. The owner enters the workspace code, chooses **Vendor login** and creates a password at first sign-in.
-4. The owner shares the vendor team code with their site staff; the business admin shares the Blue Tokai team code with the Blue Tokai staff who follow this vendor. Both join on the Vendor side's **Join** tab.
+4. The owner shares the vendor team code with their site staff; the business admin shares the Blue Tokai team code with site staff who have no Matrix account. Both join on the Vendor side's **Join** tab.
 5. Vendor staff are approved by the owner or the business admin, depending on the admission mode. Blue Tokai staff are always approved by the business admin.
-6. Once the executive has accepted the site's project start date, a project supervisor allocates the site from **Project → Vendor fit-out**, and it appears in the vendor's portal.
+6. Once the executive has accepted the site's project start date, a project supervisor allocates the site from **Project → Vendor fit-out**, and it appears in the vendor owner's portal.
+7. People are put on the site: Blue Tokai people in **Who handles each site**, the vendor's site staff by their owner on the portal's **Team** page (see [Who sees which site](#who-sees-which-site)).
 
 Plan templates are seeded on the tenant's first read. Every screen has an empty state until then.
 
@@ -48,7 +50,7 @@ Plan templates are seeded on the tenant's first read. Every screen has an empty 
 | The vendor link is re-read on every request. A suspended vendor is signed out on its next request. | `_load_vendor_link` |
 | `X-Override-*` headers never change a vendor session | `_apply_workspace_override` has no vendor branch; the frontend interceptors skip the headers for vendor tokens |
 | Vendor portal routes need the real vendor role, so business admins and observers cannot drive them | `require_real_role(Role.VENDOR)` in `backend/app/routers/vendor_portal.py` |
-| Portal queries use the session's `vendor_id`, never a request value. Another vendor's site is a 404. | `backend/app/services/vendor_project_service.py` |
+| Portal queries are limited by the signed-in person, never by a request value: an owner by their company, everyone else by the sites allocated to them. Any other site is a 404. | `_portal_scope` in `backend/app/services/vendor_project_service.py` |
 | The Matrix pending queue and assign-role ignore vendor signups | `backend/app/routers/users.py` |
 | Vendor users do not count as workspace seats | `tenancy_service.get_workspace_info` |
 | A vendor token never enters the Matrix shell | `RequireAuth`, `homeForRoleModule`, `homeForSession` send it to `/vendor` |
@@ -73,6 +75,32 @@ Plan templates are seeded on the tenant's first read. Every screen has an empty 
 > **Source of Truth**
 > - `backend/app/services/vendor_service.py` — `approver_for`, `decide_pending`, `rotate_code`, `invite_owner`.
 > - `backend/tests/test_vendor_admission.py`.
+
+## Who sees which site
+
+Access is per site, in `vendor_project_members`. One person can be on sites of several vendors, and sees them all on one page.
+
+| Person | Sees | Chosen by |
+| --- | --- | --- |
+| Vendor owner | Every site of the company | — |
+| Vendor site supervisor | The sites picked for them; none at first | The vendor owner, on the portal's Team page |
+| Blue Tokai person: Project supervisor, Project executive, or site staff who joined with the Blue Tokai code | The sites allocated to them, from any vendor | The business admin or a Project supervisor, in **Who handles each site** |
+
+**Who may allocate Blue Tokai people**, set per vendor by the business admin (`vendors.handler_choice`):
+
+| Choice | Business admin | Project supervisor | Project executive |
+| --- | --- | --- | --- |
+| **Project supervisors and me** (default) | Anyone | Anyone in Project, on any of the vendor's sites | No one |
+| **Only me** | Anyone | Executives and site staff, on sites the supervisor is on | No one |
+
+**Where:** Business admin → Vendors → Ongoing fit-outs, and Project → Vendor fit-out (supervisors).
+
+**Bell:** the Matrix header shows a bell to anyone allocated to a vendor site, with the number of sites still needing today's update. It is computed live, so it clears once the update is filed, and links to the Vendor login in a new tab.
+
+> **Source of Truth**
+> - `backend/app/services/vendor_allocation_service.py` — `may_allocate`, `set_staff_sites`; `my_allocated_sites` in `vendor_project_service.py`.
+> - `frontend/src/modules/vendor-portal/SiteAllocations.jsx`, `frontend/src/modules/shared/chrome/VendorSitesBell.jsx`.
+> - `backend/tests/test_vendor_allocation_pg.py`.
 
 ## What a workspace can customise
 
@@ -103,12 +131,14 @@ The plan is `docs/15-vendor-platform/fitout-v2-plan.md`.
 | The planned start date defaults to the accepted project start date. Changing it here also moves the project start date, which stays accepted. Once updates exist it is locked. | `_sync_project_start`, `PATCH /vendor-admin/projects/{id}/start-date` |
 | The approved budget (GFC budget approved by the business admin) replaces the PO number and value. Brand is BTC or GOT. | `create_project` |
 | The vendor team accepts the site but no longer picks the date. It fills in people and delivery plan and ticks vendor items. | `accept_po`, `save_initiation` |
-| Only Blue Tokai staff (`client_staff`) file the daily update and tick Blue Tokai items. Vendor people see the log. | `submit_today`, `save_brand_checks`, `audience_for` |
+| Once the supervisor, phone, crew size and delivery plan are all saved, initiation is locked for the vendor: it shows values, not inputs. From then on only Blue Tokai people on the site change the details and either checklist. They cannot blank a detail. | `initiation_locked`, `save_initiation` |
+| Every initiation change is kept with who, when, from and to. The vendor, Blue Tokai people, Project and the business admin see the list under the Initiation tab, which is highlighted until opened. A change to a checklist item is shown only to those who can see the item. | `_change_initiation`, `_initiation_history` (`audit_logs`, action `vendor_initiation_changed`), `FitoutTabs` |
+| Only Blue Tokai people (`client_staff`) file the daily update and tick Blue Tokai items. Vendor people see the log. | `submit_today`, `audience_for` |
 | A phase is late when the day is past its end day and it is under 100%. Late phases and a missing daily update flag the site for attention. | `vendor_schedule.phase_delays`, `_flags` |
 
 **Where the flags show:** the vendor portal home (vendor and Blue Tokai staff), Project → Vendor fit-out, Business admin → Vendors → Ongoing fit-outs, and the business admin's Sites list, where clicking a site opens its fit-out status. Every list has Mall / Non-mall / Needs attention filters.
 
-**Scheduler:** `vendor_watch_service.scan_all` runs hourly (`VENDOR_WATCH_INTERVAL_SECS`, `0` turns it off). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins and the vendor's owner and Blue Tokai staff.
+**Scheduler:** `vendor_watch_service.scan_all` runs hourly (`VENDOR_WATCH_INTERVAL_SECS`, `0` turns it off). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins, the vendor's owner and the Blue Tokai people on that site.
 
 > **Source of Truth**
 > - `backend/app/services/vendor_project_service.py`, `backend/app/services/vendor_watch_service.py`.
@@ -127,7 +157,9 @@ It also widens `users.role` with `vendor`. Every statement is idempotent.
 
 The migration `backend/database/migrations/20261214_vendor_fitout_v2.sql` adds the `client` code kind and a code per vendor, the `client_staff` role, checklist `visibility`, `vendor_projects.budget_amount` and `model` (PO number and value become optional), the 70-day mall template for workspaces still on the old default, and `vendor_alerts`. It is idempotent too.
 
+The migration `backend/database/migrations/20261215_vendor_site_allocation.sql` adds `vendor_project_members`, `vendors.handler_choice` and an index for the initiation history. People who were already active keep the sites they had: they are put on every site of their vendor once, when the table is first created.
+
 ## Not in this phase
 
 - Quality gates and inspections, snags, the hindrance sign-off register, handover, payment milestones and penalties, and scorecards. Blockers typed in daily updates are recorded and shown, but not routed for sign-off.
-- Photo uploads on daily updates. In-app push notifications; flags are shown on screen and sent by email.
+- Photo uploads on daily updates. Push notifications; flags are shown on screen and in the header bell, and sent by email.

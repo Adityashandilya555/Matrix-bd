@@ -82,7 +82,7 @@ function LoginPanel({ code, onAuthed, platform, onSwitch }) {
       const state = await checkAccountState(em(), code, ...side);
       resetFields();
       if (state === 'unknown' && isVendor) {
-        say("This email isn't registered as a vendor in this workspace. Ask your client's project team for an invite, or use the Join tab with your company's staff code.", 'error');
+        say("This email isn't registered as a vendor in this workspace. Ask your client's project team for an invite, or use the Join tab with your company's staff code. If you work for the brand, ask to be allocated to a vendor site first.", 'error');
         setSwitchTo('retail');
       } else if (state === 'unknown') {
         // Not a member of this workspace. Don't push strangers into the reset
@@ -308,7 +308,7 @@ function SideChooser({ onPick }) {
       <button type="button" className="bl-btn" onClick={() => onPick('retail')}>Retail login</button>
       <p className="bl-hint">For the brand&#39;s own teams: BD, Legal, Design, Project, NSO and admins.</p>
       <button type="button" className="bl-btn" onClick={() => onPick('vendor')}>Vendor login</button>
-      <p className="bl-hint">For fit-out vendor companies working on this brand&#39;s sites.</p>
+      <p className="bl-hint">For fit-out vendor companies, and for this brand&#39;s own people who handle vendor sites.</p>
     </div>
   );
 }

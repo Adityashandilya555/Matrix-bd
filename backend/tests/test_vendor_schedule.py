@@ -70,6 +70,11 @@ def test_status_order_and_missed_updates():
                   handed_over_on=None, cancelled=False, latest_progress=on_plan,
                   update_dates={START + timedelta(days=6)}, past_cutoff=False)
     assert gap.missed_in_row == 2 and gap.schedule_status == "late"
+    # Today's update clears it at once, not the day after.
+    filed = compute(phases=P45, duration=45, start_date=START, today=START + timedelta(days=9), accepted=True,
+                    handed_over_on=None, cancelled=False, latest_progress=on_plan,
+                    update_dates={START + timedelta(days=6), START + timedelta(days=9)}, past_cutoff=False)
+    assert filed.missed_in_row == 0 and filed.schedule_status != "late"
 
 
 def test_handed_over_site():
