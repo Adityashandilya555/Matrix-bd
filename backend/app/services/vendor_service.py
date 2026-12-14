@@ -131,18 +131,10 @@ async def update_settings(
         cutoff = time(int(hh), int(mm))
     except (ValueError, TypeError):
         raise _unprocessable("The daily cutoff must be a time like 19:00.") from None
-    durations = {}
-    for key in ("mall_duration_days", "non_mall_duration_days"):
-        try:
-            durations[key] = int(body.get(key) or 0)
-        except (TypeError, ValueError):
-            raise _unprocessable("Programme durations must be whole numbers of days.") from None
-        if not 5 <= durations[key] <= 365:
-            raise _unprocessable("Programme durations must be between 5 and 365 days.")
     params = {
         "tid": tenant_id, "mode": mode,
         "cutoff": cutoff, "tz": clean_text(body.get("timezone"), 64) or "Asia/Kolkata",
-        "mall": durations["mall_duration_days"], "nonmall": durations["non_mall_duration_days"],
+        "mall": _duration_days(body.get("mall_duration_days")), "nonmall": _duration_days(body.get("non_mall_duration_days")),
         "title": clean_text(body.get("portal_title"), 80), "accent": accent or None,
         "welcome": clean_text(body.get("welcome_text"), 500),
         "support": clean_text(body.get("support_contact"), 160), "uid": actor["sub"],
@@ -257,25 +249,19 @@ def phases_as_domain(rows: list[dict]) -> list[Phase]:
     return [Phase(r["phase_key"], r["name"], int(r["start_day"]), int(r["end_day"]), int(r["weight"])) for r in rows]
 
 
-async def save_phases(
-    session: AsyncSession, *, tenant_id: str | UUID, actor: dict, site_type: str, phases: list[dict],
-    duration_days: Optional[int] = None,
-) -> list[dict]:
-    """Replace one site type's plan after validating it against its duration.
-    ``duration_days`` also sets that site type's programme length, so a
-    template and its length are saved together."""
-    if site_type not in SITE_TYPES:
-        raise _unprocessable("Unknown site type.")
-    settings = await get_settings(session, tenant_id)
-    duration_key = "mall_duration_days" if site_type == "mall" else "non_mall_duration_days"
-    duration = settings[duration_key]
-    if duration_days is not None:
-        try:
-            duration = int(duration_days)
-        except (TypeError, ValueError):
-            raise _unprocessable("The programme length must be a whole number of days.") from None
-        if not 5 <= duration <= 365:
-            raise _unprocessable("Programme durations must be between 5 and 365 days.")
+def _duration_days(value: Any) -> int:
+    """A programme length from a form, or 422."""
+    try:
+        days = int(value or 0)
+    except (TypeError, ValueError):
+        raise _unprocessable("Programme durations must be whole numbers of days.") from None
+    if not 5 <= days <= 365:
+        raise _unprocessable("Programme durations must be between 5 and 365 days.")
+    return days
+
+
+def _parse_phases(phases: list[dict], duration: int) -> list[Phase]:
+    """A submitted plan as validated domain phases, or 422."""
     try:
         domain = [
             Phase(str(p.get("phase_key") or "").strip()[:24], str(p.get("name") or "").strip()[:80],
@@ -289,6 +275,22 @@ async def save_phases(
     problem = validate_phases(domain, duration)
     if problem:
         raise _unprocessable(problem)
+    return domain
+
+
+async def save_phases(
+    session: AsyncSession, *, tenant_id: str | UUID, actor: dict, site_type: str, phases: list[dict],
+    duration_days: Optional[int] = None,
+) -> list[dict]:
+    """Replace one site type's plan after validating it against its duration.
+    ``duration_days`` also sets that site type's programme length, so a
+    template and its length are saved together."""
+    if site_type not in SITE_TYPES:
+        raise _unprocessable("Unknown site type.")
+    settings = await get_settings(session, tenant_id)
+    duration_key = "mall_duration_days" if site_type == "mall" else "non_mall_duration_days"
+    duration = settings[duration_key] if duration_days is None else _duration_days(duration_days)
+    domain = _parse_phases(phases, duration)
     async with transaction(session):
         if duration != settings[duration_key]:
             # duration_key is one of two module constants, never request data.

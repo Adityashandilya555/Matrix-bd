@@ -25,7 +25,6 @@ const START_STATE = {
   approved: { tone: 'ok', text: 'Accepted' },
   proposed: { tone: 'warn', text: 'Waiting to be accepted' },
   rejected: { tone: 'bad', text: 'Rejected · final date not set' },
-  submitted: { tone: 'warn', text: 'Waiting to be accepted' },
   pending: { tone: 'muted', text: 'Not set' },
 };
 
@@ -72,7 +71,7 @@ export function SiteSearch({ value, onPick }) { // skipcq: JS-0833
         </div>
       </div>
       <div className="vp-search">
-        <input className="vp-input" aria-label="Search sites by CA code, site name or city" placeholder="Search CA code, site name, city…"
+        <input className="vp-input" aria-label="Search sites by CA code, site name or city" maxLength={80} placeholder="Search CA code, site name, city…"
           value={open || !value ? q : siteLine(value)} onFocus={() => setOpen(true)}
           onChange={(e) => { setQ(e.target.value); setOpen(true); }} />
         {open && (
@@ -108,11 +107,11 @@ function StartGate({ site, onAccepted }) {
   if (site.startStatus === 'approved') return null;
   const accept = async () => {
     setBusy(true); setMsg(null);
-    try { await respondInitialization(site.siteId, { decision: 'approve' }); onAccepted(); }
+    try { onAccepted(await respondInitialization(site.siteId, { decision: 'approve' })); }
     catch (err) { setMsg(errText(err, 'Could not accept the start date.')); }
     finally { setBusy(false); }
   };
-  if (site.startStatus === 'proposed' || site.startStatus === 'submitted') {
+  if (site.startStatus === 'proposed') {
     return (
       <div className="vp-note warn" role="alert">
         <b>Accept the project start date first.</b> {site.name}&#39;s start date ({fmtDate(site.startDate, true)}) has not been accepted, and a site is allocated only after it is.
@@ -140,10 +139,9 @@ function IssuePo({ vendors, onDone }) {
   const accepted = site?.startStatus === 'approved';
   const pick = (o) => setF((x) => ({ ...x, site: o, startDate: o.startStatus === 'approved' && o.startDate ? String(o.startDate).slice(0, 10) : '' }));
 
-  const refreshSite = async () => {
-    const d = await listSiteOptions(site.caCode || site.name, 'all');
-    const fresh = (d.sites || []).find((o) => o.siteId === site.siteId);
-    if (fresh) pick(fresh);
+  // The accept call returns the saved date and status, so nothing is re-fetched.
+  const onStartAccepted = (review) => {
+    pick({ ...site, startStatus: review.initializationStatus, startDate: review.initializationDate });
     setMsg({ tone: 'ok', text: 'Project start date accepted. You can allocate the site now.' });
   };
 
@@ -168,7 +166,7 @@ function IssuePo({ vendors, onDone }) {
       <h3>Allocate a site to a vendor (issue PO)</h3>
       {msg && <div className={`vp-note ${msg.tone === 'bad' ? 'bad' : 'ok'}`} role="status">{msg.text}</div>}
       <SiteSearch value={site} onPick={pick} />
-      {site && <StartGate site={site} onAccepted={refreshSite} />}
+      {site && <StartGate site={site} onAccepted={onStartAccepted} />}
       {site && site.openProjects > 0 && <div className="vp-note bad">This site is already allocated to a vendor.</div>}
       <div className="vp-grid vp-g2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
         <label className="vp-field" htmlFor="po-name">Site name<input id="po-name" className="vp-input" readOnly value={site?.name || ''} placeholder="From the site" /></label>
@@ -181,7 +179,7 @@ function IssuePo({ vendors, onDone }) {
         <label className="vp-field" htmlFor="po-brand">Brand<select id="po-brand" className="vp-input" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
           <option value="BTC">BTC</option><option value="GOT">GOT</option></select></label>
         <label className="vp-field" htmlFor="po-type">Site type<select id="po-type" className="vp-input" value={f.siteType} onChange={(e) => setF({ ...f, siteType: e.target.value })}>
-          <option value="non_mall">Non-mall (45-day plan)</option><option value="mall">Mall (70-day plan)</option></select></label>
+          <option value="non_mall">Non-mall</option><option value="mall">Mall</option></select></label>
         <label className="vp-field" htmlFor="po-start">Planned start<input id="po-start" className="vp-input" type="date" value={f.startDate} disabled={!accepted}
           onChange={(e) => setF({ ...f, startDate: e.target.value })} /></label>
       </div>

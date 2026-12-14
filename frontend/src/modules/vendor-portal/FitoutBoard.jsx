@@ -91,9 +91,15 @@ export default function FitoutBoard({ canEdit = false, reloadKey = 0, emptyHint 
   const [type, setType] = React.useState('all');
   const [attention, setAttention] = React.useState(false);
   const [open, setOpen] = React.useState(null);
+  // Only the latest request may set the list: a slow earlier one would hide a
+  // site that was just allocated.
+  const latest = React.useRef(0);
   const load = React.useCallback(() => {
-    listVendorProjects().then((data) => setState({ status: 'ready', data }))
-      .catch((err) => setState({ status: 'error', message: errText(err, 'Could not load vendor sites.') }));
+    latest.current += 1;
+    const mine = latest.current;
+    const set = (next) => { if (mine === latest.current) setState(next); };
+    listVendorProjects().then((data) => set({ status: 'ready', data }))
+      .catch((err) => set({ status: 'error', message: errText(err, 'Could not load vendor sites.') }));
   }, []);
   React.useEffect(() => { load(); }, [load, reloadKey]);
 

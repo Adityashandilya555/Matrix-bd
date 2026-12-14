@@ -65,7 +65,7 @@ async def _recipients(session: AsyncSession, tenant_id: Any, vendor_id: str) -> 
 async def scan_tenant(session: AsyncSession, tenant_id: Any) -> int:
     """Record today's new flags for one workspace and queue their emails.
     Returns how many new flags were recorded."""
-    ctx = await projects._ctx(session, tenant_id)  # noqa: SLF001 — same package, shared context
+    ctx = await projects.tenant_context(session, tenant_id)
     summaries = [p for p in await projects.list_projects(session, tenant_id) if p["status"] == "active" and p["flags"]]
     new_total = 0
     async with transaction(session):

@@ -80,16 +80,18 @@ function VendorsPanel() {
   const [busy, setBusy] = React.useState(null);
   const [msg, setMsg] = React.useState(null);
 
+  // Resolves to whether it worked, so a form is cleared only once it is saved.
   const run = async (key, fn, done) => {
     setBusy(key); setMsg(null);
-    try { await fn(); setMsg({ tone: 'ok', text: done }); load(); } catch (err) { setMsg({ tone: 'bad', text: errText(err, 'That did not work.') }); }
+    try { await fn(); setMsg({ tone: 'ok', text: done }); load(); return true; }
+    catch (err) { setMsg({ tone: 'bad', text: errText(err, 'That did not work.') }); return false; }
     finally { setBusy(null); }
   };
   const create = (e) => {
     e.preventDefault();
     if (!form.name.trim()) { setMsg({ tone: 'bad', text: 'Enter the vendor company name.' }); return; }
     run('create', () => createVendor(form), `${form.name} added with its two join codes. Invite its owner next.`)
-      .then(() => setForm({ name: '', legalName: '', gstin: '', ownerEmail: '' }));
+      .then((ok) => { if (ok) setForm({ name: '', legalName: '', gstin: '', ownerEmail: '' }); });
   };
 
   return (
@@ -129,7 +131,7 @@ function VendorsPanel() {
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
                   <CodeCell label="Blue Tokai team code" hint="Share with your staff responsible for this vendor. You approve them in Approvals." code={v.clientCode} busy={busy === `c-${v.id}`}
                     onRotate={() => run(`c-${v.id}`, () => rotateVendorCode(v.id, 'client'), `New Blue Tokai team code for ${v.name}.`)} />
-                  <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then(() => setInvite({ ...invite, [v.id]: '' })); }}>
+                  <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then((ok) => { if (ok) setInvite((x) => ({ ...x, [v.id]: '' })); }); }}>
                     <label style={labelStyle} htmlFor={`va-inv-${v.id}`}>Invite an owner</label>
                     <div style={{ display: 'flex', gap: 6 }}><input id={`va-inv-${v.id}`} type="email" placeholder="owner@vendor.com" style={inputStyle} value={invite[v.id] || ''} onChange={(e) => setInvite({ ...invite, [v.id]: e.target.value })} />
                       <Button type="submit" size="sm" loading={busy === `i-${v.id}`}>Invite</Button></div>

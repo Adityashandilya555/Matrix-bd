@@ -77,13 +77,15 @@ def _num(v: Any) -> Optional[float]:
 
 
 async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional[str] = None,
-                        project_id: Optional[str] = None) -> Sequence[Any]:
+                        project_id: Optional[str] = None, lock: bool = False) -> Sequence[Any]:
+    """The tenant's vendor projects. ``lock`` holds the rows until commit, so
+    moving a start date and filing a daily update can never overlap."""
     if project_id is not None:
         try:
             UUID(str(project_id))
         except ValueError:
             return []
-    # _PROJECT_COLUMNS is a module constant, never request data.
+    # _PROJECT_COLUMNS and the lock clause are constants, never request data.
     return (await session.execute(
         text(f"""
             SELECT {_PROJECT_COLUMNS}
@@ -92,6 +94,7 @@ async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional
                AND (CAST(:vid AS text) IS NULL OR CAST(p.vendor_id AS text) = CAST(:vid AS text))
                AND (CAST(:pid AS text) IS NULL OR CAST(p.id AS text) = CAST(:pid AS text))
              ORDER BY p.start_date DESC, p.created_at DESC
+             {"FOR UPDATE OF p" if lock else ""}
         """),  # skipcq: BAN-B608
         {"tid": tenant_id, "vid": vendor_id, "pid": project_id},
     )).mappings().all()
@@ -133,7 +136,8 @@ class _Ctx:
         self.past_cutoff = is_past_cutoff(now_local, settings["update_cutoff_local"])
 
 
-async def _ctx(session: AsyncSession, tenant_id) -> _Ctx:
+async def tenant_context(session: AsyncSession, tenant_id) -> _Ctx:
+    """Load a tenant's settings, phases and local time once for a request or a scan."""
     settings = await vendor_service.get_settings(session, tenant_id)
     rows = await vendor_service.get_phases(session, tenant_id)
     by_type = {
@@ -265,7 +269,7 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
 
 async def list_projects(session: AsyncSession, tenant_id: str | UUID) -> list[dict]:
     """Every vendor project in the tenant, with live progress and attention flags."""
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     rows = await _project_rows(session, tenant_id)
     ups = await _updates_for(session, [r["id"] for r in rows])
     return [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
@@ -277,7 +281,7 @@ async def project_detail_admin(session: AsyncSession, tenant_id: str | UUID, pro
     if not rows:
         raise _not_found()
     p = rows[0]
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, duration, _ = _schedule(ctx, p, ups)
     out = await _detail(session, ctx, tenant_id, p, ups, "admin")
@@ -387,11 +391,15 @@ async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor:
     except (TypeError, ValueError):
         raise _unprocessable("Pick the site from the search.") from None
     site = (await session.execute(
-        text("SELECT id, ca_code, name, city, model FROM sites WHERE id = :sid AND tenant_id = :tid AND archived_at IS NULL"),
+        text("""
+            SELECT id, ca_code, name, city, model FROM sites
+             WHERE id = :sid AND tenant_id = :tid AND archived_at IS NULL AND status NOT IN ('rejected', 'archived')
+               FOR UPDATE
+        """),
         {"sid": site_uuid, "tid": tenant_id},
     )).mappings().first()
     if not site:
-        raise _unprocessable("That site is not in this workspace.")
+        raise _unprocessable("That site cannot be allocated. It is not in this workspace, or it was rejected or archived.")
     brand = body.get("brand") or None
     if brand is not None and brand not in BRANDS:
         raise _unprocessable("Choose BTC or GOT as the brand.")
@@ -440,7 +448,7 @@ async def create_project(session: AsyncSession, *, tenant_id: str | UUID, actor:
 async def change_start_date(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, start_date: Any) -> dict:
     """Move an allocated site's start date, and the project start date with it.
     Only before the first daily update, so day numbers already on record never shift."""
-    rows = await _project_rows(session, tenant_id, project_id=project_id)
+    rows = await _project_rows(session, tenant_id, project_id=project_id, lock=True)
     if not rows:
         raise _not_found()
     p = rows[0]
@@ -477,33 +485,46 @@ def _label(p: dict) -> str:
     return f"{p['ca_code'] or ''} {p['name']}".strip()
 
 
+def _days(n: int) -> str:
+    return f"{n} day{'' if n == 1 else 's'}"
+
+
+def _delay_alert(p: dict) -> dict:
+    worst = max(p["delayed_phases"], key=lambda d: d["days"])
+    more = len(p["delayed_phases"]) - 1
+    rest = f" (+{more} more phase{'' if more == 1 else 's'})" if more else ""
+    return {"kind": "delay", "project_id": p["id"], "tone": "bad", "tab": None, "action": "Open",
+            "title": "Behind schedule:",
+            "text": f"{_label(p)}. {worst['name']} is {_days(worst['days'])} past its end day{rest}."}
+
+
+def _update_alert(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> Optional[dict]:
+    """Blue Tokai staff are told to file today's update; the vendor team only
+    hears about days that were missed."""
+    missed = p["missed"]
+    if audience == "client" and not p["updated_today"]:
+        tail = f" {_days(missed)} missed in a row." if missed else ""
+        due = "overdue" if past_cutoff else f"due by {cutoff}"
+        return {"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
+                "action": "Update now", "title": f"Daily update {due}:", "text": f"{_label(p)}.{tail}"}
+    if audience == "vendor" and missed:
+        return {"kind": "update", "project_id": p["id"], "tone": "warn", "tab": "update", "action": "Open",
+                "title": "No daily update:", "text": f"{_label(p)}. {_days(missed)} without an update from the client's team."}
+    return None
+
+
 def _home_alerts(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> list[dict]:
     """The to-dos and warnings a site shows on the portal home."""
-    out = []
     if p["schedule_status"] == "po":
-        if audience == "vendor":
-            out.append({"kind": "po", "project_id": p["id"], "tone": "warn", "tab": "init", "action": "Open",
-                        "title": "New site allocated:", "text": f"{_label(p)}. Accept it to confirm you will start on the agreed date."})
-        return out
+        if audience != "vendor":
+            return []
+        return [{"kind": "po", "project_id": p["id"], "tone": "warn", "tab": "init", "action": "Open",
+                 "title": "New site allocated:", "text": f"{_label(p)}. Accept it to confirm you will start on the agreed date."}]
     if p["status"] != "active" or p["day"] < 1:
-        return out
-    if p["delayed_phases"]:
-        worst = max(p["delayed_phases"], key=lambda d: d["days"])
-        more = len(p["delayed_phases"]) - 1
-        out.append({"kind": "delay", "project_id": p["id"], "tone": "bad", "tab": None, "action": "Open",
-                    "title": "Behind schedule:",
-                    "text": f"{_label(p)}. {worst['name']} is {worst['days']} day{'s' if worst['days'] > 1 else ''} past its end day"
-                            f"{f' (+{more} more phase' + ('s' if more > 1 else '') + ')' if more else ''}."})
-    if not p["updated_today"] and audience == "client":
-        missed = p["missed"]
-        tail = f" {missed} day{'s' if missed > 1 else ''} missed in a row." if missed else ""
-        due = "overdue" if past_cutoff else f"due by {cutoff}"
-        out.append({"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
-                    "action": "Update now", "title": f"Daily update {due}:", "text": f"{_label(p)}.{tail}"})
-    elif p["missed"] and audience == "vendor":
-        out.append({"kind": "update", "project_id": p["id"], "tone": "warn", "tab": "update", "action": "Open",
-                    "title": "No daily update:", "text": f"{_label(p)}. {p['missed']} day{'s' if p['missed'] > 1 else ''} without an update from the client's team."})
-    return out
+        return []
+    out = [_delay_alert(p)] if p["delayed_phases"] else []
+    update = _update_alert(p, audience=audience, past_cutoff=past_cutoff, cutoff=cutoff)
+    return [*out, update] if update else out
 
 
 def _home_kpis(projects: list[dict], alerts: list[dict]) -> dict:
@@ -518,7 +539,7 @@ def _home_kpis(projects: list[dict], alerts: list[dict]) -> dict:
 
 async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, audience: str = "vendor") -> dict:
     """KPIs, today's to-dos and the vendor's allocated sites."""
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     rows = await _project_rows(session, tenant_id, vendor_id=vendor_id)
     ups = await _updates_for(session, [r["id"] for r in rows])
     projects = [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
@@ -527,8 +548,8 @@ async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, vendor_id
     return {"kpis": _home_kpis(projects, alerts), "alerts": alerts, "projects": projects, "audience": audience}
 
 
-async def _vendor_project(session: AsyncSession, tenant_id, vendor_id: str, project_id: str) -> Any:
-    rows = await _project_rows(session, tenant_id, vendor_id=vendor_id, project_id=project_id)
+async def _vendor_project(session: AsyncSession, tenant_id, vendor_id: str, project_id: str, *, lock: bool = False) -> Any:
+    rows = await _project_rows(session, tenant_id, vendor_id=vendor_id, project_id=project_id, lock=lock)
     if not rows:
         raise _not_found()
     return rows[0]
@@ -538,7 +559,7 @@ async def vendor_project_detail(session: AsyncSession, *, tenant_id: str | UUID,
                                 audience: str = "vendor") -> dict:
     """One of the vendor's own sites."""
     p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     return await _detail(session, ctx, tenant_id, p, ups, audience)
 
@@ -546,7 +567,7 @@ async def vendor_project_detail(session: AsyncSession, *, tenant_id: str | UUID,
 async def vendor_update_log(session: AsyncSession, *, tenant_id: str | UUID, vendor_id: str, project_id: str) -> dict:
     """The daily-update log, including days with no update."""
     p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    ctx = await _ctx(session, tenant_id)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, duration, _ = _schedule(ctx, p, ups)
     return _log_entries(ctx, p, ups, phases, duration)
@@ -655,8 +676,10 @@ async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: d
     per phase, clamped to 0..100; phases not sent keep their last value."""
     if audience_for(actor) != "client":
         raise _forbidden("The client's site team files the daily update.")
-    p = await _vendor_project(session, tenant_id, vendor_id, project_id)
-    ctx = await _ctx(session, tenant_id)
+    # Locked: the day number below comes from the start date, which must not
+    # move (change_start_date) before this update is saved.
+    p = await _vendor_project(session, tenant_id, vendor_id, project_id, lock=True)
+    ctx = await tenant_context(session, tenant_id)
     ups = (await _updates_for(session, [p["id"]])).get(str(p["id"]), [])
     phases, _, s = _schedule(ctx, p, ups)
     if not (p["accepted_at"] is not None and s.day >= 1 and p["status"] == "active"):

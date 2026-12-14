@@ -5,14 +5,17 @@
 .vp-root {
   --vp-accent: var(--zm-accent, #496580);
   --vp-ok: #1C7A4C; --vp-ok-soft: rgba(28, 122, 76, .12);
-  --vp-warn: #A86400; --vp-warn-soft: rgba(168, 100, 0, .13);
-  --vp-bad: #B8352A; --vp-bad-soft: rgba(184, 53, 42, .12);
+  --vp-warn: var(--zm-warning); --vp-warn-soft: var(--zm-warning-soft);
+  --vp-bad: var(--zm-danger); --vp-bad-soft: var(--zm-danger-soft);
   background: var(--zm-bg); color: var(--zm-fg);
   font-family: inherit; font-size: 14px; line-height: 1.5;
   /* index.html locks html/body/#root to the viewport (overflow: hidden), so the
      standalone portal scrolls itself, like the Matrix shell's main pane. */
   height: 100vh; height: 100dvh; overflow-y: auto;
 }
+/* The light success token is under 4.5:1 on its soft background, so light keeps
+   its own green above. */
+[data-theme="dark"] .vp-root { --vp-ok: var(--zm-success); --vp-ok-soft: var(--zm-success-soft); }
 /* Embedded inside the Matrix shell (Project → Vendor fit-out): no page chrome,
    and the shell's own pane does the scrolling. */
 .vp-root.vp-embedded { height: auto; overflow: visible; background: transparent; }
@@ -109,5 +112,6 @@ textarea.vp-input { min-height: 72px; resize: vertical; }
 .vp-options { position: absolute; z-index: 10; left: 0; right: 0; top: 100%; margin-top: 4px; background: var(--zm-surface); border: 1px solid var(--zm-line); border-radius: 8px; max-height: 320px; overflow: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); }
 .vp-option { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; border-bottom: 1px solid var(--zm-line); background: none; color: inherit; font: inherit; cursor: pointer; }
 .vp-option:last-child { border-bottom: 0; }
-.vp-option:hover, .vp-option:focus-visible { background: var(--zm-surface-2); outline: none; }
+.vp-option:hover, .vp-option:focus-visible { background: var(--zm-surface-2); }
+.vp-option:focus-visible { outline: 2px solid var(--vp-accent); outline-offset: -2px; }
 .vp-input[readonly] { background: var(--zm-surface-2); color: var(--zm-fg-2); }

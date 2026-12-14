@@ -10,7 +10,7 @@
 --    number and value become optional, and the start may precede the issue date
 --    (the project start date is accepted before the PO is issued).
 -- 5. Mall sites move to a 70-day plan where the workspace is still on the old
---    40-day default.
+--    40-day default; a mall plan the admin has edited is left alone.
 -- 6. vendor_alerts: one row per site, flag and day, written by the watch loop.
 --
 -- Every statement is idempotent; constraints are dropped IF EXISTS and re-added.
@@ -54,15 +54,29 @@ SELECT v.tenant_id, v.id, 'client',
                     WHERE c.vendor_id = v.id AND c.kind = 'client' AND c.revoked_at IS NULL)
 ON CONFLICT DO NOTHING;
 
--- Mall: 70 days where the workspace still has the old 40-day default (no
--- settings row means the old default too).
-UPDATE public.vendor_settings SET mall_duration_days = 70, updated_at = now()
- WHERE mall_duration_days = 40;
+-- Mall: 70 days where the workspace still has the old default: 40 days (no
+-- settings row means 40 too) and exactly the phases the app used to seed. Any
+-- edit to the plan, even one that still ends on day 40, keeps plan and length.
+-- Plans are dealt with before lengths, so a run that stops halfway can resume.
+ALTER TABLE public.vendor_settings ALTER COLUMN mall_duration_days SET DEFAULT 70;
 DELETE FROM public.vendor_plan_phases p
  WHERE p.site_type = 'mall'
-   AND (SELECT max(end_day) FROM public.vendor_plan_phases q
-         WHERE q.tenant_id = p.tenant_id AND q.site_type = 'mall') = 40
-   AND COALESCE((SELECT s.mall_duration_days FROM public.vendor_settings s WHERE s.tenant_id = p.tenant_id), 70) = 70;
+   AND COALESCE((SELECT s.mall_duration_days FROM public.vendor_settings s WHERE s.tenant_id = p.tenant_id), 40) = 40
+   AND (SELECT string_agg(concat_ws('|', q.phase_key, q.name, q.start_day, q.end_day, q.weight), ', ' ORDER BY q.start_day, q.phase_key)
+          FROM public.vendor_plan_phases q
+         WHERE q.tenant_id = p.tenant_id AND q.site_type = 'mall')
+     = 'mob|Mobilisation & marking|1|3|5, civ|Civil & MEP first fix|4|13|25, flr|Ceiling & flooring|13|22|20, '
+    || 'car|Carpentry & finishes|20|33|30, mep|MEP final & equipment|31|36|12, hnd|Snags & handover|37|40|8';
+UPDATE public.vendor_settings s SET mall_duration_days = 70, updated_at = now()
+ WHERE s.mall_duration_days = 40
+   AND NOT EXISTS (SELECT 1 FROM public.vendor_plan_phases p WHERE p.tenant_id = s.tenant_id AND p.site_type = 'mall');
+-- An edited plan with no settings row ran on the implied 40 days: record that,
+-- or the new 70-day default would stretch it.
+INSERT INTO public.vendor_settings (tenant_id, mall_duration_days)
+SELECT p.tenant_id, 40 FROM public.vendor_plan_phases p
+ WHERE p.site_type = 'mall'
+ GROUP BY p.tenant_id HAVING max(p.end_day) <= 40
+ON CONFLICT (tenant_id) DO NOTHING;
 INSERT INTO public.vendor_plan_phases (tenant_id, site_type, phase_key, name, start_day, end_day, weight, sort_order)
 SELECT t.tenant_id, 'mall', d.k, d.n, d.s, d.e, d.w, d.o
   FROM (SELECT DISTINCT tenant_id FROM public.vendor_plan_phases) t

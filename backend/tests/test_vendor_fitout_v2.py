@@ -18,7 +18,7 @@ from fastapi import HTTPException
 
 from app.domain.vendor_schedule import (
     DEFAULT_MALL_DAYS, DEFAULT_MALL_PHASES, DEFAULT_NON_MALL_DAYS, DEFAULT_NON_MALL_PHASES,
-    elapsed_day, phase_delays, validate_phases,
+    elapsed_day, phase_delays, scale_phases, validate_phases,
 )
 from app.routers import auth
 from app.services import vendor_project_service as projects
@@ -30,6 +30,13 @@ SITE = uuid.uuid4()
 SUPERVISOR = {"sub": str(uuid.uuid4()), "name": "Sup", "role": "supervisor"}
 VENDOR_STAFF = {"sub": str(uuid.uuid4()), "name": "Ravi", "vendor_role": "site_supervisor"}
 CLIENT_STAFF = {"sub": str(uuid.uuid4()), "name": "Asha", "vendor_role": "client_staff"}
+
+
+def _params_of(db, needle: str) -> dict:
+    """The bound params of the one statement containing `needle`."""
+    found = [p for q, p in zip(db.executed, db.execute_params) if needle in q]
+    assert len(found) == 1, f"expected one statement with {needle!r}, got {len(found)}"
+    return found[0]
 
 
 # ── Codes and admission ──────────────────────────────────────────────────────
@@ -89,8 +96,26 @@ async def test_signup_with_the_blue_tokai_code_joins_as_client_staff(make_sessio
     code_row = {"vendor_id": VENDOR, "tenant_id": TENANT, "kind": "client", "vendor_status": "active"}
     db = make_session(fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[code_row]), fake_result(mappings_rows=[]))
     await auth.signup_vendor(auth.VendorSignupIn(email="asha@bt.example", workspace_code="BT-ABCDEF0123456789", code="SHR-2222"), db)
-    link = next(p for q, p in zip(db.executed, db.execute_params) if "INSERT INTO vendor_users" in q)
+    link = _params_of(db, "INSERT INTO vendor_users")
     assert link["vrole"] == "client_staff"
+
+
+async def test_a_pending_person_retrying_with_another_teams_code_is_told_so(make_session, fake_result):
+    """Answering "already pending" would leave them waiting on the wrong approver."""
+    waiting = {"id": uuid.uuid4(), "is_active": False, "role": "vendor", "notes": f"pending_vendor:{VENDOR}|vendor_role:site_supervisor"}
+
+    def retry(kind):
+        code_row = {"vendor_id": VENDOR, "tenant_id": TENANT, "kind": kind, "vendor_status": "active"}
+        db = make_session(fake_result(mappings_rows=[{"id": TENANT}]), fake_result(mappings_rows=[code_row]), fake_result(mappings_rows=[waiting]))
+        return db, auth.signup_vendor(auth.VendorSignupIn(email="asha@bt.example", workspace_code="BT-ABCDEF0123456789", code="SHR-2222"), db)
+
+    _, same = retry("staff")
+    assert "already pending" in (await same).message
+    db, other = retry("client")
+    with pytest.raises(HTTPException) as e:
+        await other
+    assert e.value.status_code == 409 and "another team's code" in e.value.detail
+    assert not any(q.lstrip().startswith(("INSERT", "UPDATE")) for q in db.executed)
 
 
 # ── Plans and delays ─────────────────────────────────────────────────────────
@@ -196,7 +221,7 @@ async def test_allocation_takes_site_facts_and_budget_and_moves_the_project_star
     await projects.create_project(db, tenant_id=TENANT, actor=SUPERVISOR, body={
         "vendor_id": VENDOR, "site_id": str(SITE), "site_type": "mall", "brand": "GOT", "start_date": "2026-01-09"})
     assert review.initialization_date == date(2026, 1, 9)            # the system's date moved with it
-    insert = next(p for q, p in zip(db.executed, db.execute_params) if "INSERT INTO vendor_projects" in q)
+    insert = _params_of(db, "INSERT INTO vendor_projects")
     assert (insert["name"], insert["city"], insert["model"], insert["ca"]) == ("Indiranagar", "Bengaluru", "BTC Cafe+", "CA-201")
     assert insert["budget"] == 2500000 and insert["start"] == date(2026, 1, 9) and insert["brand"] == "GOT"
 
@@ -206,7 +231,7 @@ async def test_allocation_defaults_to_the_accepted_start_and_rejects_other_brand
     db = make_session(fake_result(mappings_rows=[_vendor_row()]), fake_result(mappings_rows=[_site_row()]),
                       fake_result(scalar=review), fake_result(all_rows=[]), fake_result(scalar=None))
     await projects.create_project(db, tenant_id=TENANT, actor=SUPERVISOR, body={"vendor_id": VENDOR, "site_id": str(SITE)})
-    insert = next(p for q, p in zip(db.executed, db.execute_params) if "INSERT INTO vendor_projects" in q)
+    insert = _params_of(db, "INSERT INTO vendor_projects")
     assert insert["start"] == date(2026, 1, 5) and insert["budget"] is None
     assert not any("project_initialization_changed" in str(p) for p in db.execute_params)
     with pytest.raises(HTTPException) as e:
@@ -281,3 +306,7 @@ def test_migration_is_idempotent_and_matches_the_new_defaults():
     assert "DROP CONSTRAINT IF EXISTS chk_vendor_codes_kind" in sql
     for p in DEFAULT_MALL_PHASES:
         assert f"('{p.key}', '{p.name}', {p.start_day}, {p.end_day}, {p.weight}," in sql
+    assert "ALTER COLUMN mall_duration_days SET DEFAULT 70" in sql
+    # Only the exact plan the app used to seed (45 days scaled to 40) is replaced.
+    for p in scale_phases(DEFAULT_NON_MALL_PHASES, 45, 40):
+        assert f"{p.key}|{p.name}|{p.start_day}|{p.end_day}|{p.weight}" in sql
