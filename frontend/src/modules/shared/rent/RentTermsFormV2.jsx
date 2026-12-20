@@ -52,11 +52,12 @@ export function NumBox({ t, value, onChange, prefix, suffix, placeholder, readOn
     onChange(s === '' ? null : Number(s));
   };
   return (
-    <div className="rt-field" style={{ flex, display: 'flex', alignItems: 'stretch', height: big ? 46 : 38, border: `1px solid ${t.line}`, borderRadius: big ? 8 : 6, background: readOnly ? t.surface2 : t.bg, overflow: 'hidden', minWidth: 0 }}>
+    <div className={prefix === '₹' ? 'rt-field zm-money-frame' : 'rt-field'} style={{ flex, display: 'flex', alignItems: 'stretch', height: big ? 46 : 38, border: `1px solid ${t.line}`, borderRadius: big ? 8 : 6, background: readOnly ? t.surface2 : t.bg, overflow: 'hidden', minWidth: 0 }}>
       {prefix && <span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: t.fgFaint, fontFamily: t.fontMono, fontSize: 12, background: t.surface2, borderRight: `1px solid ${t.line}` }}>{prefix}</span>}
       {prefix === '₹' ? (
         // Rupee amounts: digits only, so "25L" can't be typed (see MoneyInput).
         <MoneyInput
+          framed
           value={raw} placeholder={placeholder} readOnly={readOnly}
           onChange={handle}
           style={{ flex: 1, border: 'none', outline: 'none', padding: big ? '0 14px' : '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: big ? 15 : 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%', minWidth: 0 }}

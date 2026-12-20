@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MoneyInput, { MONEY_INVALID_MESSAGE, cleanPastedMoney, isMoneyText } from '../MoneyInput.jsx';
+import RentTermsForm from '../../rent/RentTermsForm.jsx';
 
 function Controlled({ initial = '', onValue = () => {} }) {
   const [v, setV] = React.useState(initial);
@@ -21,7 +22,7 @@ function Controlled({ initial = '', onValue = () => {} }) {
 describe('MoneyInput rules', () => {
   it('accepts digits and at most one decimal point with two places', () => {
     for (const ok of ['', '0', '2500000', '125000.5', '99.99', '12.']) expect(isMoneyText(ok)).toBe(true);
-    for (const bad of ['25L', '1.5Cr', '-500', '1e5', '1,000', '2 5', '1.234', '1.2.3', '+5']) expect(isMoneyText(bad)).toBe(false);
+    for (const bad of ['25L', '1.5Cr', '-500', '1e5', '1,000', '2 5', '1.234', '1.2.3', '+5', '.', '.5']) expect(isMoneyText(bad)).toBe(false);
   });
 
   it('cleans separators out of a paste but refuses letters', () => {
@@ -98,5 +99,34 @@ describe('MoneyInput', () => {
     expect(box).toHaveValue('125000');
     await user.type(box, 'L');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('MoneyInput inside the rent forms', () => {
+  // The parent stores a Number; without a raw-text buffer "2500." re-rendered as
+  // "2500" and the next digit landed in the integer part (25005).
+  it('keeps a trailing decimal point while typing 2500.5 in the legacy rent form', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    function Host() {
+      const [v, setV] = React.useState({ rent_type: 'fixed', expected_rent: null });
+      return <RentTermsForm value={v} onChange={(k, val) => { onChange(k, val); setV((p) => ({ ...p, [k]: val })); }} />;
+    }
+    render(<Host />);
+    const box = screen.getByPlaceholderText('120000');
+    await user.type(box, '2500.5');
+    expect(box).toHaveValue('2500.5');
+    expect(onChange).toHaveBeenLastCalledWith('expected_rent', 2500.5);
+  });
+
+  it('refuses a bare decimal point, so a rent never becomes NaN', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<RentTermsForm value={{ rent_type: 'fixed', expected_rent: null }} onChange={onChange} />);
+    const box = screen.getByPlaceholderText('120000');
+    await user.type(box, '.');
+    expect(box).toHaveValue('');
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toBeInTheDocument();
   });
 });

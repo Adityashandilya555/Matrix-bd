@@ -163,7 +163,7 @@ function DeliverableCard({ kind, deliverable, isActive, isExecutive, isSuperviso
       {canUpload && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
           {isBoq ? (
-            <MoneyInput style={input} placeholder="Estimated amount (₹)" value={amount} onChange={(e) => setAmount(e.target.value)}/>
+            <MoneyInput style={input} aria-label="BOQ estimated amount (₹)" placeholder="Estimated amount (₹)" value={amount} onChange={(e) => setAmount(e.target.value)}/>
           ) : (
             <div
               style={{

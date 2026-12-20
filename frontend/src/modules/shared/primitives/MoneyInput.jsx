@@ -22,10 +22,15 @@
 // COMMENT STYLE: line comments only, no JSDoc blocks — see launchRentAdapter.js.
 import React from 'react';
 import ThemedPortal from './ThemedPortal.jsx';
+import './money-input.css';
 
 export const MONEY_INVALID_MESSAGE = 'Numbers only. Type the full amount, e.g. 2500000 (not 25L).';
 const MARK_MS = 3500;
-const VALID = /^\d*(\.\d{0,2})?$/;
+const MARK_H = 52; // room the message needs below the box before it flips above
+const EDGE = 8;
+// At least one digit before an optional point: a bare "." would reach callers
+// that coerce with Number() as NaN, so "0.5" is typed, not ".5".
+const VALID = /^(\d+(\.\d{0,2})?)?$/;
 // Separators people paste that change nothing about the number.
 const NOISE = /[\s,₹]/g;
 
@@ -49,7 +54,7 @@ const spliceAt = (el, insert) => {
 };
 
 const MoneyInput = React.forwardRef(function MoneyInput(
-  { value, onChange, onBlur, onKeyDown, onPaste, style, readOnly, disabled, ...rest },
+  { value, onChange, onBlur, onKeyDown, onPaste, style, readOnly, disabled, framed = false, ...rest },
   ref,
 ) {
   const innerRef = React.useRef(null);
@@ -71,7 +76,15 @@ const MoneyInput = React.forwardRef(function MoneyInput(
     const el = innerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    setMark({ top: r.bottom + 4, left: r.left, width: Math.max(r.width, 220) });
+    // Keep the message on screen: as wide as the box (at least 220px, never
+    // wider than the viewport), nudged in from the right edge, and above the
+    // box when there isn't room below it.
+    const vw = window.innerWidth || document.documentElement.clientWidth || 1024;
+    const vh = window.innerHeight || document.documentElement.clientHeight || 768;
+    const width = Math.min(Math.max(r.width, 220), vw - EDGE * 2);
+    const left = Math.max(EDGE, Math.min(r.left, vw - width - EDGE));
+    const above = r.bottom + 4 + MARK_H > vh && r.top - 4 - MARK_H >= 0;
+    setMark({ top: above ? r.top - 4 : r.bottom + 4, above, left, width });
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setMark(null), MARK_MS);
   };
@@ -158,7 +171,8 @@ const MoneyInput = React.forwardRef(function MoneyInput(
         data-money-invalid={invalid ? 'true' : undefined}
         style={{
           ...style,
-          ...(invalid ? { boxShadow: 'inset 0 0 0 2px var(--zm-danger, #C0392B)', borderRadius: style?.borderRadius ?? 6 } : null),
+          // A `framed` box is marked on its wrapper (money-input.css) instead.
+          ...(invalid && !framed ? { boxShadow: 'inset 0 0 0 2px var(--zm-danger, #B23A33)', borderRadius: style?.borderRadius ?? 6 } : null),
         }}
       />
       {mark && (
@@ -168,8 +182,11 @@ const MoneyInput = React.forwardRef(function MoneyInput(
             role="alert"
             style={{
               position: 'fixed', top: mark.top, left: mark.left, maxWidth: mark.width, zIndex: 2000,
+              transform: mark.above ? 'translateY(-100%)' : undefined,
               display: 'flex', alignItems: 'flex-start', gap: 6, padding: '6px 9px', borderRadius: 6,
-              background: 'var(--zm-danger, #C0392B)', color: '#fff', boxShadow: '0 4px 14px rgba(0,0,0,0.18)',
+              // --zm-accent-on is the theme's on-colour: white on light, near-black
+              // on dark, where --zm-danger turns light salmon.
+              background: 'var(--zm-danger, #B23A33)', color: 'var(--zm-accent-on, #fff)', boxShadow: '0 4px 14px rgba(0,0,0,0.18)',
               fontFamily: 'var(--zm-font-body, system-ui)', fontSize: 11.5, fontWeight: 600, lineHeight: 1.35,
               pointerEvents: 'none',
             }}
