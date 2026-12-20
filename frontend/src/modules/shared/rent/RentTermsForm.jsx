@@ -1,4 +1,5 @@
 import React from 'react';
+import MoneyInput from '../primitives/MoneyInput.jsx';
 import Icon from '../primitives/Icon.jsx';
 
 /**
@@ -76,12 +77,21 @@ function NumField({ t, label, value, onChange, prefix, suffix, placeholder, read
       <Label t={t}>{label}</Label>
       <div className="rt-field" style={{ display: 'flex', alignItems: 'stretch', height: 38, border: `1px solid ${t.line}`, borderRadius: 6, background: readOnly ? t.surface2 : t.bg, overflow: 'hidden' }}>
         {prefix && <span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: t.fgFaint, fontFamily: t.fontMono, fontSize: 12, background: t.surface2, borderRight: `1px solid ${t.line}` }}>{prefix}</span>}
-        <input
-          type="number" min="0" step="any" inputMode="decimal"
-          value={value ?? ''} placeholder={placeholder} readOnly={readOnly} disabled={readOnly}
-          onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-          style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%' }}
-        />
+        {prefix === '₹' ? (
+          // Rupee amounts: digits only, so "25L" can't be typed (see MoneyInput).
+          <MoneyInput
+            value={value ?? ''} placeholder={placeholder} readOnly={readOnly} disabled={readOnly}
+            onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+            style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%' }}
+          />
+        ) : (
+          <input
+            type="number" min="0" step="any" inputMode="decimal"
+            value={value ?? ''} placeholder={placeholder} readOnly={readOnly} disabled={readOnly}
+            onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+            style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%' }}
+          />
+        )}
         {suffix && <span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: t.fgFaint, fontFamily: t.fontMono, fontSize: 12, background: t.surface2, borderLeft: `1px solid ${t.line}` }}>{suffix}</span>}
       </div>
     </div>

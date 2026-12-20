@@ -1,5 +1,6 @@
 // skipcq: JS-0833
 import React from 'react';
+import MoneyInput from '../shared/primitives/MoneyInput.jsx';
 import { useNavigate, useParams } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import ExcellenceDocuments from '../shared/documents/ExcellenceDocuments.jsx';
@@ -568,10 +569,8 @@ export default function FinancialClosureReviewPage() {
 
               {/* Closure actual — editable only in draft/rejected for a worker */}
               {canEditBudget ? (
-                <input
-                  type="number"
-                  min="0"
-                  step="any"
+                <MoneyInput
+                  aria-label={`${item.label} actual amount (₹)`}
                   placeholder="0"
                   value={item.closureAmount}
                   onChange={(e) => handleClosureChange(item.idx, e.target.value)}
