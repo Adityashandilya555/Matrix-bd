@@ -148,9 +148,12 @@ SIDES = ("client", "vendor")
 
 
 def _counted(reports: dict[str, dict]) -> dict:
-    """The day's report that counts, carrying every side's report under 'reports'."""
-    chosen = next(reports[s] for s in SIDES if s in reports)
-    return {**chosen, "reports": reports}
+    """The day's report that counts, carrying every side's report under 'reports'.
+    ``reports`` always holds at least one side (it is built from filed rows)."""
+    for side in SIDES:
+        if side in reports:
+            return {**reports[side], "reports": reports}
+    raise ValueError("a day with no report has nothing to count")
 
 
 async def _updates_for(session: AsyncSession, project_ids: list) -> dict[str, list[dict]]:
@@ -195,6 +198,18 @@ def _side_report(u: dict, phases, dn: int, duration: int) -> dict:
         "actual_pct": round(overall_pct(phases, u["progress"]), 2),
         "planned_pct": round(planned_pct(phases, min(dn, duration)), 2),
     }
+
+
+def _today_for(ctx: "_Ctx", ups: list[dict], audience: str) -> Optional[dict]:
+    """Today's report for the Daily update form: the caller's OWN side's report
+    (portal), or the counted one (admin). None when there isn't one."""
+    counted = ups[-1] if ups and ups[-1]["report_date"] == ctx.today else None
+    if counted is None:
+        return None
+    up = counted["reports"].get(audience) if audience in SIDES else counted
+    if up is None:
+        return None
+    return {**{k: v for k, v in up.items() if k != "reports"}, "id": str(up["id"]), "project_id": str(up["project_id"])}
 
 
 def _sides_today(ctx: "_Ctx", ups: list[dict]) -> list[str]:
@@ -350,12 +365,7 @@ async def _initiation_history(session: AsyncSession, tenant_id, project_id, chec
 async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list[dict], audience: str) -> dict:
     phases, duration, s = _schedule(ctx, p, ups)
     latest = ups[-1]["progress"] if ups else {}
-    counted_today = ups[-1] if ups and ups[-1]["report_date"] == ctx.today else None
-    # The form shows the caller's OWN report for today; the admin sees the counted one.
-    if audience in SIDES:
-        today_up = counted_today["reports"].get(audience) if counted_today else None
-    else:
-        today_up = counted_today
+    today_up = _today_for(ctx, ups, audience)
     delays = _delays(ctx, p, ups, phases, s)
     checklist = await _checklist_for(session, tenant_id, p["id"], audience)
     return {
@@ -378,8 +388,7 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
         "updates_open": p["accepted_at"] is not None and s.day >= 1 and p["status"] == "active",
         "past_cutoff": ctx.past_cutoff,
         "cutoff_local": ctx.settings["update_cutoff_local"].strftime("%H:%M"),
-        "today": ({**{k: v for k, v in today_up.items() if k != "reports"},
-                   "id": str(today_up["id"]), "project_id": str(today_up["project_id"])} if today_up else None),
+        "today": today_up,
         "last_progress": latest,
         "audience": audience,
         # Both sides file their own report; Blue Tokai's counts when both did.
