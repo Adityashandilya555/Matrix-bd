@@ -218,3 +218,8 @@ export async function listMyDelegations() {
 export async function listUsers() {
   return adapter.listUsers();
 }
+
+// Open a short Google Maps link: { url: the full link, or null }.
+export async function expandMapsLink(url) {
+  return adapter.expandMapsLink(url);
+}

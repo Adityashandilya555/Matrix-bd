@@ -12,7 +12,8 @@ import { buildDrawerSite } from './lib/buildDrawerSite.js';
 import { safeHref } from './lib/safeHref.js';
 import Icon from './modules/shared/primitives/Icon.jsx';
 import { filterByScope } from './rbac/scope.js';
-import { extractGoogleMapsCoords, looksLikeMapsUrl } from './lib/googleMaps.js';
+import { isValidPin } from './lib/googleMaps.js';
+import useGooglePin from './hooks/useGooglePin.js';
 import { CANVAS_GRID, canvasBackdrop } from './lib/surfaces.js';
 import { INDIAN_CITIES_DATA } from './constants/indianCities.js';
 import CitySelect from './modules/shared/primitives/CitySelect.jsx';
@@ -398,7 +399,7 @@ function NewPipelineModal({ onClose, onSubmit, dark }) {
   const idMgEscalation = useId();
   const idAreaSqft = useId();
   const [form, setForm] = useState({ name: '', visitDate: '', city: '', model: '', googlePin: '', googleMapsUrl: '', rentType: '', expectedRent: '', expectedEscalation: '', expectedEscalationYears: '', expectedRevshare: '', revshareDinein: '', revshareDelivery: '', areaSqft: '', staggeredEscalation: [{ year: 1, percent: '' }] });
-  const [pinStatus, setPinStatus] = useState(null); // { tone: 'info'|'ok'|'err', msg: string }
+  const pin = useGooglePin(form.googlePin, setForm);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState(null);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -430,46 +431,9 @@ function NewPipelineModal({ onClose, onSubmit, dark }) {
     : form.rentType === 'mg_revshare' ? !!form.expectedRent && !!form.expectedRevshare && (form.expectedEscalation !== '' && form.expectedEscalation != null) && !!form.expectedEscalationYears
     : form.rentType === 'staggered' ? !!form.expectedRent && form.staggeredEscalation.every(e => e.percent !== '' && e.percent != null) && form.staggeredEscalation.length > 0
     : false;
-  const ready = form.name && form.visitDate && form.city && form.model && form.googlePin && form.rentType && rentReady;
+  const ready = form.name && form.visitDate && form.city && form.model && isValidPin(form.googlePin) && form.rentType && rentReady;
 
-  // Resolve a pasted/typed Maps URL into coords, but keep the original URL too.
-  // Both end up persisted: googlePin = "lat, lng", googleMapsUrl = the link.
-  const resolveFromUrl = async (url) => {
-    if (!url) { setPinStatus(null); return; }
-    if (!looksLikeMapsUrl(url)) { setPinStatus(null); return; }
-    setPinStatus({ tone: 'info', msg: 'Resolving Google Maps link…' });
-    const { coords, error } = await extractGoogleMapsCoords(url);
-    if (coords) {
-      setForm(prev => ({ ...prev, googlePin: coords, googleMapsUrl: url }));
-      setPinStatus({ tone: 'ok', msg: `Pin set · ${coords}` });
-    } else {
-      setForm(prev => ({ ...prev, googleMapsUrl: url }));
-      setPinStatus({ tone: 'err', msg: error || 'Could not extract coordinates from that link.' });
-    }
-  };
-  const onPinPaste = (e) => {
-    const pasted = (e.clipboardData || window.clipboardData).getData('text');
-    if (looksLikeMapsUrl(pasted)) {
-      e.preventDefault();
-      resolveFromUrl(pasted);
-    }
-  };
-  const onPinChange = (e) => {
-    const value = e.target.value;
-    if (looksLikeMapsUrl(value)) {
-      // User typed/pasted a URL into the pin field; treat it as a link, not coords.
-      setForm(prev => ({ ...prev, googleMapsUrl: value }));
-    } else {
-      setForm(prev => ({ ...prev, googlePin: value }));
-    }
-  };
-  const onPinBlur = () => {
-    if (form.googleMapsUrl && !form.googlePin) resolveFromUrl(form.googleMapsUrl);
-  };
-  const clearMapsLink = () => {
-    setForm(prev => ({ ...prev, googleMapsUrl: '' }));
-    setPinStatus(null);
-  };
+  const clearMapsLink = () => setForm(prev => ({ ...prev, googleMapsUrl: '' }));
   const handleSubmit = async () => {
     if (!ready || submitting) return;
     setSubmitting(true);
@@ -510,14 +474,14 @@ function NewPipelineModal({ onClose, onSubmit, dark }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label htmlFor={idGooglePin} style={labelBase}>Google pin</label>
-              <input id={idGooglePin} value={form.googlePin || form.googleMapsUrl} onChange={onPinChange} onPaste={onPinPaste} onBlur={onPinBlur} placeholder="Paste Google Maps link or 19.1183, 72.9089" style={{ ...inputBase, fontFamily: 'var(--zm-font-mono)', fontSize: 13 }}/>
-              {pinStatus && (
-                <span style={{
+              <input id={idGooglePin} value={form.googlePin} onChange={(e) => pin.change(e.target.value)} onPaste={pin.paste} onBlur={() => pin.resolve(form.googlePin)} aria-invalid={pin.note?.tone === 'err' || undefined} aria-describedby={pin.note ? `${idGooglePin}-note` : undefined} placeholder="Paste Google Maps link or 19.1183, 72.9089" style={{ ...inputBase, fontFamily: 'var(--zm-font-mono)', fontSize: 13 }}/>
+              {pin.note && (
+                <span id={`${idGooglePin}-note`} role={pin.note.tone === 'err' ? 'alert' : 'status'} style={{
                   fontFamily: 'var(--zm-font-body)', fontSize: 11.5,
-                  color: pinStatus.tone === 'ok' ? 'var(--zm-success)'
-                       : pinStatus.tone === 'err' ? 'var(--zm-danger)'
+                  color: pin.note.tone === 'ok' ? 'var(--zm-success)'
+                       : pin.note.tone === 'err' ? 'var(--zm-danger)'
                        : 'var(--zm-fg-3)',
-                }}>{pinStatus.msg}</span>
+                }}>{pin.note.msg}</span>
               )}
               {form.googleMapsUrl && (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'var(--zm-font-body)', fontSize: 11.5, color: 'var(--zm-fg-3)' }}>

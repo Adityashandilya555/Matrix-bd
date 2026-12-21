@@ -24,6 +24,7 @@ import {
   T, Icon, Button, Card, SectionHeader, EmptyState, ErrorState, Skeleton,
   TABULAR, Drawer, ModalPortal, SegmentedNav, inr,
 } from '../ui/kit.jsx';
+import PinLink from '../../shared/primitives/PinLink.jsx';
 import RentTermsForm, { AC_TOKENS } from '../../shared/rent/RentTermsForm.jsx';
 import RentTermsFormV2 from '../../shared/rent/RentTermsFormV2.jsx';
 import CommercialTermsForm from '../../shared/rent/CommercialTermsForm.jsx';
@@ -564,7 +565,7 @@ function LaunchDetailDrawer({ siteId, onClose, onRefresh }) {
               <Field label="City">{det.city}</Field>
               <Field label="Model">{det.model}</Field>
               <Field label="Visit date">{fmtDate(det.visit_date)}</Field>
-              <Field label="Google pin">{det.google_pin}</Field>
+              <Field label="Google pin"><PinLink pin={det.google_pin}/></Field>
               <Field label="Score">{det.score}</Field>
               <Field label="Est. monthly sales">{inr(det.estimated_monthly_sales)}</Field>
               <Field label="Nearest Starbucks">{num(det.nearest_starbucks)}</Field>

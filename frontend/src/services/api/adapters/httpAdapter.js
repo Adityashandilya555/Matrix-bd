@@ -185,6 +185,7 @@ function detailsToServer(details = {}) {
     model: clean(details.model ?? null),
     spoc_name: clean(details.spoc_name ?? details.spocName ?? null),
     google_pin: clean(details.google_pin ?? details.googlePin ?? null),
+    google_maps_url: clean(details.google_maps_url ?? details.googleMapsUrl ?? null),
     score: clean(details.score ?? null),
     est_sales: clean(details.est_sales ?? details.estSales ?? null),
     nearest_starbucks: clean(details.nearest_starbucks ?? details.nearestStarbucks ?? null),
@@ -410,6 +411,10 @@ export async function patchSiteStatus(id, status, payload = {}) {
     ? { ...payload, details: detailsToServer(payload.details) }
     : payload;
   return siteFromServer(await patch(`/sites/${id}/status`, { status, payload: nextPayload }));
+}
+
+export async function expandMapsLink(url) {
+  return get('/sites/maps-link', { url });
 }
 
 export async function patchSiteDetails(id, details) {

@@ -15,7 +15,6 @@ session behind ``AsyncSession``, and async callers use ``db.run_sync(...)``.
 """
 from __future__ import annotations
 
-import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -24,6 +23,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import models
+from app.domain.google_pin import parse_pin
 
 INTEGRATION = "nso_platform"
 SCHEMA_VERSION = "1"
@@ -43,20 +43,6 @@ WATCHED: dict[type, frozenset[str]] = {
     models.NsoReview: frozenset({"launch_date"}),
     models.SiteDetail: frozenset({"score", "estimated_monthly_sales", "nearest_starbucks_m", "nearest_twc_m"}),
 }
-
-_PIN = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)\s*$")
-
-
-def parse_pin(raw: Optional[str]) -> tuple[Optional[float], Optional[float]]:
-    """``"12.97, 77.64"`` → ``(12.97, 77.64)``; anything else → ``(None, None)``."""
-    match = _PIN.match(raw or "")
-    if not match:
-        return None, None
-    lat, lng = float(match[1]), float(match[2])
-    if not (-90 <= lat <= 90 and -180 <= lng <= 180):
-        return None, None
-    return lat, lng
-
 
 # Finance statuses at which NSO may see the cafe code: from the supervisor's
 # approval (awaiting_admin) on. A business admin's send-back returns the site to

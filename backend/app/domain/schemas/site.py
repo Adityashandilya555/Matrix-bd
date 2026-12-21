@@ -3,49 +3,13 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import List, Literal, Optional
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
+from app.domain.google_pin import clean_location
 from app.domain.state_machine import SiteStatus
 
 # Closed vocabulary mirroring the live DB CHECK constraint on sites.rent_type.
 # Using a Literal here converts a latent IntegrityError 500 into a clean 422
 # before any SQL is issued (issue #166).
 RentType = Literal["fixed", "revshare", "mg_revshare", "staggered"]
-
-
-# Schemes that execute or embed code when rendered as an <a href>. Blocking
-# THESE — not "anything that isn't http(s)" — is the real stored-XSS guard from
-# #87 (the value is shown as a link to other users in SiteDrawer / NsoReviewPage).
-_DANGEROUS_URL_SCHEMES = (
-    "javascript:", "data:", "vbscript:", "file:", "blob:", "about:", "mailto:",
-)
-
-
-def _validate_http_url(v: Optional[str]) -> Optional[str]:
-    """Normalise + scheme-guard a user-pasted Google Maps URL.
-
-    The original #87 guard rejected anything not starting with http(s):// — but
-    users routinely paste a *bare* link (``google.com/maps/…``,
-    ``maps.app.goo.gl/…``) with no scheme, which made every such create fail
-    with a 422. We instead:
-
-      * reject the dangerous schemes that are the actual XSS vector,
-      * pass through real http(s) URLs unchanged,
-      * reject any *other* explicit scheme (ftp:, custom:, …), and
-      * coerce a scheme-less link to https:// so the stored value is always a
-        safe http(s) href — restoring the pre-#87 paste-and-go behaviour.
-    """
-    if v is None:
-        return v
-    v = v.strip()
-    if not v:
-        return None
-    low = v.lower()
-    if low.startswith(_DANGEROUS_URL_SCHEMES):
-        raise ValueError("google_maps_url must be an http(s) URL")
-    if low.startswith(("http://", "https://")):
-        return v
-    if "://" in v:  # some other explicit scheme we don't trust to render
-        raise ValueError("google_maps_url must be an http(s) URL")
-    return "https://" + v
 
 
 # ── Request models ─────────────────────────────────────────────────────────────
@@ -77,13 +41,8 @@ class CreateDraftRequest(BaseModel):
     # Edits to any of these post-create are diff-logged into the activity feed.
     model: Optional[str] = None
     spoc_name: Optional[str] = None
-    google_pin: Optional[str] = None  # extracted "lat, lng" string
+    google_pin: Optional[str] = None  # "lat, lng"; read from the link when one was pasted
     google_maps_url: Optional[str] = None  # original Maps link the user pasted
-
-    @field_validator("google_maps_url")
-    @classmethod
-    def _maps_url_scheme(cls, v: Optional[str]) -> Optional[str]:
-        return _validate_http_url(v)
     expected_rent: Optional[float] = None
     rent_type: Optional[RentType] = None
     # Conditional, depending on rent_type. None for the rest.
@@ -123,6 +82,11 @@ class CreateDraftRequest(BaseModel):
     tenure: Optional[int] = None
 
     @model_validator(mode="after")
+    def _location(self) -> "CreateDraftRequest":
+        self.google_pin, self.google_maps_url = clean_location(self.google_pin, self.google_maps_url)
+        return self
+
+    @model_validator(mode="after")
     def _staggered_requirements(self) -> "CreateDraftRequest":
         """When rent_type is 'staggered', enforce required fields."""
         if self.rent_type == "staggered":
@@ -154,7 +118,8 @@ class SaveDetailsRequest(BaseModel):
     city: Optional[str] = None
     model: Optional[str] = None
     spoc_name: Optional[str] = Field(default=None, validation_alias=AliasChoices("spoc_name", "spocName"))
-    google_pin: Optional[str] = Field(default=None, validation_alias=AliasChoices("google_pin", "googlePin"))
+    google_pin: Optional[str] = Field(default=None, validation_alias=AliasChoices("google_pin", "googlePin"))  # checked in bd_service
+    google_maps_url: Optional[str] = Field(default=None, validation_alias=AliasChoices("google_maps_url", "googleMapsUrl"))
     # Decimal 1-5 rating (see CreateDraftRequest.score). Bounded on input only.
     score: Optional[float] = Field(default=None, ge=1, le=5)
     est_sales: Optional[float] = Field(default=None, validation_alias=AliasChoices("est_sales", "estSales"))
