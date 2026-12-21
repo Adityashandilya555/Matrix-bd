@@ -147,6 +147,16 @@ describe('New pipeline', () => {
     expect(screen.getByRole('link', { name: SHORT })).toHaveAttribute('href', SHORT);
   });
 
+  it('forgets the last link when the next one gives no coordinates', async () => {
+    open();
+    paste(SHORT);
+    expect(await screen.findByRole('link', { name: SHORT })).toBeInTheDocument();
+    expandMapsLink.mockResolvedValue({ url: null });
+    paste('https://maps.app.goo.gl/dead');
+    expect(await screen.findByText(/This link gives no coordinates/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: SHORT })).not.toBeInTheDocument();
+  });
+
   it('keeps every character of a typed link and resolves it on leaving the box', async () => {
     open();
     for (let i = 1; i <= SHORT.length; i += 1) fireEvent.change(pinBox(), { target: { value: SHORT.slice(0, i) } });
