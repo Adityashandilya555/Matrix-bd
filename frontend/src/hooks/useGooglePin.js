@@ -25,7 +25,8 @@ export default function useGooglePin(value, setForm) {
   const change = (text) => {
     resolving.current = null;
     setStatus(null);
-    setForm((prev) => ({ ...prev, googlePin: text }));
+    // The link belongs to the pin it gave, so editing the pin drops it.
+    setForm((prev) => ({ ...prev, googlePin: text, googleMapsUrl: '' }));
   };
 
   const resolve = async (text) => {

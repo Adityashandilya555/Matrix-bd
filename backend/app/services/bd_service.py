@@ -302,6 +302,9 @@ def _apply_incoming_pipeline_fields(site: models.Site, incoming: dict) -> None:
         if v is None or v == "":
             continue
         if k == "google_pin":
+            if v != site.google_maps_pin:
+                # The link belongs to the pin it gave; one sent along is set next.
+                site.google_maps_url = None
             site.google_maps_pin = v
         else:
             setattr(site, k, v)
@@ -432,8 +435,9 @@ async def svc_submit_details(
             _apply_staggered_escalation(site, details, incoming)
             await _upsert_site_details(session, tenant_id=tenant_id, site_id=site.id, details=details)
 
-        # A bad pin saved before pins were checked must be fixed before review.
-        if site.google_maps_pin and parse_pin(site.google_maps_pin) == (None, None):
+        # Checks the saved pin, so one that wasn't sent, or was saved before pins
+        # were checked, can't slip through to review.
+        if parse_pin(site.google_maps_pin) == (None, None):
             raise HTTPException(status_code=422, detail="Google pin must be coordinates like 19.1183, 72.9089.")
 
         site.status = SiteStatus.DETAILS_SUBMITTED.value

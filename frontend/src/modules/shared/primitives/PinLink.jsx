@@ -6,5 +6,5 @@ import { pinHref } from '../../../lib/googleMaps.js';
 export default function PinLink({ pin }) {
   const href = pinHref(pin);
   if (!href) return pin || '—';
-  return <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--zm-accent)' }}>{pin}</a>;
+  return <a href={href} target="_blank" rel="noopener noreferrer" aria-label={`${pin}, opens in Google Maps in a new tab`} style={{ color: 'var(--zm-accent)' }}>{pin}</a>;
 }

@@ -1,6 +1,4 @@
 // skipcq: JS-0833
-import { safeHref } from './safeHref.js';
-
 // Between the two numbers: a comma, then maybe a space (dropped pins use "+").
 const COORD_RE = /(-?\d{1,3}\.\d{4,})(?:,|%2C)(?:\s|\+|%20)*(-?\d{1,3}\.\d{4,})/;
 
@@ -35,11 +33,12 @@ export function isValidPin(s) {
   return Boolean(m) && Math.abs(Number(m[1])) <= 90 && Math.abs(Number(m[2])) <= 180;
 }
 
-// Where a stored pin opens: a link opens itself, anything else is searched in Maps.
+// Where a stored pin opens: a Google link opens itself, anything else is searched
+// in Maps, so text saved before pins were checked can't lead to another site.
 export function pinHref(pin) {
   const text = String(pin ?? '').trim();
   if (!text || text === '—') return null;
-  if (/^https?:\/\//i.test(text)) return safeHref(text);
-  if (looksLikeMapsUrl(text)) return `https://${text}`;
+  if (looksLikeMapsUrl(text)) return /^https?:/i.test(text) ? text : `https://${text}`;
+  if (/^https:\/\/share\.google\/[\w-]+$/i.test(text)) return text;
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`;
 }

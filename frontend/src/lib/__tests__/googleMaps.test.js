@@ -45,7 +45,9 @@ describe('Google pin rules (#504)', () => {
   });
 
   it('links a stored pin: a link opens itself, coordinates open in Maps', () => {
-    expect(pinHref('https://maps.app.googl/abc123')).toBe('https://maps.app.googl/abc123');
+    expect(pinHref('maps.app.goo.gl/abc123')).toBe('https://maps.app.goo.gl/abc123');
+    expect(pinHref('https://share.google/abc123')).toBe('https://share.google/abc123');
+    expect(pinHref('https://evil.example/x')).toMatch(/^https:\/\/www\.google\.com\/maps\/search/);
     expect(pinHref('19.1183, 72.9089')).toContain('query=19.1183%2C%2072.9089');
     expect(pinHref('')).toBeNull();
     expect(pinHref('javascript:alert(1)')).toMatch(/^https:\/\/www\.google\.com\/maps\/search/);

@@ -89,7 +89,8 @@ def _save(site_pin, site_url, **details):
 def test_saving_details_keeps_pin_and_link_together():
     new_link = "https://maps.app.goo.gl/new"
     assert _save("1.5, 2.5", LINK, googlePin=PIN, googleMapsUrl=new_link) == (PIN, new_link)
-    assert _save("1.5, 2.5", LINK, googlePin=PIN) == (PIN, LINK)  # pin fine-tuned by hand
+    assert _save("1.5, 2.5", LINK, googlePin=PIN) == (PIN, None)  # edited by hand: the old link no longer matches
+    assert _save(PIN, LINK, googlePin=PIN) == (PIN, LINK)
     assert _save("1.5, 2.5", LINK, city="Pune") == ("1.5, 2.5", LINK)
 
 
@@ -130,10 +131,11 @@ def test_the_route_is_not_shadowed_by_site_id():
 
 
 @pytest.mark.asyncio
-async def test_a_bad_saved_pin_blocks_review_even_when_the_pin_is_not_sent(monkeypatch, make_session):
+@pytest.mark.parametrize("saved_pin", ["https://maps.app.googl/abc", None])
+async def test_review_needs_a_good_saved_pin_even_when_none_is_sent(monkeypatch, make_session, saved_pin):
     site = SimpleNamespace(
         id="s", status="shortlisted", submitted_by="u", assigned_to=None,
-        google_maps_pin="https://maps.app.googl/abc", details_submitted_at=None,
+        google_maps_pin=saved_pin, details_submitted_at=None,
     )
 
     async def fetch(*_args, **_kwargs):

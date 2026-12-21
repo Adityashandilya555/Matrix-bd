@@ -59,6 +59,7 @@ describe('Add details', () => {
     paste(SHORT);
     await waitFor(() => expect(pinBox()).toHaveValue(PIN));
     expect(expandMapsLink).toHaveBeenCalledWith(SHORT);
+    expect(screen.getByText(/^Pin set/)).toHaveAttribute('role', 'status');
     fireEvent.click(submit());
     expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ googlePin: PIN, googleMapsUrl: SHORT }));
   });
@@ -101,6 +102,15 @@ describe('Add details', () => {
     fireEvent.change(pinBox(), { target: { value: '' } });
     fireEvent.click(saveDraft());
     expect(onSaveDraft).toHaveBeenCalledWith(expect.objectContaining({ googlePin: '', googleMapsUrl: '' }));
+  });
+
+  it('drops the link when the pin is edited by hand, since it no longer gives that pin', async () => {
+    const { onSubmit } = open();
+    paste(SHORT);
+    await waitFor(() => expect(pinBox()).toHaveValue(PIN));
+    fireEvent.change(pinBox(), { target: { value: '19.2, 72.9' } });
+    fireEvent.click(submit());
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ googlePin: '19.2, 72.9', googleMapsUrl: '' }));
   });
 
   it('reads the coordinates of a link an older site has as its pin', async () => {
