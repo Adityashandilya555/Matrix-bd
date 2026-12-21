@@ -34,7 +34,7 @@ export default function useGooglePin(value, setForm) {
     const url = text.trim();
     if (resolving.current === url) return;
     resolving.current = url;
-    setForm((prev) => ({ ...prev, googlePin: url }));
+    setForm((prev) => ({ ...prev, googlePin: url, googleMapsUrl: '' }));
     setStatus({ tone: 'info', msg: 'Resolving Google Maps link…' });
     const { coords, error } = await coordsFromLink(url);
     if (resolving.current !== url) return; // the box was edited meanwhile
