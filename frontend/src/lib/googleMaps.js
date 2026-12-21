@@ -1,3 +1,4 @@
+// skipcq: JS-0833
 import { safeHref } from './safeHref.js';
 
 // Between the two numbers: a comma, then maybe a space (dropped pins use "+").

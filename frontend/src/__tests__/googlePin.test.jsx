@@ -73,7 +73,8 @@ describe('Add details', () => {
   it('refuses a broken link: nothing can be saved or submitted', () => {
     open();
     fireEvent.change(pinBox(), { target: { value: 'https://maps.app.googl/abc123' } });
-    expect(screen.getByText(/paste a full Google Maps link/)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/paste a full Google Maps link/);
+    expect(pinBox()).toHaveAttribute('aria-invalid', 'true');
     expect(submit()).toBeDisabled();
     expect(saveDraft()).toBeDisabled();
   });
@@ -91,6 +92,15 @@ describe('Add details', () => {
     expect(submit()).toBeDisabled();
     fireEvent.click(saveDraft());
     expect(onSaveDraft).toHaveBeenCalledWith(expect.objectContaining({ googlePin: '', name: 'Powai' }));
+  });
+
+  it('drops the link with its pin, so a draft with the pin cleared still saves', async () => {
+    const { onSaveDraft } = open();
+    paste(SHORT);
+    await waitFor(() => expect(pinBox()).toHaveValue(PIN));
+    fireEvent.change(pinBox(), { target: { value: '' } });
+    fireEvent.click(saveDraft());
+    expect(onSaveDraft).toHaveBeenCalledWith(expect.objectContaining({ googlePin: '', googleMapsUrl: '' }));
   });
 
   it('reads the coordinates of a link an older site has as its pin', async () => {

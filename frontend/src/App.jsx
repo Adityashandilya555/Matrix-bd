@@ -474,9 +474,9 @@ function NewPipelineModal({ onClose, onSubmit, dark }) {
           <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: 12 }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label htmlFor={idGooglePin} style={labelBase}>Google pin</label>
-              <input id={idGooglePin} value={form.googlePin} onChange={(e) => pin.change(e.target.value)} onPaste={pin.paste} onBlur={() => pin.resolve(form.googlePin)} placeholder="Paste Google Maps link or 19.1183, 72.9089" style={{ ...inputBase, fontFamily: 'var(--zm-font-mono)', fontSize: 13 }}/>
+              <input id={idGooglePin} value={form.googlePin} onChange={(e) => pin.change(e.target.value)} onPaste={pin.paste} onBlur={() => pin.resolve(form.googlePin)} aria-invalid={pin.note?.tone === 'err' || undefined} aria-describedby={pin.note ? `${idGooglePin}-note` : undefined} placeholder="Paste Google Maps link or 19.1183, 72.9089" style={{ ...inputBase, fontFamily: 'var(--zm-font-mono)', fontSize: 13 }}/>
               {pin.note && (
-                <span style={{
+                <span id={`${idGooglePin}-note`} role={pin.note.tone === 'err' ? 'alert' : 'status'} style={{
                   fontFamily: 'var(--zm-font-body)', fontSize: 11.5,
                   color: pin.note.tone === 'ok' ? 'var(--zm-success)'
                        : pin.note.tone === 'err' ? 'var(--zm-danger)'

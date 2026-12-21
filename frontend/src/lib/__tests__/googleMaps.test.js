@@ -1,3 +1,4 @@
+// skipcq: JS-0833
 // #504: what the pin box accepts. The links match backend/tests/test_google_pin.py.
 import { describe, expect, it } from 'vitest';
 import { isValidPin, looksLikeMapsUrl, pickCoordsFromString, pinHref } from '../googleMaps.js';

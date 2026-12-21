@@ -87,12 +87,12 @@ function TextField({ label, value, onChange, onPaste, onBlur, placeholder, readO
           // Rupee amounts: digits only, so "25L" can't be typed (see MoneyInput).
           <MoneyInput framed id={uid} value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly} style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: 'var(--zm-font-mono)', fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? 'var(--zm-fg-2)' : 'var(--zm-fg)' }}/>
         ) : (
-          <input id={uid} type={type} value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} onPaste={onPaste} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly} min={min} max={max} step={step} inputMode={inputMode} style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: mono ? 'var(--zm-font-mono)' : 'var(--zm-font-body)', fontFeatureSettings: mono ? "'tnum' 1" : 'normal', fontSize: 13.5, color: readOnly ? 'var(--zm-fg-2)' : 'var(--zm-fg)' }}/>
+          <input id={uid} aria-invalid={error ? true : undefined} aria-describedby={error || hint ? `${uid}-note` : undefined} type={type} value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} onPaste={onPaste} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly} min={min} max={max} step={step} inputMode={inputMode} style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: mono ? 'var(--zm-font-mono)' : 'var(--zm-font-body)', fontFeatureSettings: mono ? "'tnum' 1" : 'normal', fontSize: 13.5, color: readOnly ? 'var(--zm-fg-2)' : 'var(--zm-fg)' }}/>
         )}
         {suffix && (<span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-mono)', fontSize: 12, background: 'var(--zm-surface-2)', borderLeft: '1px solid var(--zm-line)' }}>{suffix}</span>)}
       </div>
-      {hint && !error && <span style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: 'var(--zm-fg-3)' }}>{hint}</span>}
-      {error && <span style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: 'var(--zm-danger)' }}>{error}</span>}
+      {hint && !error && <span id={`${uid}-note`} style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: 'var(--zm-fg-3)' }}>{hint}</span>}
+      {error && <span id={`${uid}-note`} role="alert" style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: 'var(--zm-danger)' }}>{error}</span>}
     </div>
   );
 }
@@ -360,7 +360,9 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
     const n = parseFloat(cleaned);
     const scoreVal = isNaN(n) ? '' : String(Math.max(1, Math.min(5, n)));
     // A bad pin saved before pins were checked is left as it is, not sent again.
-    return { ...rest, googlePin: isValidPin(f.googlePin) ? f.googlePin : '', score: scoreVal, totalOpCost };
+    // A link only goes with the pin it gave.
+    const pinOk = isValidPin(f.googlePin);
+    return { ...rest, googlePin: pinOk ? f.googlePin : '', googleMapsUrl: pinOk ? f.googleMapsUrl : '', score: scoreVal, totalOpCost };
   };
   const handleSubmit = () => { if (!filled || savingDraft) return; onSubmit(payloadWithoutSpoc()); };
   // A pin just entered must be right before anything is saved; an old bad one doesn't block a draft.

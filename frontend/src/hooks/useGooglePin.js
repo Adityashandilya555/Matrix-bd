@@ -1,3 +1,4 @@
+// skipcq: JS-0833
 import { useRef, useState } from 'react';
 import { isValidPin, looksLikeMapsUrl, pickCoordsFromString, PIN_ERROR } from '../lib/googleMaps.js';
 import { expandMapsLink } from '../services/api/siteService.js';

@@ -11,6 +11,7 @@ from app.domain.google_pin import clean_location
 from app.domain.schemas.site import CreateDraftRequest
 from app.integrations.maps_links import expand_maps_link
 from app.routers.sites import router as sites_router
+from app.services import bd_service
 from app.services.bd_service import _apply_incoming_pipeline_fields, _normalise_detail_keys, _pipeline_before_incoming
 
 PIN = "19.1183, 72.9089"
@@ -126,3 +127,23 @@ async def test_only_short_link_hosts_are_ever_requested():
 def test_the_route_is_not_shadowed_by_site_id():
     paths = [r.path for r in sites_router.routes if "GET" in r.methods]
     assert paths.index("/sites/maps-link") < paths.index("/sites/{site_id}")
+
+
+@pytest.mark.asyncio
+async def test_a_bad_saved_pin_blocks_review_even_when_the_pin_is_not_sent(monkeypatch, make_session):
+    site = SimpleNamespace(
+        id="s", status="shortlisted", submitted_by="u", assigned_to=None,
+        google_maps_pin="https://maps.app.googl/abc", details_submitted_at=None,
+    )
+
+    async def fetch(*_args, **_kwargs):
+        return site
+
+    monkeypatch.setattr(bd_service, "fetch_site_for_update_or_404", fetch)
+    monkeypatch.setattr(bd_service, "_assert_can_edit_details", lambda *_: None)
+    with pytest.raises(HTTPException) as err:
+        await bd_service.svc_submit_details(
+            make_session(), tenant_id="t", actor={"sub": "u", "name": "n", "role": "executive"}, site_id="s",
+        )
+    assert err.value.status_code == 422
+    assert site.status == "shortlisted"

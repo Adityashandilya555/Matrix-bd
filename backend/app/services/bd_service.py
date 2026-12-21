@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import models
 from app.db.session import transaction
-from app.domain.google_pin import clean_location
+from app.domain.google_pin import clean_location, parse_pin
 from app.domain.schemas.common import OkResponse
 from app.domain.schemas.site import SiteResponse
 from app.domain.state_machine import SiteStatus, assert_transition
@@ -431,6 +431,10 @@ async def svc_submit_details(
             _apply_split_fields(site, details)
             _apply_staggered_escalation(site, details, incoming)
             await _upsert_site_details(session, tenant_id=tenant_id, site_id=site.id, details=details)
+
+        # A bad pin saved before pins were checked must be fixed before review.
+        if site.google_maps_pin and parse_pin(site.google_maps_pin) == (None, None):
+            raise HTTPException(status_code=422, detail="Google pin must be coordinates like 19.1183, 72.9089.")
 
         site.status = SiteStatus.DETAILS_SUBMITTED.value
         site.details_submitted_at = datetime.now(timezone.utc)
