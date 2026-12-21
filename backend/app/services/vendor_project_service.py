@@ -362,6 +362,22 @@ async def _initiation_history(session: AsyncSession, tenant_id, project_id, chec
             for r in rows if audience == "admin" or r["field_name"] in _INITIATION or r["field_name"] in seen]
 
 
+def _phase_rows(phases, ref_day: int, latest: dict, delays: dict[str, int]) -> list[dict]:
+    """Each plan phase with its planned and reported % and its delay."""
+    return [{"phase_key": ph.key, "name": ph.name, "start_day": ph.start_day, "end_day": ph.end_day,
+             "weight": ph.weight, "planned_pct": round(planned_fraction(ph, ref_day) * 100, 2),
+             "actual_pct": float(latest.get(ph.key, 0) or 0), "delay_days": delays.get(ph.key, 0)}
+            for ph in phases]
+
+
+def _curve(phases, duration: int, ups: list[dict]) -> dict:
+    """Planned vs reported overall % by day, from the counted reports."""
+    return {
+        "planned": [[d, round(planned_pct(phases, d), 2)] for d in range(duration + 1)],
+        "actual": [[0, 0]] + [[u["day_no"], round(overall_pct(phases, u["progress"]), 2)] for u in ups if u["day_no"] <= duration],
+    }
+
+
 async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list[dict], audience: str) -> dict:
     phases, duration, s = _schedule(ctx, p, ups)
     latest = ups[-1]["progress"] if ups else {}
@@ -374,17 +390,11 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
         "forecast_date": s.forecast_date, "days_past_target": s.days_past_target,
         "supervisor_name": p["supervisor_name"], "supervisor_phone": p["supervisor_phone"],
         "crew_size": p["crew_size"], "delivery_plan": p["delivery_plan"],
-        "phases": [{"phase_key": ph.key, "name": ph.name, "start_day": ph.start_day, "end_day": ph.end_day,
-                    "weight": ph.weight, "planned_pct": round(planned_fraction(ph, s.ref_day) * 100, 2),
-                    "actual_pct": float(latest.get(ph.key, 0) or 0), "delay_days": delays.get(ph.key, 0)}
-                   for ph in phases],
+        "phases": _phase_rows(phases, s.ref_day, latest, delays),
         "checklist": checklist,
         "initiation_locked": initiation_locked(p),
         "initiation_history": await _initiation_history(session, tenant_id, p["id"], checklist, audience),
-        "curve": {
-            "planned": [[d, round(planned_pct(phases, d), 2)] for d in range(duration + 1)],
-            "actual": [[0, 0]] + [[u["day_no"], round(overall_pct(phases, u["progress"]), 2)] for u in ups if u["day_no"] <= duration],
-        },
+        "curve": _curve(phases, duration, ups),
         "updates_open": p["accepted_at"] is not None and s.day >= 1 and p["status"] == "active",
         "past_cutoff": ctx.past_cutoff,
         "cutoff_local": ctx.settings["update_cutoff_local"].strftime("%H:%M"),
