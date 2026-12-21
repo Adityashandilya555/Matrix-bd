@@ -72,6 +72,9 @@ describe('MoneyInput', () => {
     await user.tab();
     expect(screen.getByRole('alert')).toHaveTextContent(MONEY_SMALL_MESSAGE);
     expect(box).toHaveAttribute('aria-invalid', 'true');
+    await user.click(box); // back in the box: quiet again
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(box).not.toHaveAttribute('aria-invalid');
     await user.clear(box);
     await user.type(box, '240000');
     await user.tab();
@@ -82,6 +85,7 @@ describe('MoneyInput', () => {
   it('marks a small amount saved earlier, but not 0 or a read-only box', () => {
     render(<><MoneyInput aria-label="Old" value={2.4} /><MoneyInput aria-label="None" value={0} /><MoneyInput aria-label="Locked" value={2.4} readOnly /></>);
     expect(screen.getByLabelText('Old')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('Old')).toHaveAccessibleDescription(MONEY_SMALL_MESSAGE);
     expect(screen.getByLabelText('None')).not.toHaveAttribute('aria-invalid');
     expect(screen.getByLabelText('Locked')).not.toHaveAttribute('aria-invalid');
   });

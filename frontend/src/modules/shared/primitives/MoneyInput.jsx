@@ -31,6 +31,7 @@ import './money-input.css';
 export const MONEY_INVALID_MESSAGE = 'Numbers only. Type the full amount, e.g. 2500000 (not 25L).';
 export const MONEY_SMALL_MESSAGE = 'Too small. Type the full amount in rupees, e.g. 240000 (not 2.40).';
 const MIN_RUPEES = 1000;
+const HIDDEN = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
 const MARK_MS = 3500;
 const MARK_H = 52; // room the message needs below the box before it flips above
 const EDGE = 8;
@@ -157,6 +158,7 @@ const MoneyInput = React.forwardRef(function MoneyInput(
 
   const handleFocus = (e) => {
     setFocused(true);
+    clearMark();
     onFocus?.(e);
   };
 
@@ -169,7 +171,8 @@ const MoneyInput = React.forwardRef(function MoneyInput(
   };
 
   // Not while typing: every amount is small until its last digits are in.
-  const invalid = Boolean(mark) || (editable && !focused && isTooSmall(value));
+  const tooSmall = editable && !focused && isTooSmall(value);
+  const invalid = Boolean(mark) || tooSmall;
   return (
     <>
       <input
@@ -187,7 +190,8 @@ const MoneyInput = React.forwardRef(function MoneyInput(
         onFocus={handleFocus}
         onBlur={handleBlur}
         aria-invalid={invalid || rest['aria-invalid'] || undefined}
-        aria-describedby={[rest['aria-describedby'], mark ? msgId : null].filter(Boolean).join(' ') || undefined}
+        aria-describedby={[rest['aria-describedby'], invalid ? msgId : null].filter(Boolean).join(' ') || undefined}
+        title={tooSmall ? MONEY_SMALL_MESSAGE : rest.title}
         data-money-invalid={invalid ? 'true' : undefined}
         style={{
           ...style,
@@ -195,6 +199,8 @@ const MoneyInput = React.forwardRef(function MoneyInput(
           ...(invalid && !framed ? { boxShadow: 'inset 0 0 0 2px var(--zm-danger, #B23A33)', borderRadius: style?.borderRadius ?? 6 } : null),
         }}
       />
+      {/* Once the floating message has gone, the box still says why it is red. */}
+      {tooSmall && !mark && <span id={msgId} style={HIDDEN}>{MONEY_SMALL_MESSAGE}</span>}
       {mark && (
         <ThemedPortal>
           <div

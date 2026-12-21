@@ -440,6 +440,7 @@ async def svc_submit_details(
         # were checked, can't slip through to review.
         if parse_pin(site.google_maps_pin) == (None, None):
             raise HTTPException(status_code=422, detail="Google pin must be coordinates like 19.1183, 72.9089.")
+        await _check_saved_amounts(session, site)
 
         site.status = SiteStatus.DETAILS_SUBMITTED.value
         site.details_submitted_at = datetime.now(timezone.utc)
@@ -854,17 +855,33 @@ _MONEY_LABELS = {
 
 
 def _check_detail_amounts(details: dict) -> None:
-    """Refuse a rupee amount that was typed in lakhs, naming its field."""
+    """Refuse an amount typed in lakhs ("2.40") or not a number ("25L"), naming its field."""
     amounts = [(label, details.get(key)) for key, label in _MONEY_LABELS.items()]
     amounts += [
         ("Minimum guarantee", year.get("mg"))
         for year in details.get("staggered_escalation") or [] if isinstance(year, dict)
     ]
     for label, raw in amounts:
+        if raw in (None, ""):
+            continue
+        amount = _to_float(raw)
+        if amount is None:
+            raise HTTPException(
+                status_code=422, detail=f"{label}: type the full amount in rupees, like 2500000 (not 25L).",
+            )
         try:
-            check_rupees(_to_float(raw) or 0)
+            check_rupees(amount)
         except ValueError as e:
             raise HTTPException(status_code=422, detail=f"{label}: {e}") from e
+
+
+async def _check_saved_amounts(session: AsyncSession, site: models.Site) -> None:
+    """The same check on what is saved, so an old amount left out of a submit can't reach review."""
+    row = (await session.execute(
+        select(models.SiteDetail).where(models.SiteDetail.site_id == site.id)
+    )).scalar_one_or_none()
+    saved = {src: getattr(row, dst, None) for src, dst in _SITE_DETAIL_KEY_MAP.items()}
+    _check_detail_amounts({**saved, "rent": site.expected_rent, "staggered_escalation": site.staggered_escalation})
 
 
 def _normalise_detail_keys(details: dict) -> dict:
