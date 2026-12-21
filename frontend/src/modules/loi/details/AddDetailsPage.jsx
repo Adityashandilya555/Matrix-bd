@@ -76,9 +76,9 @@ function PhotoPicker({ photos, onAdd, onRemove, onRetry, uploadingIds = new Set(
 
 const formatINR = (n) => { if (!Number.isFinite(n)) return '—'; return '₹' + Math.round(n).toLocaleString('en-IN'); };
 
-function TextField({ label, value, onChange, onPaste, onBlur, placeholder, readOnly, mono, required, span = 1, prefix, suffix, type = 'text', min, max, step, inputMode, hint, error, money = false }) {
+function TextField({ label, value, onChange, onPaste, onBlur, placeholder, readOnly, mono, required, span = 1, prefix, suffix, type = 'text', min, max, step, inputMode, hint, warn, error, money = false }) {
   const uid = React.useId();
-  const aria = { 'aria-invalid': error ? true : undefined, 'aria-describedby': error || hint ? `${uid}-note` : undefined };
+  const aria = { 'aria-invalid': error ? true : undefined, 'aria-describedby': error || warn || hint ? `${uid}-note` : undefined };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn: `span ${span}` }}>
       <label htmlFor={uid} style={{ display: 'flex', alignItems: 'baseline', gap: 6, fontFamily: 'var(--zm-font-body)', fontWeight: 600, fontSize: 12, color: 'var(--zm-fg)' }}>{label}{required && <span style={{ color: 'var(--zm-danger)', fontWeight: 700 }}>*</span>}{readOnly && <span style={{ color: 'var(--zm-fg-4)', fontFamily: 'var(--zm-font-mono)', fontSize: 10, marginLeft: 'auto' }}>read-only</span>}</label>
@@ -92,7 +92,7 @@ function TextField({ label, value, onChange, onPaste, onBlur, placeholder, readO
         )}
         {suffix && (<span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-mono)', fontSize: 12, background: 'var(--zm-surface-2)', borderLeft: '1px solid var(--zm-line)' }}>{suffix}</span>)}
       </div>
-      {hint && !error && <span id={`${uid}-note`} role="status" style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: 'var(--zm-fg-3)' }}>{hint}</span>}
+      {(warn || hint) && !error && <span id={`${uid}-note`} role="status" style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: warn ? 'var(--zm-warning)' : 'var(--zm-fg-3)' }}>{warn || hint}</span>}
       {error && <span id={`${uid}-note`} role="alert" style={{ fontFamily: 'var(--zm-font-body)', fontSize: 11, color: 'var(--zm-danger)' }}>{error}</span>}
     </div>
   );
@@ -318,6 +318,9 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
   };
   const rentNum = parseFloat(f.rent) || 0; const camNum = parseFloat(f.cam) || 0;
   const totalOpCost = (rentNum + camNum) * 1.18;
+  // Warnings only: unusual, but possible.
+  const salesWarn = Number(f.estSales) > 0 && Number(f.estSales) < rentNum ? 'Less than the rent. Is a zero missing?' : undefined;
+  const depositWarn = rentNum > 0 && Number(f.deposit) > rentNum * 12 ? 'More than 12 months of rent. Is there an extra zero?' : undefined;
   const REQUIRED = ['model','googlePin','score','estSales','nearestStarbucks','nearestTWC','carpet','cam','rentType','cadex','deposit','brokerage'];
   const errors = {};
   REQUIRED.forEach(k => { if (!f[k] && f[k] !== 0) errors[k] = 'Required'; });
@@ -389,7 +392,7 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
             <FormSection n="1·3" title="Identity"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}><TextField label="Name" value={f.name} onChange={upd('name')} required hint="Editable from draft"/><TextField label="Visit date" value={f.visitDate} mono readOnly hint="Locked from pipeline"/><TextField label="City" value={f.city} readOnly hint="Locked from pipeline"/></div></FormSection>
             <FormSection n="4·5" title="Model · Google pin"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}><SelectField label="Model" value={f.model} onChange={upd('model')} required options={MODELS}/><TextField label="Google pin" value={f.googlePin} onChange={pin.change} onPaste={pin.paste} onBlur={() => pin.resolve(f.googlePin)} required mono placeholder="Paste Google Maps link or 19.1183, 72.9089" hint={pin.note?.msg} error={pin.note?.tone === 'err' ? pin.note.msg : undefined}/></div></FormSection>
             <FormSection n="7" title="Storefront photos"><PhotoPicker photos={f.photos} onAdd={handlePhotoAdd} onRetry={handlePhotoRetry} onRemove={(id) => setF(prev => ({ ...prev, photos: prev.photos.filter(x => x.id !== id) }))} uploadingIds={uploadingPhotoIds}/></FormSection>
-            <FormSection n="8·11" title="Score + adjacency sales"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}><TextField label="Score" value={f.score} onChange={updScore} onBlur={handleScoreBlur} required type="number" min="1" max="5" step="0.1" inputMode="decimal" hint="1–5 footfall + visibility · decimals allowed" error={f.score !== '' && (isNaN(parseFloat(f.score)) || parseFloat(f.score) > 5 || parseFloat(f.score) < 1) ? '1–5 only' : undefined}/><TextField label="Estimated sales" value={f.estSales} onChange={upd('estSales')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 1250000" hint="Full rupees · no commas"/><TextField label="Nearest Starbucks sales" value={f.nearestStarbucks} onChange={upd('nearestStarbucks')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 900000" hint="Full rupees"/><TextField label="Nearest TWC sales" value={f.nearestTWC} onChange={upd('nearestTWC')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 700000" hint="Third-Wave Coffee · full rupees"/></div></FormSection>
+            <FormSection n="8·11" title="Score + adjacency sales"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}><TextField label="Score" value={f.score} onChange={updScore} onBlur={handleScoreBlur} required type="number" min="1" max="5" step="0.1" inputMode="decimal" hint="1–5 footfall + visibility · decimals allowed" error={f.score !== '' && (isNaN(parseFloat(f.score)) || parseFloat(f.score) > 5 || parseFloat(f.score) < 1) ? '1–5 only' : undefined}/><TextField label="Estimated sales" value={f.estSales} onChange={upd('estSales')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 1250000" warn={salesWarn} hint="Full rupees · no commas"/><TextField label="Nearest Starbucks sales" value={f.nearestStarbucks} onChange={upd('nearestStarbucks')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 900000" hint="Full rupees"/><TextField label="Nearest TWC sales" value={f.nearestTWC} onChange={upd('nearestTWC')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 700000" hint="Third-Wave Coffee · full rupees"/></div></FormSection>
             <FormSection n="12·14" title="Carpet · CAM · rent">
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}><TextField label="Carpet area" value={f.carpet} onChange={upd('carpet')} required mono suffix="sqft" placeholder="e.g. 850" hint="Same as covered / built-up area"/><TextField label="CAM" value={f.cam} onChange={upd('cam')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 25000" hint="Full rupees · no commas"/><div/></div>
               <div style={{ background: 'var(--zm-surface)', border: '1px solid var(--zm-line)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -443,7 +446,7 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
                 <span style={{ fontFamily: 'var(--zm-font-mono)', fontFeatureSettings: "'tnum' 1", fontSize: 22, fontWeight: 600, color: 'var(--zm-fg)' }}>{formatINR(totalOpCost)}<span style={{ fontSize: 12, color: 'var(--zm-fg-3)', marginLeft: 4 }}>/mo</span></span>
               </div>
             </FormSection>
-            <FormSection n="13·15" title="Capex · deposit · brokerage"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}><TextField label="Capex" value={f.cadex} onChange={upd('cadex')} required mono money prefix="₹" placeholder="e.g. 4500000" hint="Fit-out budget · full rupees"/><TextField label="Security deposit" value={f.deposit} onChange={upd('deposit')} required mono money prefix="₹" placeholder="e.g. 1080000" hint="Full rupees · no commas"/><TextField label="Brokerage" value={f.brokerage} onChange={upd('brokerage')} required mono money prefix="₹" placeholder="e.g. 360000" hint="Full rupees · no commas"/></div></FormSection>
+            <FormSection n="13·15" title="Capex · deposit · brokerage"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}><TextField label="Capex" value={f.cadex} onChange={upd('cadex')} required mono money prefix="₹" placeholder="e.g. 4500000" hint="Fit-out budget · full rupees"/><TextField label="Security deposit" value={f.deposit} onChange={upd('deposit')} required mono money prefix="₹" placeholder="e.g. 1080000" warn={depositWarn} hint="Full rupees · no commas"/><TextField label="Brokerage" value={f.brokerage} onChange={upd('brokerage')} required mono money prefix="₹" placeholder="e.g. 360000" hint="Full rupees · no commas"/></div></FormSection>
             <FormSection n="opt" title="Lock-in + tenure · optional"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}><TextField label="Lock-in period" value={f.lockin} onChange={upd('lockin')} mono suffix="months" hint="Optional"/><TextField label="Tenure" value={f.tenure} onChange={upd('tenure')} mono suffix="months" hint="Optional"/><div/></div></FormSection>
           </div>
         </div>

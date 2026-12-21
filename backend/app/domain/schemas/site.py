@@ -4,6 +4,7 @@ from datetime import date, datetime
 from typing import List, Literal, Optional
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from app.domain.google_pin import clean_location
+from app.domain.money import Rupees
 from app.domain.state_machine import SiteStatus
 
 # Closed vocabulary mirroring the live DB CHECK constraint on sites.rent_type.
@@ -27,7 +28,7 @@ class StaggeredEscalationItem(BaseModel):
     # ge=0 (was gt=0) to match the DB CHECK, which has always allowed percent 0.
     percent: float = Field(..., ge=0, le=100, description="Percentage increase for that year")
     # Optional per-year extras — default None keeps old payloads valid.
-    mg: Optional[float] = Field(default=None, ge=0, description="Per-year minimum guarantee (rupees)")
+    mg: Optional[Rupees] = Field(default=None, ge=0, description="Per-year minimum guarantee (rupees)")
     dine_in_pct: Optional[float] = Field(default=None, ge=0, le=100, description="Per-year dine-in revenue share %")
     delivery_pct: Optional[float] = Field(default=None, ge=0, le=100, description="Per-year delivery revenue share %")
 
@@ -43,7 +44,7 @@ class CreateDraftRequest(BaseModel):
     spoc_name: Optional[str] = None
     google_pin: Optional[str] = None  # "lat, lng"; read from the link when one was pasted
     google_maps_url: Optional[str] = None  # original Maps link the user pasted
-    expected_rent: Optional[float] = None
+    expected_rent: Optional[Rupees] = None
     rent_type: Optional[RentType] = None
     # Conditional, depending on rent_type. None for the rest.
     expected_escalation_pct: Optional[float] = Field(default=None, ge=0, le=100)
@@ -66,18 +67,18 @@ class CreateDraftRequest(BaseModel):
     # Site score is a decimal 1-5 rating. Bounded on input; output remains unconstrained
     # so legacy rows (e.g. 0-100) do not cause validation errors.
     score: Optional[float] = Field(default=None, ge=1, le=5)
-    est_sales: Optional[float] = None
-    nearest_starbucks: Optional[float] = None
-    nearest_twc: Optional[float] = None
+    est_sales: Optional[Rupees] = None
+    nearest_starbucks: Optional[Rupees] = None
+    nearest_twc: Optional[Rupees] = None
     carpet: Optional[float] = None
-    cam: Optional[float] = None
-    rent: Optional[float] = None
+    cam: Optional[Rupees] = None
+    rent: Optional[Rupees] = None
     total_op_cost: Optional[float] = None
     revshare: Optional[float] = None
     rent_free_days: Optional[int] = None
-    cadex: Optional[float] = None
-    deposit: Optional[float] = None
-    brokerage: Optional[float] = None
+    cadex: Optional[Rupees] = None
+    deposit: Optional[Rupees] = None
+    brokerage: Optional[Rupees] = None
     lockin: Optional[int] = None
     tenure: Optional[int] = None
 

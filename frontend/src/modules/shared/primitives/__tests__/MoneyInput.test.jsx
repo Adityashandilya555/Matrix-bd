@@ -5,7 +5,7 @@ import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import MoneyInput, { MONEY_INVALID_MESSAGE, cleanPastedMoney, isMoneyText } from '../MoneyInput.jsx';
+import MoneyInput, { MONEY_INVALID_MESSAGE, MONEY_SMALL_MESSAGE, cleanPastedMoney, isMoneyText } from '../MoneyInput.jsx';
 import RentTermsForm from '../../rent/RentTermsForm.jsx';
 
 function Controlled({ initial = '', onValue = () => {} }) {
@@ -57,9 +57,33 @@ describe('MoneyInput', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     await user.type(box, 'L');
     expect(screen.getByRole('alert')).toBeInTheDocument();
+    await user.type(box, '00');
     await user.tab();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(box).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('marks an amount typed in lakhs on leaving the box, and stays quiet while typing', async () => {
+    const user = userEvent.setup();
+    render(<Controlled />);
+    const box = screen.getByLabelText('Amount');
+    await user.type(box, '2.40');
+    expect(box).not.toHaveAttribute('aria-invalid');
+    await user.tab();
+    expect(screen.getByRole('alert')).toHaveTextContent(MONEY_SMALL_MESSAGE);
+    expect(box).toHaveAttribute('aria-invalid', 'true');
+    await user.clear(box);
+    await user.type(box, '240000');
+    await user.tab();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(box).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('marks a small amount saved earlier, but not 0 or a read-only box', () => {
+    render(<><MoneyInput aria-label="Old" value={2.4} /><MoneyInput aria-label="None" value={0} /><MoneyInput aria-label="Locked" value={2.4} readOnly /></>);
+    expect(screen.getByLabelText('Old')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByLabelText('None')).not.toHaveAttribute('aria-invalid');
+    expect(screen.getByLabelText('Locked')).not.toHaveAttribute('aria-invalid');
   });
 
   it('refuses a minus sign, a comma, "e" and a second decimal point', async () => {

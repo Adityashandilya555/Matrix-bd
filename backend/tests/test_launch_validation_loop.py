@@ -570,7 +570,7 @@ def test_an_unchanged_snapshot_is_a_no_op_for_every_role():
 
 def test_the_snapshot_path_still_blocks_a_disallowed_change():
     # Gating on the diff must not become "anything goes".
-    for field, value in (("brokerage", 999.0), ("expected_rent", 1.0), ("capex", 5.0)):
+    for field, value in (("brokerage", 99900.0), ("expected_rent", 100000.0), ("capex", 500000.0)):
         with pytest.raises(HTTPException) as e:
             _snapshot_save("executive", "under_exec_review", {field: value})
         assert e.value.status_code == 422
@@ -591,8 +591,8 @@ def test_compute_staging_changes_does_not_mutate_the_row():
     # untouched — otherwise a rejected edit would already have been written.
     site = _site()
     row = _appr(site, status="under_exec_review", **_STORED)
-    body = LaunchRentFieldsRequest(**{**_STORED, "brokerage": 999.0})
+    body = LaunchRentFieldsRequest(**{**_STORED, "brokerage": 99900.0})
     changes, values = L._compute_staging_changes(row, body)
     assert [c["field"] for c in changes] == ["brokerage"]
-    assert values == {"brokerage": 999.0}
+    assert values == {"brokerage": 99900.0}
     assert row.brokerage == 120950.0        # unchanged

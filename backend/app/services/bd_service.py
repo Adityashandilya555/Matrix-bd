@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import models
 from app.db.session import transaction
 from app.domain.google_pin import clean_location, parse_pin
+from app.domain.money import check_rupees
 from app.domain.schemas.common import OkResponse
 from app.domain.schemas.site import SiteResponse
 from app.domain.state_machine import SiteStatus, assert_transition
@@ -840,6 +841,32 @@ _DETAIL_ALIASES = {
 }
 
 
+_MONEY_LABELS = {
+    "est_sales": "Estimated sales",
+    "nearest_starbucks": "Nearest Starbucks sales",
+    "nearest_twc": "Nearest TWC sales",
+    "cam": "CAM",
+    "rent": "Rent",
+    "cadex": "Capex",
+    "deposit": "Security deposit",
+    "brokerage": "Brokerage",
+}
+
+
+def _check_detail_amounts(details: dict) -> None:
+    """Refuse a rupee amount that was typed in lakhs, naming its field."""
+    amounts = [(label, details.get(key)) for key, label in _MONEY_LABELS.items()]
+    amounts += [
+        ("Minimum guarantee", year.get("mg"))
+        for year in details.get("staggered_escalation") or [] if isinstance(year, dict)
+    ]
+    for label, raw in amounts:
+        try:
+            check_rupees(_to_float(raw) or 0)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=f"{label}: {e}") from e
+
+
 def _normalise_detail_keys(details: dict) -> dict:
     """Accept frontend camelCase and API snake_case detail payloads.
 
@@ -864,6 +891,7 @@ def _normalise_detail_keys(details: dict) -> dict:
             )
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+    _check_detail_amounts(normalised)
     return normalised
 
 

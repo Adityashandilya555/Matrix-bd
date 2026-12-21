@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from app.core.deps import DbDep, TenantId
 from app.core.uploads import read_upload_capped
+from app.domain.money import Rupees
 from app.domain.schemas.audit import AuditListResponse
 from app.domain.schemas.common import (
     OkResponse,
@@ -460,7 +461,7 @@ async def upload_site_photo(
 class _FinanceDraftBody(BaseModel):
     kyc_verified:   Optional[bool] = None
     ca_code:        Optional[str] = Field(None, max_length=50, pattern=r"^[A-Z0-9\-]*$")
-    finance_amount: Optional[float] = None
+    finance_amount: Optional[Rupees] = None
 
 
 @router.patch(
