@@ -129,7 +129,15 @@ export function FitoutDetail({ projectId, canEdit = false, onPo, onAllocate }) {
             <tr key={u.reportDate}><td>{fmtDate(u.reportDate)}<div className="vp-small vp-muted">Day {u.dayNo} · {fmtDateTime(u.submittedAt)}{u.submittedLate ? ' · late' : ''}</div></td>
               <td className="vp-num"><b>{Math.round(u.actualPct)}%</b></td>
               <td>{u.manpower}{u.ppeOk ? '' : ' · PPE lapse'}{u.supervisorOnSite ? '' : ' · no supervisor'}</td>
-              <td>{u.note}{u.hindranceText && <div className="vp-small" style={{ color: 'var(--vp-warn)' }}>Blocker: {u.hindranceText}</div>}</td></tr>
+              <td>{u.note}{u.hindranceText && <div className="vp-small" style={{ color: 'var(--vp-warn)' }}>Blocker: {u.hindranceText}</div>}
+                {/* Both sides file; the row shows the report that counts, and each side's below. */}
+                {(u.reports || []).length > 0 && (
+                  <div className="vp-small vp-muted" style={{ marginTop: 4 }}>
+                    {u.reports.map((r) => (
+                      <div key={r.side}>{r.side === 'client' ? 'Blue Tokai site team' : (p.vendorName || 'Vendor')}{r.side === u.countedSide && u.reports.length > 1 ? ' (counts)' : ''}: {Math.round(r.actualPct)}% · {r.note}</div>
+                    ))}
+                  </div>
+                )}</td></tr>
           ))}</tbody></table></div>
       ) : <p className="vp-muted">No daily updates yet.</p>)}
     </div>

@@ -259,9 +259,9 @@ def test_audience():
     assert projects.audience_for({"vendor_role": "owner"}) == "vendor"
 
 
+# Both sides file their own daily report now (see the _pg tests), so
+# submit_today is no longer refused for the vendor team.
 @pytest.mark.parametrize("call,actor", [
-    (lambda db, a: projects.submit_today(db, tenant_id=TENANT, actor=a, project_id=str(uuid.uuid4()), body={}), VENDOR_STAFF),
-    (lambda db, a: projects.submit_today(db, tenant_id=TENANT, actor=a, project_id=str(uuid.uuid4()), body={}), {"vendor_role": "owner", "sub": "o"}),
     (lambda db, a: projects.accept_po(db, tenant_id=TENANT, actor=a, project_id=str(uuid.uuid4())), CLIENT_STAFF),
 ])
 async def test_portal_permissions(make_session, call, actor):
@@ -274,12 +274,16 @@ async def test_portal_permissions(make_session, call, actor):
 
 def test_home_alerts_by_audience():
     p = {"id": "p1", "ca_code": "CA-201", "name": "Indiranagar", "schedule_status": "late", "status": "active",
-         "day": 18, "updated_today": False, "missed": 2,
+         "day": 18, "updated_today": False, "missed": 2, "sides_today": [],
          "delayed_phases": [{"phase_key": "civ", "name": "Civil & MEP first fix", "days": 2}]}
     client = projects._home_alerts(p, audience="client", past_cutoff=True, cutoff="19:00")
     vendor = projects._home_alerts(p, audience="vendor", past_cutoff=True, cutoff="19:00")
+    # Each side is asked for its own report until it has filed one.
     assert {a["kind"] for a in client} == {"delay", "update"} and any(a["action"] == "Update now" for a in client)
-    assert {a["kind"] for a in vendor} == {"delay", "update"} and not any(a["action"] == "Update now" for a in vendor)
+    assert {a["kind"] for a in vendor} == {"delay", "update"} and any(a["action"] == "Update now" for a in vendor)
+    vendor_filed = {**p, "sides_today": ["vendor"]}
+    assert {a["kind"] for a in projects._home_alerts(vendor_filed, audience="vendor", past_cutoff=True, cutoff="19:00")} == {"delay"}
+    assert {a["kind"] for a in projects._home_alerts(vendor_filed, audience="client", past_cutoff=True, cutoff="19:00")} == {"delay", "update"}
     po = {**p, "schedule_status": "po"}
     assert [a["kind"] for a in projects._home_alerts(po, audience="vendor", past_cutoff=False, cutoff="19:00")] == ["po"]
     assert projects._home_alerts(po, audience="client", past_cutoff=False, cutoff="19:00") == []

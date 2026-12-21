@@ -74,7 +74,7 @@ export default function VendorHome() {
       </div>
       <div className="vp-grid vp-g4">
         <Kpi value={kpis.activeSites ?? 0} label="Active sites" />
-        <Kpi value={kpis.updatesDue ?? 0} label={isClient ? 'Updates due today' : 'Sites missing an update'} />
+        <Kpi value={kpis.updatesDue ?? 0} label="Updates due today" />
         <Kpi value={kpis.posToAccept ?? 0} label="Sites to accept" />
         <Kpi value={kpis.lateSites ?? 0} label="Sites running late" />
       </div>

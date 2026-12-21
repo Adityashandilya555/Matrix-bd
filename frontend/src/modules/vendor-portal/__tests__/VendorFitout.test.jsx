@@ -3,7 +3,7 @@
 // checklist items, and how late sites are flagged and filtered.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const getVendorProject = vi.fn();
@@ -23,7 +23,7 @@ const PROJECT = (audience) => ({
   id: 'p1', caCode: null, name: 'Indiranagar 12th Main', city: 'Bengaluru', brand: 'BTC', model: 'Kiosk',
   siteType: 'mall', duration: 70, status: 'active', scheduleStatus: 'late', day: 12, actualPct: 10, plannedPct: 20,
   slipDays: 3, budget: 4200000, poDate: '2026-12-01', startDate: '2026-12-02', targetDate: '2027-02-10',
-  acceptedAt: '2026-12-01T10:00:00Z', updatesOpen: true, audience, canSubmitUpdate: audience === 'client',
+  acceptedAt: '2026-12-01T10:00:00Z', updatesOpen: true, audience, canSubmitUpdate: true, vendorName: 'SM Infra',
   attention: true, flags: ['phase_delayed'], delayedPhases: [{ key: 'mob', name: 'Mobilisation', days: 8 }],
   phases: [{ phaseKey: 'mob', name: 'Mobilisation', startDay: 1, endDay: 4, weight: 5, plannedPct: 100, actualPct: 50, delayDays: 8 }],
   checklist: audience === 'client'
@@ -55,12 +55,31 @@ describe('VendorSite by audience', () => {
     expect(screen.queryByText('PO number')).toBeNull();
   });
 
-  it('lets the vendor team read the log but not file the daily update', async () => {
+  it('lets the vendor team file its own daily update', async () => {
     getVendorProject.mockResolvedValue(PROJECT('vendor'));
     renderSite('?tab=update');
-    expect(await screen.findByText(/client's site team files the daily update/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Submit daily update/ })).toBeNull();
+    expect(await screen.findByRole('button', { name: /Submit daily update/ })).toBeInTheDocument();
+    expect(screen.getByText(/\(SM Infra\)/)).toBeInTheDocument();
     expect(await screen.findByText('Update log')).toBeInTheDocument();
+  });
+
+  it('shows both sides\' reports for a day and marks the one that counts', async () => {
+    getVendorProject.mockResolvedValue(PROJECT('vendor'));
+    const report = (side, pct, note) => ({
+      side, actualPct: pct, plannedPct: 20, note, manpower: 10, supervisorOnSite: true, ppeOk: true,
+      submittedAt: '2026-12-13T11:00:00Z', submittedLate: false, submittedByName: side === 'client' ? 'Asha' : 'Ravi',
+    });
+    listVendorUpdates.mockResolvedValue({
+      submittedDays: 1, expectedDays: 11,
+      entries: [{ reportDate: '2026-12-13', dayNo: 12, missed: false, countedSide: 'client', actualPct: 40,
+        reports: [report('client', 40, 'Site team: flooring half done'), report('vendor', 80, 'Vendor: flooring nearly done')] }],
+    });
+    renderSite('?tab=update');
+    expect(await screen.findByText('Site team: flooring half done')).toBeInTheDocument();
+    expect(screen.getByText('Vendor: flooring nearly done')).toBeInTheDocument();
+    expect(screen.getByText('Blue Tokai site team')).toBeInTheDocument();
+    expect(screen.getAllByText('SM Infra').length).toBeGreaterThan(0);
+    expect(screen.getByText('Counts')).toBeInTheDocument();
   });
 
   it('lets Blue Tokai staff file the daily update', async () => {
@@ -83,7 +102,8 @@ describe('VendorSite by audience', () => {
     expect(screen.queryByRole('button', { name: 'Accept site' })).toBeNull();
     fireEvent.click(brand);
     fireEvent.click(screen.getByRole('button', { name: 'Save checklist' }));
-    expect(saveVendorInitiation).toHaveBeenCalledWith('p1', { checks: { b1: true } });
+    // The save runs after a state update; wait for it rather than racing it (flaked in CI).
+    await waitFor(() => expect(saveVendorInitiation).toHaveBeenCalledWith('p1', { checks: { b1: true } }));
   });
 });
 

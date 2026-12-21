@@ -1259,11 +1259,13 @@ CREATE TABLE IF NOT EXISTS public.vendor_daily_updates (
     submitted_at        timestamp with time zone NOT NULL DEFAULT now(),
     submitted_by        uuid,
     submitted_late      boolean NOT NULL DEFAULT false,
+    side                text NOT NULL DEFAULT 'client',   -- who filed it: 'client' (Blue Tokai) | 'vendor' (20261221)
     CONSTRAINT vendor_daily_updates_pkey PRIMARY KEY (id),
     CONSTRAINT vendor_daily_updates_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
     CONSTRAINT vendor_daily_updates_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
     CONSTRAINT vendor_daily_updates_submitted_by_fkey FOREIGN KEY (submitted_by) REFERENCES public.users(id) ON DELETE SET NULL,
-    CONSTRAINT uq_vendor_daily_updates_day UNIQUE (project_id, report_date),
+    CONSTRAINT uq_vendor_daily_updates_day_side UNIQUE (project_id, report_date, side),
+    CONSTRAINT chk_vendor_daily_updates_side CHECK (side IN ('client', 'vendor')),
     CONSTRAINT chk_vendor_daily_updates_manpower CHECK (manpower >= 0)
 );
 

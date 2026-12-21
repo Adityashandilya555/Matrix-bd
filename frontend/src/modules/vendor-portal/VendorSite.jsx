@@ -7,8 +7,10 @@
 // delivery plan and ticks vendor items. Once every detail is in, they show as
 // values and only the client's (Blue Tokai) staff change them; each change is
 // listed under the tab for both sides. Blue Tokai staff also tick their own
-// items and file the daily update. Each side only receives the checklist items
-// the business admin made visible to it.
+// items. Both sides file their own daily report; the log shows both for each
+// day, and Blue Tokai's is the one that counts for progress (the vendor's on a
+// day Blue Tokai didn't file). Each side only receives the checklist items the
+// business admin made visible to it.
 import React from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -158,6 +160,23 @@ function Initiation({ p, onSaved }) {
   );
 }
 
+export const sideLabel = (side, vendorName) => (side === 'client' ? 'Blue Tokai site team' : (vendorName || 'Vendor team'));
+
+// One side's report for a day, in the log.
+function SideReport({ r, vendorName, counts }) {
+  return (
+    <div className="vp-side-report">
+      <div className="vp-row vp-between">
+        <span className="vp-small"><b>{sideLabel(r.side, vendorName)}</b>{counts && <span className="vp-pill ok" style={{ marginLeft: 8 }}>Counts</span>}</span>
+        <span className="vp-num vp-small"><b>{Math.round(r.actualPct)}%</b> <span className="vp-muted">plan {Math.round(r.plannedPct)}%</span></span>
+      </div>
+      <div>{r.note}</div>
+      <div className="vp-small vp-muted">{r.manpower} on site{r.supervisorOnSite ? '' : ' · no supervisor'}{r.ppeOk ? '' : ' · PPE lapse'}{r.material ? ` · Material: ${r.material}` : ''} · {r.submittedByName ? `${r.submittedByName}, ` : ''}{fmtDateTime(r.submittedAt)}{r.submittedLate ? ' (after cutoff)' : ''}</div>
+      {r.hindranceText && <div className="vp-small" style={{ color: 'var(--vp-warn)' }}>Blocker: {r.hindranceText}</div>}
+    </div>
+  );
+}
+
 function DailyUpdate({ p, onSaved }) {
   const today = p.today || null;
   const base = today?.progress || p.lastProgress || {};
@@ -192,15 +211,15 @@ function DailyUpdate({ p, onSaved }) {
   return (
     <>
       {!p.canSubmitUpdate && (
-        <div className="vp-note">{p.audience === 'client' ? 'Daily updates are not open for this site.' : "The client's site team files the daily update. You can follow it in the log below."}</div>
+        <div className="vp-note">Daily updates are not open for this site.</div>
       )}
       {p.canSubmitUpdate && (p.updatesOpen ? (
         <form className="vp-card" onSubmit={submit}>
-          <div className="vp-row vp-between"><h3>Today · Day {p.day}</h3>
+          <div className="vp-row vp-between"><h3>Your report · Day {p.day} <span className="vp-small vp-muted" style={{ fontWeight: 500 }}>({sideLabel(p.audience, p.vendorName)})</span></h3>
             {today ? <span className="vp-pill ok">Submitted {fmtDateTime(today.submittedAt)}</span>
               : <span className={`vp-pill ${p.pastCutoff ? 'bad' : 'warn'}`}>{p.pastCutoff ? 'Overdue' : `Due by ${p.cutoffLocal}`}</span>}
           </div>
-          <p className="vp-small vp-muted">Move each activity to its cumulative % complete as of today.</p>
+          <p className="vp-small vp-muted">Move each activity to its cumulative % complete as of today. Both sides file their own report and both show in the log below; Blue Tokai&apos;s report counts for progress, and the vendor&apos;s counts on a day Blue Tokai doesn&apos;t file.</p>
           {visible.map((ph) => (
             <div key={ph.phaseKey} className="vp-phase">
               <label htmlFor={`vp-pr-${ph.phaseKey}`}><b>{ph.name}</b><div className="vp-small vp-muted">D{ph.startDay}–{ph.endDay} · plan today {Math.round(ph.plannedPct)}%</div>
@@ -231,7 +250,12 @@ function DailyUpdate({ p, onSaved }) {
         {log.status === 'ready' && (log.data.entries?.length ? (
           <div className="vp-log">{log.data.entries.map((u) => (u.missed
             ? <div key={u.reportDate} className="vp-logi miss"><div><b>{fmtDate(u.reportDate)}</b><div className="vp-small">Day {u.dayNo}</div></div><div><b>No update.</b> Counted as no progress.</div></div>
-            : (
+            : u.reports?.length ? (
+              <div key={u.reportDate} className="vp-logi"><div><b>{fmtDate(u.reportDate)}</b><div className="vp-small vp-muted">Day {u.dayNo}</div></div>
+                <div className="vp-side-reports">
+                  {u.reports.map((r) => <SideReport key={r.side} r={r} vendorName={p.vendorName} counts={u.reports.length > 1 && r.side === u.countedSide} />)}
+                </div></div>
+            ) : (
               <div key={u.reportDate} className="vp-logi"><div><b>{fmtDate(u.reportDate)}</b><div className="vp-small vp-muted">Day {u.dayNo}</div></div>
                 <div><div className="vp-row vp-between"><span>{u.note}</span><span className="vp-num vp-small"><b>{Math.round(u.actualPct)}%</b> <span className="vp-muted">plan {Math.round(u.plannedPct)}%</span></span></div>
                   <div className="vp-small vp-muted">{u.manpower} on site{u.supervisorOnSite ? '' : ' · no supervisor'}{u.ppeOk ? '' : ' · PPE lapse'}{u.material ? ` · Material: ${u.material}` : ''} · submitted {fmtDateTime(u.submittedAt)}{u.submittedLate ? ' (after cutoff)' : ''}</div>
