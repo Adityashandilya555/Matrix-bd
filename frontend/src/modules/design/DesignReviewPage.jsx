@@ -1,4 +1,5 @@
 import React from 'react';
+import MoneyInput from '../shared/primitives/MoneyInput.jsx';
 import { useParams, useNavigate } from 'react-router-dom';
 import '../shared/primitives/button-fx.css';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
@@ -162,7 +163,7 @@ function DeliverableCard({ kind, deliverable, isActive, isExecutive, isSuperviso
       {canUpload && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
           {isBoq ? (
-            <input style={input} type="number" placeholder="Estimated amount (₹)" value={amount} onChange={(e) => setAmount(e.target.value)}/>
+            <MoneyInput style={input} aria-label="BOQ estimated amount (₹)" placeholder="Estimated amount (₹)" value={amount} onChange={(e) => setAmount(e.target.value)}/>
           ) : (
             <div
               style={{

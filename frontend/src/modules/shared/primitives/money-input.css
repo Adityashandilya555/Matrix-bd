@@ -1,0 +1,13 @@
+/* MoneyInput — the invalid mark on the whole visible field.
+ *
+ * Rupee boxes usually sit inside a bordered wrapper that also holds the "₹"
+ * and "/mo" cells. Marking only the <input> reddened just the middle segment,
+ * so a wrapper that frames a MoneyInput carries `zm-money-frame`, and its own
+ * border turns red while the input inside is invalid. The !important and the
+ * extra :has() specificity beat `.rt-field:focus-within`, which otherwise
+ * paints the accent focus ring over it.
+ */
+.zm-money-frame:has(input[data-money-invalid="true"]) {
+  border-color: var(--zm-danger, #B23A33) !important;
+  box-shadow: 0 0 0 1px var(--zm-danger, #B23A33) !important;
+}

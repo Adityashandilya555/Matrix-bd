@@ -70,7 +70,7 @@ describe('budget dirty-guard', () => {
     // First line item input (Professional Fees). Type a value.
     const inputs = await screen.findAllByPlaceholderText('0');
     await user.type(inputs[0], '12345');
-    expect(inputs[0]).toHaveValue(12345);
+    expect(inputs[0]).toHaveValue('12345');
 
     // The exact background refetch the closing file dialog triggers via window
     // 'focus' — the server still holds the empty draft (nothing saved yet).
@@ -78,7 +78,7 @@ describe('budget dirty-guard', () => {
     await act(async () => { await fireBackgroundRefresh(true); });
 
     // The typed value must survive — this is the bug.
-    expect(inputs[0]).toHaveValue(12345);
+    expect(inputs[0]).toHaveValue('12345');
   });
 
   it('re-syncs from the server after a successful save (dirty cleared)', async () => {

@@ -1,5 +1,6 @@
 // skipcq: JS-0833
 import React from 'react';
+import MoneyInput from '../shared/primitives/MoneyInput.jsx';
 import { useNavigate, useParams } from 'react-router-dom';
 import ExcellenceDocuments from '../shared/documents/ExcellenceDocuments.jsx';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
@@ -506,10 +507,8 @@ export default function ProjectExcellenceReviewPage() {
               </span>
               {item.label}
             </div>
-            <input
-              type="number"
-              min="0"
-              step="any"
+            <MoneyInput
+              aria-label={`${item.label} amount (₹)`}
               placeholder="0"
               value={item.amount}
               onChange={(e) => handleBudgetChange(item.idx, 'amount', e.target.value)}

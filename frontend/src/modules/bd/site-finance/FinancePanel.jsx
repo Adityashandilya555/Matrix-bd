@@ -1,5 +1,6 @@
 // skipcq: JS-0833
 import React from 'react';
+import MoneyInput from '../../shared/primitives/MoneyInput.jsx';
 import '../../shared/primitives/button-fx.css';
 import Icon from '../../shared/primitives/Icon.jsx';
 import {
@@ -299,13 +300,11 @@ export default function FinancePanel({ data, role, onClose, onUpdate, mode = 'mo
                 }}>
                   Step 3 · Token Amount (₹)
                 </label>
-                <input
+                <MoneyInput
                   id={amountId}
-                  type="number"
                   value={amount}
                   disabled={isLocked}
                   placeholder="Enter token amount in ₹"
-                  min={0}
                   onChange={(e) => setAmount(e.target.value)}
                   style={inputStyle(isLocked)}
                 />

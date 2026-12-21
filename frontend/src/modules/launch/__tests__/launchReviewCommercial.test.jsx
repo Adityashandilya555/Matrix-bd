@@ -37,7 +37,8 @@ async function renderModal(props) {
   return render(<LaunchReviewModal siteId="s1" onClose={vi.fn()} onDone={vi.fn()} {...props} />);
 }
 
-const numberBoxes = () => Array.from(document.querySelectorAll('input[type="number"]'));
+// Rupee boxes are text inputs that take digits only (MoneyInput); the rest are type=number.
+const numberBoxes = () => Array.from(document.querySelectorAll('input[type="number"], input[inputmode="decimal"]'));
 const dateBox = () => document.querySelector('input[type="date"]');
 // The commercial money inputs are the last five number boxes on the surface —
 // the rent form owns the ones before them.

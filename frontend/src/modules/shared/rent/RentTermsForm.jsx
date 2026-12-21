@@ -1,4 +1,5 @@
 import React from 'react';
+import MoneyInput from '../primitives/MoneyInput.jsx';
 import Icon from '../primitives/Icon.jsx';
 
 /**
@@ -71,17 +72,40 @@ function Label({ t, children }) {
 }
 
 function NumField({ t, label, value, onChange, prefix, suffix, placeholder, readOnly }) {
+  // Hold the typed text locally (as NumBox does in V2): the parent stores a
+  // Number, so "2500." would re-render as "2500" and the next digit would land
+  // in the integer part (25005, not 2500.5). Re-sync only when the outside
+  // value really changes.
+  const [raw, setRaw] = React.useState(value == null ? '' : String(value));
+  React.useEffect(() => {
+    if (value == null ? raw !== '' : Number(raw) !== Number(value)) setRaw(value == null ? '' : String(value));
+  }, [value]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleMoney = (e) => {
+    const s = e.target.value;
+    setRaw(s);
+    onChange(s === '' ? null : Number(s));
+  };
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
       <Label t={t}>{label}</Label>
-      <div className="rt-field" style={{ display: 'flex', alignItems: 'stretch', height: 38, border: `1px solid ${t.line}`, borderRadius: 6, background: readOnly ? t.surface2 : t.bg, overflow: 'hidden' }}>
+      <div className={prefix === '₹' ? 'rt-field zm-money-frame' : 'rt-field'} style={{ display: 'flex', alignItems: 'stretch', height: 38, border: `1px solid ${t.line}`, borderRadius: 6, background: readOnly ? t.surface2 : t.bg, overflow: 'hidden' }}>
         {prefix && <span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: t.fgFaint, fontFamily: t.fontMono, fontSize: 12, background: t.surface2, borderRight: `1px solid ${t.line}` }}>{prefix}</span>}
-        <input
-          type="number" min="0" step="any" inputMode="decimal"
-          value={value ?? ''} placeholder={placeholder} readOnly={readOnly} disabled={readOnly}
-          onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-          style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%' }}
-        />
+        {prefix === '₹' ? (
+          // Rupee amounts: digits only, so "25L" can't be typed (see MoneyInput).
+          <MoneyInput
+            framed
+            value={raw} placeholder={placeholder} readOnly={readOnly} disabled={readOnly}
+            onChange={handleMoney}
+            style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%' }}
+          />
+        ) : (
+          <input
+            type="number" min="0" step="any" inputMode="decimal"
+            value={value ?? ''} placeholder={placeholder} readOnly={readOnly} disabled={readOnly}
+            onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+            style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: t.fontMono, fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? t.fgMuted : t.fg, width: '100%' }}
+          />
+        )}
         {suffix && <span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: t.fgFaint, fontFamily: t.fontMono, fontSize: 12, background: t.surface2, borderLeft: `1px solid ${t.line}` }}>{suffix}</span>}
       </div>
     </div>

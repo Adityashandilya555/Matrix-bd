@@ -15,7 +15,8 @@ const VALUE = {
   security_deposit: 1350000, brokerage: 120950, rent_start_date: '2026-05-01',
 };
 
-const boxes = () => Array.from(document.querySelectorAll('input[type="number"]'));
+// Rupee boxes are text inputs that take digits only (MoneyInput); the rest are type=number.
+const boxes = () => Array.from(document.querySelectorAll('input[type="number"], input[inputmode="decimal"]'));
 const dateBox = () => document.querySelector('input[type="date"]');
 
 describe('CommercialTermsForm', () => {
