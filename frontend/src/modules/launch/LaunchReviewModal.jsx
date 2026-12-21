@@ -1,5 +1,6 @@
 import React from 'react';
 import Icon from '../shared/primitives/Icon.jsx';
+import PinLink from '../shared/primitives/PinLink.jsx';
 import RentTermsForm, { ZM_TOKENS } from '../shared/rent/RentTermsForm.jsx';
 import RentTermsFormV2 from '../shared/rent/RentTermsFormV2.jsx';
 import CommercialTermsForm from '../shared/rent/CommercialTermsForm.jsx';
@@ -318,7 +319,7 @@ export default function LaunchReviewModal({ siteId, role, onClose, onDone }) {
                   <Field label="City">{det.city}</Field>
                   <Field label="Model">{det.model}</Field>
                   <Field label="Visit date">{fmtDate(det.visit_date)}</Field>
-                  <Field label="Google pin">{det.google_pin}</Field>
+                  <Field label="Google pin"><PinLink pin={det.google_pin}/></Field>
                   <Field label="Score">{det.score}</Field>
                   <Field label="Est. monthly sales">{inr(det.estimated_monthly_sales)}</Field>
                   <Field label="Nearest Starbucks">{num(det.nearest_starbucks)}</Field>

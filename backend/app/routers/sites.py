@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status as http_status
 from pydantic import BaseModel, Field
 
@@ -32,6 +33,7 @@ from app.domain.schemas.site import (
 from app.domain.schemas.site_stage_status import SiteStageStatusResponse
 from app.domain.schemas.site_tracker import SiteTrackerResponse
 from app.domain.state_machine import SiteStatus
+from app.integrations.maps_links import expand_maps_link
 from app.rbac.guards import require_role
 from app.rbac.roles import Role
 from app.services.bd_service import (
@@ -66,6 +68,22 @@ router = APIRouter(prefix="/sites", tags=["Sites"])
 # Undo is business-admin only. require_role admits business_admin regardless;
 # the service re-checks and scopes rows to the acting admin.
 BusinessAdmin = Annotated[dict, Depends(require_role(Role.BUSINESS_ADMIN))]
+
+
+# ── Google Maps links ──────────────────────────────────────────────────────
+
+# Declared before /{site_id}, which would otherwise match it.
+@router.get("/maps-link", summary="Open a short Google Maps link")
+async def open_maps_link(
+    _user: Annotated[dict, Depends(require_role(Role.EXECUTIVE, Role.SUPERVISOR))],
+    url: Annotated[str, Query(max_length=2000)],
+) -> dict[str, Optional[str]]:
+    """The full link behind a short one, or null when it opens nothing in Maps."""
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            return {"url": await expand_maps_link(client, url)}
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail="Google Maps did not answer") from exc
 
 
 # ── List + read ────────────────────────────────────────────────────────────

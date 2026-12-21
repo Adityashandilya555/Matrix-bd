@@ -6,6 +6,7 @@ import { getSiteActivity, colorForAction, labelForEntry } from '../../../service
 import { getSiteDocuments } from '../../../services/api/siteService.js';
 import { SiteStatus } from '../../../lib/stateMachine.js';
 import { safeHref } from '../../../lib/safeHref.js';
+import { pinHref } from '../../../lib/googleMaps.js';
 import ImageLightbox from '../media/ImageLightbox.jsx';
 import RentScheduleButton from '../rent/RentScheduleDialog.jsx';
 import { useSession } from '../../../state/SessionContext.jsx';
@@ -210,10 +211,7 @@ function PhotoTile({ photo, onOpen }) {
 
 function SiteOverviewTab({ site, editedFields = [] }) {
   const edits = new Set(editedFields);
-  const mapHref = safeHref(site.googleMapsUrl)
-    || (hasValue(site.pin) && site.pin !== '—'
-      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.pin)}`
-      : null);
+  const mapHref = safeHref(site.googleMapsUrl) || pinHref(site.pin);
   // Photos live in the site_files table, not on the list payload (which always
   // carries photos: []). Fetch them here so they appear on reopen (exec) and
   // after push (supervisor) — both view the site through this drawer.

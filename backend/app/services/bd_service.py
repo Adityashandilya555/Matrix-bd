@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import models
 from app.db.session import transaction
+from app.domain.google_pin import clean_location
 from app.domain.schemas.common import OkResponse
 from app.domain.schemas.site import SiteResponse
 from app.domain.state_machine import SiteStatus, assert_transition
@@ -285,6 +286,7 @@ def _pipeline_before_incoming(site: models.Site, details: dict) -> tuple[dict, d
         "model": details.get("model"),
         "spoc_name": details.get("spoc_name"),
         "google_pin": details.get("google_pin"),
+        "google_maps_url": details.get("google_maps_url"),  # saved, not diff-logged (the pin is)
         "expected_rent": _to_float(details.get("rent")),
         "rent_type": details.get("rent_type"),
         "area_sqft": _to_float(details.get("area_sqft")),
@@ -820,6 +822,7 @@ _SITE_DETAIL_KEY_MAP = {
 _DETAIL_ALIASES = {
     "spoc_name": ("spoc_name", "spocName"),
     "google_pin": ("google_pin", "googlePin"),
+    "google_maps_url": ("google_maps_url", "googleMapsUrl"),
     "rent_type": ("rent_type", "rentType"),
     "est_sales": ("est_sales", "estSales"),
     "nearest_starbucks": ("nearest_starbucks", "nearestStarbucks"),
@@ -844,6 +847,15 @@ def _normalise_detail_keys(details: dict) -> dict:
             if value not in (None, ""):
                 normalised[canonical] = value
                 break
+    # Checked here, not only in the request schema: the status-patch route the
+    # form submits through passes a raw dict (#504).
+    if normalised.get("google_pin") or normalised.get("google_maps_url"):
+        try:
+            normalised["google_pin"], normalised["google_maps_url"] = clean_location(
+                normalised.get("google_pin"), normalised.get("google_maps_url"),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
     return normalised
 
 

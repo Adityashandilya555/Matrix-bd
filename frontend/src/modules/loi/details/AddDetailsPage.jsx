@@ -4,6 +4,8 @@ import StatusPill from '../../shared/primitives/StatusPill.jsx';
 import * as siteService from '../../../services/api/siteService.js';
 import RentTermsFormV2 from '../../shared/rent/RentTermsFormV2.jsx';
 import MoneyInput from '../../shared/primitives/MoneyInput.jsx';
+import useGooglePin from '../../../hooks/useGooglePin.js';
+import { isValidPin, PIN_ERROR } from '../../../lib/googleMaps.js';
 
 // FEATURE_RENT_V2 — inlined per the USE_MOCK convention (see App.jsx). Default
 // OFF => the four-card selector + inline rent fields below render unchanged.
@@ -74,7 +76,7 @@ function PhotoPicker({ photos, onAdd, onRemove, onRetry, uploadingIds = new Set(
 
 const formatINR = (n) => { if (!Number.isFinite(n)) return '—'; return '₹' + Math.round(n).toLocaleString('en-IN'); };
 
-function TextField({ label, value, onChange, onBlur, placeholder, readOnly, mono, required, span = 1, prefix, suffix, type = 'text', min, max, step, inputMode, hint, error, money = false }) {
+function TextField({ label, value, onChange, onPaste, onBlur, placeholder, readOnly, mono, required, span = 1, prefix, suffix, type = 'text', min, max, step, inputMode, hint, error, money = false }) {
   const uid = React.useId();
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6, gridColumn: `span ${span}` }}>
@@ -85,7 +87,7 @@ function TextField({ label, value, onChange, onBlur, placeholder, readOnly, mono
           // Rupee amounts: digits only, so "25L" can't be typed (see MoneyInput).
           <MoneyInput framed id={uid} value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly} style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: 'var(--zm-font-mono)', fontFeatureSettings: "'tnum' 1", fontSize: 13.5, color: readOnly ? 'var(--zm-fg-2)' : 'var(--zm-fg)' }}/>
         ) : (
-          <input id={uid} type={type} value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly} min={min} max={max} step={step} inputMode={inputMode} style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: mono ? 'var(--zm-font-mono)' : 'var(--zm-font-body)', fontFeatureSettings: mono ? "'tnum' 1" : 'normal', fontSize: 13.5, color: readOnly ? 'var(--zm-fg-2)' : 'var(--zm-fg)' }}/>
+          <input id={uid} type={type} value={value ?? ''} onChange={(e) => onChange?.(e.target.value)} onPaste={onPaste} onBlur={onBlur} placeholder={placeholder} readOnly={readOnly} min={min} max={max} step={step} inputMode={inputMode} style={{ flex: 1, border: 'none', outline: 'none', padding: '0 10px', background: 'transparent', fontFamily: mono ? 'var(--zm-font-mono)' : 'var(--zm-font-body)', fontFeatureSettings: mono ? "'tnum' 1" : 'normal', fontSize: 13.5, color: readOnly ? 'var(--zm-fg-2)' : 'var(--zm-fg)' }}/>
         )}
         {suffix && (<span style={{ padding: '0 10px', display: 'flex', alignItems: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-mono)', fontSize: 12, background: 'var(--zm-surface-2)', borderLeft: '1px solid var(--zm-line)' }}>{suffix}</span>)}
       </div>
@@ -180,6 +182,9 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
     normStaggered(item.staggeredEscalation) ||
     [{ year: 1, percent: '' }];
   const [f, setF] = React.useState(init);
+  const pin = useGooglePin(f.googlePin, setF);
+  // Older sites can have a link saved as the pin: read its coordinates on open.
+  React.useEffect(() => { pin.resolve(init.googlePin); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // FEATURE_RENT_V2 — map AddDetails `f` state <-> RentTermsFormV2's canonical
   // contract. Escalation cadence is omitted (showCadence={false}) because Add
   // Details has never captured escalation years; escalation % lives in
@@ -315,6 +320,7 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
   const REQUIRED = ['model','googlePin','score','estSales','nearestStarbucks','nearestTWC','carpet','cam','rentType','cadex','deposit','brokerage'];
   const errors = {};
   REQUIRED.forEach(k => { if (!f[k] && f[k] !== 0) errors[k] = 'Required'; });
+  if (f.googlePin && !isValidPin(f.googlePin)) errors.googlePin = PIN_ERROR;
   if (f.rentType === 'fixed') {
     if (!f.rent) errors.rent = 'Required';
     if (f.escalation === '' || f.escalation == null) errors.escalation = 'Set escalation %';
@@ -344,7 +350,7 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
   const totalFields = REQUIRED.length + rentExtras.length;
   const conditionalFilled = rentExtras.filter(k => f[k]).length;
   const filledCount =
-    REQUIRED.filter(k => f[k] || f[k] === 0).length
+    REQUIRED.filter(k => !errors[k]).length
     + conditionalFilled;
   const resumed = !!item.details;
   const lastSavedAt = item.details?._savedAt;
@@ -353,11 +359,14 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
     const cleaned = String(f.score).replace(/[^\d.]/g, '');
     const n = parseFloat(cleaned);
     const scoreVal = isNaN(n) ? '' : String(Math.max(1, Math.min(5, n)));
-    return { ...rest, score: scoreVal, totalOpCost };
+    // A bad pin saved before pins were checked is left as it is, not sent again.
+    return { ...rest, googlePin: isValidPin(f.googlePin) ? f.googlePin : '', score: scoreVal, totalOpCost };
   };
   const handleSubmit = () => { if (!filled || savingDraft) return; onSubmit(payloadWithoutSpoc()); };
+  // A pin just entered must be right before anything is saved; an old bad one doesn't block a draft.
+  const draftPinBad = Boolean(f.googlePin && errors.googlePin) && f.googlePin !== init.googlePin;
   const handleSaveDraft = () => {
-    if (savingDraft) return;
+    if (savingDraft || draftPinBad) return;
     onSaveDraft?.({ ...payloadWithoutSpoc(), _savedAt: new Date().toISOString() });
   };
 
@@ -375,7 +384,7 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px 28px 28px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
             <FormSection n="1·3" title="Identity"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 14 }}><TextField label="Name" value={f.name} onChange={upd('name')} required hint="Editable from draft"/><TextField label="Visit date" value={f.visitDate} mono readOnly hint="Locked from pipeline"/><TextField label="City" value={f.city} readOnly hint="Locked from pipeline"/></div></FormSection>
-            <FormSection n="4·5" title="Model · Google pin"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}><SelectField label="Model" value={f.model} onChange={upd('model')} required options={MODELS}/><TextField label="Google pin" value={f.googlePin} onChange={upd('googlePin')} required mono placeholder="19.1183, 72.9089"/></div></FormSection>
+            <FormSection n="4·5" title="Model · Google pin"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 14 }}><SelectField label="Model" value={f.model} onChange={upd('model')} required options={MODELS}/><TextField label="Google pin" value={f.googlePin} onChange={pin.change} onPaste={pin.paste} onBlur={() => pin.resolve(f.googlePin)} required mono placeholder="Paste Google Maps link or 19.1183, 72.9089" hint={pin.note?.msg} error={pin.note?.tone === 'err' ? pin.note.msg : undefined}/></div></FormSection>
             <FormSection n="7" title="Storefront photos"><PhotoPicker photos={f.photos} onAdd={handlePhotoAdd} onRetry={handlePhotoRetry} onRemove={(id) => setF(prev => ({ ...prev, photos: prev.photos.filter(x => x.id !== id) }))} uploadingIds={uploadingPhotoIds}/></FormSection>
             <FormSection n="8·11" title="Score + adjacency sales"><div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 14 }}><TextField label="Score" value={f.score} onChange={updScore} onBlur={handleScoreBlur} required type="number" min="1" max="5" step="0.1" inputMode="decimal" hint="1–5 footfall + visibility · decimals allowed" error={f.score !== '' && (isNaN(parseFloat(f.score)) || parseFloat(f.score) > 5 || parseFloat(f.score) < 1) ? '1–5 only' : undefined}/><TextField label="Estimated sales" value={f.estSales} onChange={upd('estSales')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 1250000" hint="Full rupees · no commas"/><TextField label="Nearest Starbucks sales" value={f.nearestStarbucks} onChange={upd('nearestStarbucks')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 900000" hint="Full rupees"/><TextField label="Nearest TWC sales" value={f.nearestTWC} onChange={upd('nearestTWC')} required mono money prefix="₹" suffix="/mo" placeholder="e.g. 700000" hint="Third-Wave Coffee · full rupees"/></div></FormSection>
             <FormSection n="12·14" title="Carpet · CAM · rent">
@@ -440,7 +449,7 @@ export default function AddDetailsPage({ item, onClose, onSubmit, onSaveDraft, s
           <span style={{ flex: 1 }}/>
           {saveError && <span style={{ maxWidth: 260, fontFamily: 'var(--zm-font-body)', fontSize: 12, color: 'var(--zm-danger)' }}>Save failed: {saveError}</span>}
           <button onClick={onClose} disabled={savingDraft} className="zm-btn" style={{ height: 36, padding: '0 14px', borderRadius: 8, border: '1px solid var(--zm-line)', background: 'var(--zm-surface)', color: savingDraft ? 'var(--zm-fg-4)' : 'var(--zm-fg-2)', fontFamily: 'var(--zm-font-body)', fontSize: 13, fontWeight: 600, cursor: savingDraft ? 'wait' : 'pointer', opacity: savingDraft ? 0.65 : 1 }}>Cancel</button>
-          <button onClick={handleSaveDraft} disabled={savingDraft} className={supervisorEdit ? 'zm-btn-primary' : 'zm-btn'} title={supervisorEdit ? 'Save your edits to this site' : 'Save partial progress · continue later'} style={{ height: 36, padding: supervisorEdit ? '0 16px' : '0 14px', borderRadius: 8, border: supervisorEdit ? 'none' : '1px solid var(--zm-line)', background: supervisorEdit ? 'var(--zm-accent)' : 'var(--zm-surface)', color: supervisorEdit ? 'var(--zm-accent-on)' : (savingDraft ? 'var(--zm-fg-3)' : 'var(--zm-fg)'), fontFamily: 'var(--zm-font-body)', fontSize: 13, fontWeight: supervisorEdit ? 700 : 600, cursor: savingDraft ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, opacity: savingDraft ? 0.75 : 1, boxShadow: supervisorEdit && !savingDraft ? 'var(--zm-shadow-1)' : 'none' }}><Icon name="folder" size={13}/> {savingDraft ? 'Saving...' : (supervisorEdit ? 'Save changes' : 'Save draft')}</button>
+          <button onClick={handleSaveDraft} disabled={savingDraft || draftPinBad} className={supervisorEdit ? 'zm-btn-primary' : 'zm-btn'} title={supervisorEdit ? 'Save your edits to this site' : 'Save partial progress · continue later'} style={{ height: 36, padding: supervisorEdit ? '0 16px' : '0 14px', borderRadius: 8, border: supervisorEdit ? 'none' : '1px solid var(--zm-line)', background: supervisorEdit ? 'var(--zm-accent)' : 'var(--zm-surface)', color: supervisorEdit ? 'var(--zm-accent-on)' : (savingDraft ? 'var(--zm-fg-3)' : 'var(--zm-fg)'), fontFamily: 'var(--zm-font-body)', fontSize: 13, fontWeight: supervisorEdit ? 700 : 600, cursor: savingDraft ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center', gap: 6, opacity: savingDraft || draftPinBad ? 0.75 : 1, boxShadow: supervisorEdit && !savingDraft ? 'var(--zm-shadow-1)' : 'none' }}><Icon name="folder" size={13}/> {savingDraft ? 'Saving...' : (supervisorEdit ? 'Save changes' : 'Save draft')}</button>
           {!supervisorEdit && (
             <button onClick={handleSubmit} disabled={!filled || savingDraft} className="zm-btn-primary" style={{ height: 36, padding: '0 16px', borderRadius: 8, border: 'none', background: filled && !savingDraft ? 'var(--zm-accent)' : 'var(--zm-surface-sunken)', color: filled && !savingDraft ? 'var(--zm-accent-on)' : 'var(--zm-fg-4)', fontFamily: 'var(--zm-font-body)', fontSize: 13, fontWeight: 700, cursor: filled && !savingDraft ? 'pointer' : 'not-allowed', boxShadow: filled && !savingDraft ? 'var(--zm-shadow-1)' : 'none', display: 'inline-flex', alignItems: 'center', gap: 6 }}>Send for review <Icon name="arrow" size={14}/></button>
           )}

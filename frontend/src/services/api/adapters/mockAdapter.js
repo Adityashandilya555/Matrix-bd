@@ -602,3 +602,8 @@ export async function logout() {
   await delay(100, 200);
   return { ok: true };
 }
+
+// No network in mock mode, so a short link gives no coordinates.
+export async function expandMapsLink() {
+  return { url: null };
+}

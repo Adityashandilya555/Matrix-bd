@@ -1,10 +1,14 @@
-const COORD_RE = /(-?\d{1,3}\.\d{4,}),\s*(-?\d{1,3}\.\d{4,})/;
+import { safeHref } from './safeHref.js';
 
-function pickCoordsFromString(s) {
+// Between the two numbers: a comma, then maybe a space (dropped pins use "+").
+const COORD_RE = /(-?\d{1,3}\.\d{4,})(?:,|%2C)(?:\s|\+|%20)*(-?\d{1,3}\.\d{4,})/;
+
+// The coordinates written in a full Maps link, as "lat, lng".
+export function pickCoordsFromString(s) {
   if (!s) return null;
   let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
   if (m) return `${m[1]}, ${m[2]}`;
-  m = s.match(/[?&](?:q|ll|query|destination|center)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/);
+  m = s.match(/[?&](?:q|ll|query|destination|center)=(-?\d+\.\d+)(?:,|%2C)(?:\s|\+|%20)*(-?\d+\.\d+)/);
   if (m) return `${m[1]}, ${m[2]}`;
   m = s.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
   if (m) return `${m[1]}, ${m[2]}`;
@@ -13,45 +17,28 @@ function pickCoordsFromString(s) {
   return null;
 }
 
+// Same rules as backend/app/domain/google_pin.py; keep the two in step.
+const MAPS_LINK_RE = /^(?:https?:\/\/)?(?:(?:maps\.app\.goo\.gl|goo\.gl\/maps)\/[a-z0-9_-]+\/?(?:\?\S*)?|(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?\/maps[/?]\S+|maps\.google\.[a-z]{2,3}(?:\.[a-z]{2})?[/?]\S+)$/i;
+const PIN_RE = /^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/;
+
+export const PIN_ERROR = 'Enter coordinates like 19.1183, 72.9089 or paste a full Google Maps link.';
+
+// The whole text is a Google Maps link (with or without https://).
 export function looksLikeMapsUrl(s) {
-  if (!s) return false;
-  return /maps\.app\.goo\.gl\//.test(s)
-      || /goo\.gl\/maps\//.test(s)
-      || /google\.[^/]+\/maps/.test(s);
+  return MAPS_LINK_RE.test(String(s ?? '').trim());
 }
 
-async function resolveViaEdge(rawUrl) {
-  const base = import.meta.env?.VITE_SUPABASE_URL;
-  const anon = import.meta.env?.VITE_SUPABASE_ANON_KEY;
-  if (!base || !anon) {
-    const missing = [];
-    if (!base) missing.push('VITE_SUPABASE_URL');
-    if (!anon) missing.push('VITE_SUPABASE_ANON_KEY');
-    return { coords: null, error: `Missing env variables for maps resolver: ${missing.join(', ')}` };
-  }
-  const endpoint = `${base.replace(/\/$/, '')}/functions/v1/resolve-maps-url?url=${encodeURIComponent(rawUrl)}`;
-  const res = await fetch(endpoint, {
-    method: 'GET',
-    headers: anon ? { apikey: anon } : {},
-  });
-  if (!res.ok) {
-    return { coords: null, error: `Resolver responded ${res.status}` };
-  }
-  return res.json();
+// A pin is a "lat, lng" pair. A link is only the way to get one.
+export function isValidPin(s) {
+  const m = String(s ?? '').trim().match(PIN_RE);
+  return Boolean(m) && Math.abs(Number(m[1])) <= 90 && Math.abs(Number(m[2])) <= 180;
 }
 
-export async function extractGoogleMapsCoords(input) {
-  if (!input) return { coords: null };
-  const raw = input.trim();
-
-  const direct = pickCoordsFromString(raw);
-  if (direct) return { coords: direct, resolvedUrl: raw };
-
-  if (!looksLikeMapsUrl(raw)) return { coords: null };
-
-  try {
-    return await resolveViaEdge(raw);
-  } catch (e) {
-    return { coords: null, error: `Could not reach the resolver: ${e.message || e}` };
-  }
+// Where a stored pin opens: a link opens itself, anything else is searched in Maps.
+export function pinHref(pin) {
+  const text = String(pin ?? '').trim();
+  if (!text || text === '—') return null;
+  if (/^https?:\/\//i.test(text)) return safeHref(text);
+  if (looksLikeMapsUrl(text)) return `https://${text}`;
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(text)}`;
 }
