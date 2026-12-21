@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import CitySelect from '../CitySelect.jsx';
+import { INDIAN_CITIES_DATA } from '../../../../constants/indianCities.js';
 
 const OPTIONS = ['Mumbai', 'Bengaluru', 'New Delhi', 'Hyderabad', 'Pune'];
 
@@ -149,5 +150,15 @@ describe('CitySelect — two-pane state → city picker', () => {
     fireEvent.click(within(screen.getByRole('listbox', { name: 'Cities' })).getByRole('option', { name: 'Pune' }));
     expect(onChange).toHaveBeenCalledWith('Pune');
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  // "Ahemdabad" is part of "Mahemdabad", so that town used to be the only match.
+  it.each(['ahemdabad', 'Ahmedabad'])('offers only Ahmedabad when someone types %s', (typed) => {
+    render(<CitySelect value="" onChange={vi.fn()} options={INDIAN_CITIES_DATA} />);
+    fireEvent.click(screen.getByRole('button'));
+    fireEvent.change(screen.getByPlaceholderText('Search city…'), { target: { value: typed } });
+
+    const citiesLb = screen.getByRole('listbox', { name: 'Cities' });
+    expect(within(citiesLb).getAllByRole('option').map((o) => o.textContent)).toEqual(['AhmedabadGujarat']);
   });
 });

@@ -10,6 +10,8 @@ import Icon from './Icon.jsx';
 //                                      Each pane has its own type-to-filter box,
 //                                      and you can also type a city name directly
 //                                      to search across every state at once.
+//                                      An optional `aka` holds another spelling
+//                                      the search should also find.
 //
 // In both shapes onChange receives only the chosen city name string, so the
 // stored value (backend `city` is free text) and anything downstream are
@@ -63,10 +65,11 @@ export default function CitySelect({ value, onChange, options, placeholder = 'Se
   const choose = (name) => { onChange(name); setOpen(false); };
 
   const q = query.trim().toLowerCase();
+  const matches = (i) => [i.name, i.aka].some((n) => n?.toLowerCase().includes(q));
   const sq = stateSearch.trim().toLowerCase();
 
   // Legacy (string) mode: one flat, city-searchable list.
-  const matched = q ? items.filter((i) => i.name.toLowerCase().includes(q)) : items;
+  const matched = q ? items.filter(matches) : items;
 
   // Structured mode: left = states, right = cities of the active state (or a
   // global city search when the user just starts typing).
@@ -74,7 +77,7 @@ export default function CitySelect({ value, onChange, options, placeholder = 'Se
   let cityResults; // null → show the "pick a state" hint
   if (q) {
     const base = activeState ? items.filter((i) => i.state === activeState) : items;
-    cityResults = base.filter((i) => i.name.toLowerCase().includes(q));
+    cityResults = base.filter(matches);
   } else if (activeState) {
     cityResults = items.filter((i) => i.state === activeState);
   } else {
