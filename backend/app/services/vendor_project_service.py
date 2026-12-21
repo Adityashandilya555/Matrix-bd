@@ -6,7 +6,9 @@ then, and hidden from the vendor) or sends it back, and may later move the site
 to another vendor or roll the PO back. The vendor accepts it and fills in the
 initiation details once; Blue Tokai staff of the vendor (vendor_role
 'client_staff') change them from then on and file the daily update with
-per-phase progress. Every initiation change is kept in audit_logs. Every progress,
+per-phase progress. The vendor team files its own daily report too; each side
+edits only its own, and Blue Tokai's report is the one that counts for a day
+(the vendor's when Blue Tokai filed none). Every initiation change is kept in audit_logs. Every progress,
 status, delay and forecast figure is computed here from the tenant's plan
 template (app/domain/vendor_schedule.py), never in the browser.
 
@@ -141,16 +143,30 @@ async def _project_rows(session: AsyncSession, tenant_id, *, vendor_id: Optional
     )).mappings().all()
 
 
+# Which side's report counts for a day when both filed: Blue Tokai's first.
+SIDES = ("client", "vendor")
+
+
+def _counted(reports: dict[str, dict]) -> dict:
+    """The day's report that counts, carrying every side's report under 'reports'."""
+    chosen = next(reports[s] for s in SIDES if s in reports)
+    return {**chosen, "reports": reports}
+
+
 async def _updates_for(session: AsyncSession, project_ids: list) -> dict[str, list[dict]]:
-    """Daily updates (with per-phase progress) grouped by project, oldest first."""
+    """Daily updates grouped by project, oldest first: ONE entry per day, the
+    report that counts (Blue Tokai's, else the vendor's), with both sides'
+    reports under ``reports`` ({side: report}). Every progress, delay and
+    missed-day figure reads only the counted report."""
     if not project_ids:
         return {}
     rows = (await session.execute(
         text("""
             SELECT d.id, d.project_id, d.report_date, d.day_no, d.manpower, d.supervisor_on_site, d.ppe_ok,
-                   d.material, d.note, d.hindrance_text, d.submitted_at, d.submitted_late,
-                   g.phase_key, g.percent
+                   d.material, d.note, d.hindrance_text, d.submitted_at, d.submitted_late, d.side,
+                   u.name AS submitted_by_name, g.phase_key, g.percent
               FROM vendor_daily_updates d
+              LEFT JOIN users u ON u.id = d.submitted_by
               LEFT JOIN vendor_update_progress g ON g.update_id = d.id
              WHERE CAST(d.project_id AS text) = ANY(:ids)
              ORDER BY d.report_date, d.id
@@ -163,7 +179,29 @@ async def _updates_for(session: AsyncSession, project_ids: list) -> dict[str, li
         u = per.setdefault(str(r["id"]), {k: r[k] for k in r.keys() if k not in ("phase_key", "percent")} | {"progress": {}})
         if r["phase_key"] is not None:
             u["progress"][r["phase_key"]] = int(r["percent"])
-    return {pid: list(v.values()) for pid, v in out.items()}
+    result: dict[str, list[dict]] = {}
+    for pid, reports in out.items():
+        by_day: dict[date, dict[str, dict]] = {}
+        for u in reports.values():
+            by_day.setdefault(u["report_date"], {})[u["side"]] = u
+        result[pid] = [_counted(by_day[d]) for d in sorted(by_day)]
+    return result
+
+
+def _side_report(u: dict, phases, dn: int, duration: int) -> dict:
+    """One side's report for the log, with its own overall %."""
+    return {k: u[k] for k in ("side", "manpower", "supervisor_on_site", "ppe_ok", "material", "note", "hindrance_text",
+                              "submitted_at", "submitted_late", "submitted_by_name")} | {
+        "actual_pct": round(overall_pct(phases, u["progress"]), 2),
+        "planned_pct": round(planned_pct(phases, min(dn, duration)), 2),
+    }
+
+
+def _sides_today(ctx: "_Ctx", ups: list[dict]) -> list[str]:
+    """Which sides have filed today's report."""
+    if ups and ups[-1]["report_date"] == ctx.today:
+        return [s for s in SIDES if s in ups[-1]["reports"]]
+    return []
 
 
 class _Ctx:
@@ -242,6 +280,7 @@ def _summary(ctx: _Ctx, p: Any, ups: list[dict]) -> dict:
         "day": s.day, "duration": s.duration, "actual_pct": s.actual_pct, "planned_pct": s.planned_pct,
         "slip_days": s.slip_days, "target_date": s.target_date, "updated_today": s.updated_today,
         "missed": s.missed_in_row, "last_update": ups[-1]["report_date"] if ups else None,
+        "sides_today": _sides_today(ctx, ups),
         "delayed_phases": [{"phase_key": k, "name": names.get(k, k), "days": d} for k, d in delays.items()],
         "flags": flags, "attention": bool(flags),
     }
@@ -259,9 +298,13 @@ def _log_entries(ctx: _Ctx, p: Any, ups: list[dict], phases, duration: int) -> d
             dn = (d - start).days + 1
             u = by_date.get(d)
             if u:
-                entries.append({**u, "id": str(u["id"]), "project_id": str(u["project_id"]),
+                entries.append({**{k: v for k, v in u.items() if k != "reports"},
+                                "id": str(u["id"]), "project_id": str(u["project_id"]),
                                 "actual_pct": round(overall_pct(phases, u["progress"]), 2),
-                                "planned_pct": round(planned_pct(phases, min(dn, duration)), 2), "missed": False})
+                                "planned_pct": round(planned_pct(phases, min(dn, duration)), 2), "missed": False,
+                                "counted_side": u["side"],
+                                "reports": [_side_report(u["reports"][sd], phases, dn, duration)
+                                            for sd in SIDES if sd in u["reports"]]})
             elif d != ctx.today or ctx.past_cutoff:
                 entries.append({"report_date": d, "day_no": dn, "missed": True})
             d -= timedelta(days=1)
@@ -307,7 +350,12 @@ async def _initiation_history(session: AsyncSession, tenant_id, project_id, chec
 async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list[dict], audience: str) -> dict:
     phases, duration, s = _schedule(ctx, p, ups)
     latest = ups[-1]["progress"] if ups else {}
-    today_up = ups[-1] if ups and ups[-1]["report_date"] == ctx.today else None
+    counted_today = ups[-1] if ups and ups[-1]["report_date"] == ctx.today else None
+    # The form shows the caller's OWN report for today; the admin sees the counted one.
+    if audience in SIDES:
+        today_up = counted_today["reports"].get(audience) if counted_today else None
+    else:
+        today_up = counted_today
     delays = _delays(ctx, p, ups, phases, s)
     checklist = await _checklist_for(session, tenant_id, p["id"], audience)
     return {
@@ -330,10 +378,12 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
         "updates_open": p["accepted_at"] is not None and s.day >= 1 and p["status"] == "active",
         "past_cutoff": ctx.past_cutoff,
         "cutoff_local": ctx.settings["update_cutoff_local"].strftime("%H:%M"),
-        "today": ({**today_up, "id": str(today_up["id"]), "project_id": str(today_up["project_id"])} if today_up else None),
+        "today": ({**{k: v for k, v in today_up.items() if k != "reports"},
+                   "id": str(today_up["id"]), "project_id": str(today_up["project_id"])} if today_up else None),
         "last_progress": latest,
         "audience": audience,
-        "can_submit_update": audience == "client",
+        # Both sides file their own report; Blue Tokai's counts when both did.
+        "can_submit_update": audience in SIDES,
     }
 
 
@@ -717,18 +767,15 @@ def _delay_alert(p: dict) -> dict:
 
 
 def _update_alert(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> Optional[dict]:
-    """Blue Tokai staff are told to file today's update; the vendor team only
-    hears about days that were missed."""
+    """Each side is told to file its own report for today until it has. A day
+    counts as missed only when neither side filed."""
+    if audience not in SIDES or audience in p["sides_today"]:
+        return None
     missed = p["missed"]
-    if audience == "client" and not p["updated_today"]:
-        tail = f" {_days(missed)} missed in a row." if missed else ""
-        due = "overdue" if past_cutoff else f"due by {cutoff}"
-        return {"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
-                "action": "Update now", "title": f"Daily update {due}:", "text": f"{_label(p)}.{tail}"}
-    if audience == "vendor" and missed:
-        return {"kind": "update", "project_id": p["id"], "tone": "warn", "tab": "update", "action": "Open",
-                "title": "No daily update:", "text": f"{_label(p)}. {_days(missed)} without an update from the client's team."}
-    return None
+    tail = f" {_days(missed)} missed in a row." if missed else ""
+    due = "overdue" if past_cutoff else f"due by {cutoff}"
+    return {"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
+            "action": "Update now", "title": f"Daily update {due}:", "text": f"{_label(p)}.{tail}"}
 
 
 def _home_alerts(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> list[dict]:
@@ -780,7 +827,8 @@ async def my_allocated_sites(session: AsyncSession, *, tenant_id: str | UUID, us
         p = _summary(ctx, r, ups.get(str(r["id"]), []))
         waiting = p["schedule_status"] == "po"
         out.append({**{k: p[k] for k in ("id", "ca_code", "name", "city", "vendor_name", "missed", "start_date", "updated_today")},
-                    "waiting_for_vendor": waiting, "update_due": not waiting and p["day"] >= 1 and not p["updated_today"]})
+                    "waiting_for_vendor": waiting,
+                    "update_due": not waiting and p["day"] >= 1 and "client" not in p["sides_today"]})
     return sorted(out, key=lambda p: not p["update_due"])
 
 
@@ -926,11 +974,11 @@ async def save_initiation(session: AsyncSession, *, tenant_id: str | UUID, actor
 
 
 async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, project_id: str, body: dict) -> dict:
-    """Create or edit TODAY's update (no backfill). Filed by the Blue Tokai staff
-    allocated to the site, never by the vendor team. Progress is cumulative %
-    per phase, clamped to 0..100; phases not sent keep their last value."""
-    if audience_for(actor) != "client":
-        raise _forbidden("The client's site team files the daily update.")
+    """Create or edit the caller's side's report for TODAY (no backfill). Blue
+    Tokai staff file the client report, the vendor team the vendor report; each
+    side edits only its own. Progress is cumulative % per phase, clamped to
+    0..100; phases not sent keep their last counted value."""
+    side = audience_for(actor)
     # Locked: the day number below comes from the start date, which must not
     # move (change_start_date) before this update is saved.
     p = await _vendor_project(session, tenant_id, actor, project_id, lock=True)
@@ -958,15 +1006,15 @@ async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: d
         "mat": vendor_service.clean_text(body.get("material"), 300),
         "note": vendor_service.clean_text(body.get("note"), 1000) or "Work in progress",
         "hin": vendor_service.clean_text(body.get("hindrance_text"), 1000),
-        "uid": actor["sub"], "late": ctx.past_cutoff,
+        "uid": actor["sub"], "late": ctx.past_cutoff, "side": side,
     }
     async with transaction(session):
         update_id = (await session.execute(
             text("""
                 INSERT INTO vendor_daily_updates (tenant_id, project_id, report_date, day_no, manpower, supervisor_on_site,
-                    ppe_ok, material, note, hindrance_text, submitted_at, submitted_by, submitted_late)
-                VALUES (:tid, CAST(:pid AS uuid), :d, :dn, :mp, :sup, :ppe, :mat, :note, :hin, now(), :uid, :late)
-                ON CONFLICT (project_id, report_date) DO UPDATE SET
+                    ppe_ok, material, note, hindrance_text, submitted_at, submitted_by, submitted_late, side)
+                VALUES (:tid, CAST(:pid AS uuid), :d, :dn, :mp, :sup, :ppe, :mat, :note, :hin, now(), :uid, :late, :side)
+                ON CONFLICT (project_id, report_date, side) DO UPDATE SET
                     manpower = EXCLUDED.manpower, supervisor_on_site = EXCLUDED.supervisor_on_site, ppe_ok = EXCLUDED.ppe_ok,
                     material = EXCLUDED.material, note = EXCLUDED.note,
                     hindrance_text = COALESCE(EXCLUDED.hindrance_text, vendor_daily_updates.hindrance_text),
@@ -986,6 +1034,6 @@ async def submit_today(session: AsyncSession, *, tenant_id: str | UUID, actor: d
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=p["site_id"], actor_id=actor["sub"], actor_name=actor.get("name"),
             action="vendor_daily_update", entity_type="vendor_project", entity_id=p["id"],
-            detail=f"day={s.day} overall={round(overall_pct(phases, progress), 1)}",
+            detail=f"side={side} day={s.day} overall={round(overall_pct(phases, progress), 1)}",
         )
     return await vendor_project_detail(session, tenant_id=tenant_id, user=actor, project_id=project_id)

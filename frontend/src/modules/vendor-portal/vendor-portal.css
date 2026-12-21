@@ -93,6 +93,10 @@ textarea.vp-input { min-height: 72px; resize: vertical; }
 .vp-logi { display: grid; grid-template-columns: 86px 1fr; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--zm-line); }
 .vp-logi:last-child { border-bottom: 0; }
 .vp-logi.miss { color: var(--vp-bad); }
+/* A day both sides reported: one block per side, Blue Tokai's first. */
+.vp-side-reports { display: grid; gap: 8px; }
+.vp-side-report { display: grid; gap: 2px; }
+.vp-side-report + .vp-side-report { padding-top: 8px; border-top: 1px dashed var(--zm-line); }
 .vp-codebox { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .vp-codebox code { font-family: var(--zm-font-mono); font-size: 15px; background: var(--zm-surface-2); border: 1px solid var(--zm-line); border-radius: 7px; padding: 5px 10px; }
 .vp-curve text { fill: var(--zm-fg-3); font-size: 11px; }

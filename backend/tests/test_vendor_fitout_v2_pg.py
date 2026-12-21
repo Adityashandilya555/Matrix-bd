@@ -139,3 +139,75 @@ async def test_migration_moves_only_untouched_mall_plans_to_70_days(engine):
                 # No settings row means the app default, which is 70 now.
                 assert length == {"default": 70, "default, no row": None}.get(name, 40), name
         await tx.rollback()
+
+
+# ── Both sides file the daily update ─────────────────────────────────────────
+
+async def _active_site(engine, maker):
+    """An accepted, active site with a vendor-team user and a Blue Tokai person on it."""
+    w = await _world(engine)
+    vuid = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(text("insert into users (id, tenant_id, email, name, role) values (:u, :t, :e, 'Ravi', 'vendor')"),
+                           {"u": vuid, "t": w["tid"], "e": f"{vuid.hex[:8]}@example.com"})
+        await conn.execute(text("insert into vendor_users (user_id, tenant_id, vendor_id, vendor_role) values (:u, :t, :v, 'owner')"),
+                           {"u": vuid, "t": w["tid"], "v": uuid.UUID(w["vid"])})
+    async with maker() as s:
+        made = await projects.create_project(s, tenant_id=w["tid"], actor=w["sup"],
+                                             body={"vendor_id": w["vid"], "site_id": str(w["sid"])})
+        await _allocate_to(s, made, w)
+        await s.execute(text("update vendor_projects set accepted_at = now() where id = :p"), {"p": uuid.UUID(made["id"])})
+        await s.commit()
+    vendor = {"sub": vuid, "name": "Ravi", "vendor_role": "owner", "vendor_id": w["vid"]}
+    return w, made["id"], vendor
+
+
+def _first_phase(detail):
+    return detail["phases"][0]["phase_key"]
+
+
+async def test_both_sides_file_and_blue_tokai_counts(engine, maker):
+    w, pid, vendor = await _active_site(engine, maker)
+    async with maker() as s:
+        mine = await projects.vendor_project_detail(s, tenant_id=w["tid"], user=vendor, project_id=pid)
+        assert mine["can_submit_update"] is True and mine["today"] is None
+        key = _first_phase(mine)
+        out = await projects.submit_today(s, tenant_id=w["tid"], actor=vendor, project_id=pid,
+                                          body={"progress": {key: 80}, "note": "Vendor says 80", "manpower": 12})
+        await s.commit()
+    # Only the vendor filed: its report counts, and it is the vendor's "today".
+    assert out["today"]["side"] == "vendor" and out["today"]["note"] == "Vendor says 80"
+    assert out["last_progress"][key] == 80
+
+    async with maker() as s:
+        client = await projects.vendor_project_detail(s, tenant_id=w["tid"], user=w["staff"], project_id=pid)
+        assert client["today"] is None                       # Blue Tokai has not filed its own yet
+        out = await projects.submit_today(s, tenant_id=w["tid"], actor=w["staff"], project_id=pid,
+                                          body={"progress": {key: 40}, "note": "Site team says 40", "manpower": 9})
+        await s.commit()
+    assert out["today"]["side"] == "client" and out["last_progress"][key] == 40   # Blue Tokai's counts
+
+    async with maker() as s:
+        log = await projects.vendor_update_log(s, tenant_id=w["tid"], user=vendor, project_id=pid)
+        vendor_view = await projects.vendor_project_detail(s, tenant_id=w["tid"], user=vendor, project_id=pid)
+        rows = (await s.execute(text("select side, note from vendor_daily_updates where project_id = :p order by side"),
+                                {"p": uuid.UUID(pid)})).all()
+    today = log["entries"][0]
+    assert today["counted_side"] == "client" and today["note"] == "Site team says 40"
+    assert [(r["side"], r["note"], r["manpower"]) for r in today["reports"]] == [
+        ("client", "Site team says 40", 9), ("vendor", "Vendor says 80", 12)]
+    assert vendor_view["today"]["note"] == "Vendor says 80"   # each side still sees its own report in the form
+    assert [tuple(r) for r in rows] == [("client", "Site team says 40"), ("vendor", "Vendor says 80")]
+
+
+async def test_a_side_edits_only_its_own_report(engine, maker):
+    w, pid, vendor = await _active_site(engine, maker)
+    async with maker() as s:
+        await projects.submit_today(s, tenant_id=w["tid"], actor=w["staff"], project_id=pid, body={"note": "Client first"})
+        await projects.submit_today(s, tenant_id=w["tid"], actor=vendor, project_id=pid, body={"note": "Vendor first"})
+        await projects.submit_today(s, tenant_id=w["tid"], actor=vendor, project_id=pid, body={"note": "Vendor edit"})
+        await s.commit()
+        rows = (await s.execute(text("select side, note from vendor_daily_updates where project_id = :p order by side"),
+                                {"p": uuid.UUID(pid)})).all()
+    assert [tuple(r) for r in rows] == [("client", "Client first"), ("vendor", "Vendor edit")]
+
