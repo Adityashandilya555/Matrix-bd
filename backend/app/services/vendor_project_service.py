@@ -301,6 +301,16 @@ def _summary(ctx: _Ctx, p: Any, ups: list[dict]) -> dict:
     }
 
 
+def _log_entry(u: dict, phases, dn: int, duration: int) -> dict:
+    """A filed day in the log: the counted report's figures, plus every side's report."""
+    return {**{k: v for k, v in u.items() if k != "reports"},
+            "id": str(u["id"]), "project_id": str(u["project_id"]),
+            "actual_pct": round(overall_pct(phases, u["progress"]), 2),
+            "planned_pct": round(planned_pct(phases, min(dn, duration)), 2), "missed": False,
+            "counted_side": u["side"],
+            "reports": [_side_report(u["reports"][sd], phases, dn, duration) for sd in SIDES if sd in u["reports"]]}
+
+
 def _log_entries(ctx: _Ctx, p: Any, ups: list[dict], phases, duration: int) -> dict:
     by_date = {u["report_date"]: u for u in ups}
     entries: list[dict] = []
@@ -313,13 +323,7 @@ def _log_entries(ctx: _Ctx, p: Any, ups: list[dict], phases, duration: int) -> d
             dn = (d - start).days + 1
             u = by_date.get(d)
             if u:
-                entries.append({**{k: v for k, v in u.items() if k != "reports"},
-                                "id": str(u["id"]), "project_id": str(u["project_id"]),
-                                "actual_pct": round(overall_pct(phases, u["progress"]), 2),
-                                "planned_pct": round(planned_pct(phases, min(dn, duration)), 2), "missed": False,
-                                "counted_side": u["side"],
-                                "reports": [_side_report(u["reports"][sd], phases, dn, duration)
-                                            for sd in SIDES if sd in u["reports"]]})
+                entries.append(_log_entry(u, phases, dn, duration))
             elif d != ctx.today or ctx.past_cutoff:
                 entries.append({"report_date": d, "day_no": dn, "missed": True})
             d -= timedelta(days=1)
