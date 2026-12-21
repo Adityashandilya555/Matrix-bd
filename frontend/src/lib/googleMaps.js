@@ -1,8 +1,8 @@
-// skipcq: JS-0833
 // Between the two numbers: a comma, then maybe a space (dropped pins use "+").
 const COORD_RE = /(-?\d{1,3}\.\d{4,})(?:,|%2C)(?:\s|\+|%20)*(-?\d{1,3}\.\d{4,})/;
 
 // The coordinates written in a full Maps link, as "lat, lng".
+// skipcq: JS-0833
 export function pickCoordsFromString(s) {
   if (!s) return null;
   let m = s.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/);
