@@ -13,6 +13,10 @@
 // A pasted "25,00,000" or "₹ 2,500,000" is cleaned to 2500000 rather than
 // refused: commas, spaces and the rupee sign carry no meaning of their own.
 //
+// TYPED IN LAKHS. "2.40" for 2,40,000 is all digits, so it used to get through.
+// Leaving the box with an amount under ₹1,000 marks it red until it is fixed;
+// the backend refuses it too (backend/app/domain/money.py, same limit).
+//
 // HOW IT FITS IN. A drop-in for <input>: every prop passes through, and
 // onChange is called with an event whose target.value is the new, valid text,
 // so callers keep their `(e) => set(e.target.value)` handlers. The message is
@@ -25,6 +29,9 @@ import ThemedPortal from './ThemedPortal.jsx';
 import './money-input.css';
 
 export const MONEY_INVALID_MESSAGE = 'Numbers only. Type the full amount, e.g. 2500000 (not 25L).';
+export const MONEY_SMALL_MESSAGE = 'Too small. Type the full amount in rupees, e.g. 240000 (not 2.40).';
+const MIN_RUPEES = 1000;
+const HIDDEN = { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 };
 const MARK_MS = 3500;
 const MARK_H = 52; // room the message needs below the box before it flips above
 const EDGE = 8;
@@ -35,6 +42,9 @@ const VALID = /^(\d+(\.\d{0,2})?)?$/;
 const NOISE = /[\s,₹]/g;
 
 export const isMoneyText = (text) => VALID.test(String(text ?? ''));
+
+// Under ₹1,000 but not 0: an amount typed in lakhs.
+export const isTooSmall = (value) => Number(value) > 0 && Number(value) < MIN_RUPEES;
 
 // What a paste becomes once separators are dropped, or null when it still has
 // anything that isn't part of a number ("25L", "-500", "1e5").
@@ -54,7 +64,7 @@ const spliceAt = (el, insert) => {
 };
 
 const MoneyInput = React.forwardRef(function MoneyInput(
-  { value, onChange, onBlur, onKeyDown, onPaste, style, readOnly, disabled, framed = false, ...rest },
+  { value, onChange, onFocus, onBlur, onKeyDown, onPaste, style, readOnly, disabled, framed = false, ...rest },
   ref,
 ) {
   const innerRef = React.useRef(null);
@@ -64,7 +74,8 @@ const MoneyInput = React.forwardRef(function MoneyInput(
     else if (ref) ref.current = node;
   };
   const msgId = React.useId();
-  const [mark, setMark] = React.useState(null); // { top, left, width } while shown
+  const [mark, setMark] = React.useState(null); // { msg, top, left, width } while shown
+  const [focused, setFocused] = React.useState(false);
   const timer = React.useRef(null);
 
   const clearMark = React.useCallback(() => {
@@ -72,7 +83,7 @@ const MoneyInput = React.forwardRef(function MoneyInput(
     setMark(null);
   }, []);
 
-  const showMark = () => {
+  const showMark = (msg = MONEY_INVALID_MESSAGE) => {
     const el = innerRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
@@ -84,7 +95,7 @@ const MoneyInput = React.forwardRef(function MoneyInput(
     const width = Math.min(Math.max(r.width, 220), vw - EDGE * 2);
     const left = Math.max(EDGE, Math.min(r.left, vw - width - EDGE));
     const above = r.bottom + 4 + MARK_H > vh && r.top - 4 - MARK_H >= 0;
-    setMark({ top: above ? r.top - 4 : r.bottom + 4, above, left, width });
+    setMark({ msg, top: above ? r.top - 4 : r.bottom + 4, above, left, width });
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setMark(null), MARK_MS);
   };
@@ -145,12 +156,23 @@ const MoneyInput = React.forwardRef(function MoneyInput(
     onChange?.(e);
   };
 
-  const handleBlur = (e) => {
+  const handleFocus = (e) => {
+    setFocused(true);
     clearMark();
+    onFocus?.(e);
+  };
+
+  const editable = !readOnly && !disabled;
+  const handleBlur = (e) => {
+    setFocused(false);
+    if (editable && isTooSmall(e.target.value)) showMark(MONEY_SMALL_MESSAGE);
+    else clearMark();
     onBlur?.(e);
   };
 
-  const invalid = Boolean(mark);
+  // Not while typing: every amount is small until its last digits are in.
+  const tooSmall = editable && !focused && isTooSmall(value);
+  const invalid = Boolean(mark) || tooSmall;
   return (
     <>
       <input
@@ -165,9 +187,11 @@ const MoneyInput = React.forwardRef(function MoneyInput(
         onChange={handleChange}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
+        onFocus={handleFocus}
         onBlur={handleBlur}
         aria-invalid={invalid || rest['aria-invalid'] || undefined}
         aria-describedby={[rest['aria-describedby'], invalid ? msgId : null].filter(Boolean).join(' ') || undefined}
+        title={tooSmall ? MONEY_SMALL_MESSAGE : rest.title}
         data-money-invalid={invalid ? 'true' : undefined}
         style={{
           ...style,
@@ -175,6 +199,8 @@ const MoneyInput = React.forwardRef(function MoneyInput(
           ...(invalid && !framed ? { boxShadow: 'inset 0 0 0 2px var(--zm-danger, #B23A33)', borderRadius: style?.borderRadius ?? 6 } : null),
         }}
       />
+      {/* Once the floating message has gone, the box still says why it is red. */}
+      {tooSmall && !mark && <span id={msgId} style={HIDDEN}>{MONEY_SMALL_MESSAGE}</span>}
       {mark && (
         <ThemedPortal>
           <div
@@ -192,7 +218,7 @@ const MoneyInput = React.forwardRef(function MoneyInput(
             }}
           >
             <span aria-hidden="true" style={{ fontWeight: 800 }}>!</span>
-            <span>{MONEY_INVALID_MESSAGE}</span>
+            <span>{mark.msg}</span>
           </div>
         </ThemedPortal>
       )}

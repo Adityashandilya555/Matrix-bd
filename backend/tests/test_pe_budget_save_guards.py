@@ -131,13 +131,13 @@ async def test_pe_all_null_save_draft_allowed(make_session, monkeypatch):
 async def test_pe_real_amounts_submit_persists(make_session, monkeypatch):
     replaced: list = []
     pe = _patch_pe(monkeypatch, replaced=replaced)
-    items = [PEBudgetItemIn(idx=i, label=f"L{i}", amount=(100 if i == 1 else None)) for i in range(1, 12)]
+    items = [PEBudgetItemIn(idx=i, label=f"L{i}", amount=(100000 if i == 1 else None)) for i in range(1, 12)]
     out = await pe.svc_save_pe_budget(
         make_session(), tenant_id=TENANT, actor=_actor(), site_id="s",
         body=SavePEBudgetRequest(items=items, action="submit"),
     )
     assert out == "PE_RESP"
-    assert replaced and replaced[0]["amounts"][1] == 100
+    assert replaced and replaced[0]["amounts"][1] == 100000
 
 
 # ── FC service guards (same shared destructive path) ──────────────────────────

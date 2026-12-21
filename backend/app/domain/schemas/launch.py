@@ -29,6 +29,7 @@ from typing import Any, List, Optional
 
 from pydantic import BaseModel, ConfigDict
 
+from app.domain.money import Rupees
 from app.domain.schemas.site import RentType, StaggeredEscalationItem
 
 
@@ -121,8 +122,8 @@ class LaunchRentFieldsRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rent_type: Optional[RentType] = None
-    expected_rent: Optional[float] = None
-    fixed_rent_amt: Optional[float] = None
+    expected_rent: Optional[Rupees] = None
+    fixed_rent_amt: Optional[Rupees] = None
     rev_share_pct: Optional[float] = None
     revshare_dinein_pct: Optional[float] = None
     revshare_delivery_pct: Optional[float] = None
@@ -137,10 +138,10 @@ class LaunchRentFieldsRequest(BaseModel):
     # which the site creator may also set at under_exec_review — the service gates
     # per field, so the request model simply accepts all six.
     carpet_area_sqft: Optional[float] = None
-    cam_charges: Optional[float] = None
-    capex: Optional[float] = None
-    security_deposit: Optional[float] = None
-    brokerage: Optional[float] = None
+    cam_charges: Optional[Rupees] = None
+    capex: Optional[Rupees] = None
+    security_deposit: Optional[Rupees] = None
+    brokerage: Optional[Rupees] = None
     rent_start_date: Optional[date] = None
 
 

@@ -18,6 +18,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, field_validator
 
+from app.domain.money import Rupees
+
 DeliverableKind = Literal["recce", "2d", "3d", "boq"]
 DeliverableStatus = Literal["pending", "submitted", "approved", "rejected"]
 DesignStage = Literal["recce", "2d", "3d", "boq", "gfc", "done"]
@@ -41,7 +43,7 @@ class SubmitDeliverableRequest(BaseModel):
     """
     file_url: Optional[str] = None
     file_name: Optional[str] = None
-    estimated_amount: Optional[float] = None
+    estimated_amount: Optional[Rupees] = None
 
 
 class ReviewDeliverableRequest(BaseModel):

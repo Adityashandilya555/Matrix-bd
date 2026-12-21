@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import models
 from app.db.session import transaction
 from app.domain.google_pin import clean_location, parse_pin
+from app.domain.money import check_rupees
 from app.domain.schemas.common import OkResponse
 from app.domain.schemas.site import SiteResponse
 from app.domain.state_machine import SiteStatus, assert_transition
@@ -439,6 +440,7 @@ async def svc_submit_details(
         # were checked, can't slip through to review.
         if parse_pin(site.google_maps_pin) == (None, None):
             raise HTTPException(status_code=422, detail="Google pin must be coordinates like 19.1183, 72.9089.")
+        await _check_saved_amounts(session, site)
 
         site.status = SiteStatus.DETAILS_SUBMITTED.value
         site.details_submitted_at = datetime.now(timezone.utc)
@@ -840,6 +842,48 @@ _DETAIL_ALIASES = {
 }
 
 
+_MONEY_LABELS = {
+    "est_sales": "Estimated sales",
+    "nearest_starbucks": "Nearest Starbucks sales",
+    "nearest_twc": "Nearest TWC sales",
+    "cam": "CAM",
+    "rent": "Rent",
+    "cadex": "Capex",
+    "deposit": "Security deposit",
+    "brokerage": "Brokerage",
+}
+
+
+def _check_detail_amounts(details: dict) -> None:
+    """Refuse an amount typed in lakhs ("2.40") or not a number ("25L"), naming its field."""
+    amounts = [(label, details.get(key)) for key, label in _MONEY_LABELS.items()]
+    amounts += [
+        ("Minimum guarantee", year.get("mg"))
+        for year in details.get("staggered_escalation") or [] if isinstance(year, dict)
+    ]
+    for label, raw in amounts:
+        if raw in (None, ""):
+            continue
+        amount = _to_float(raw)
+        if amount is None:
+            raise HTTPException(
+                status_code=422, detail=f"{label}: type the full amount in rupees, like 2500000 (not 25L).",
+            )
+        try:
+            check_rupees(amount)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=f"{label}: {e}") from e
+
+
+async def _check_saved_amounts(session: AsyncSession, site: models.Site) -> None:
+    """The same check on what is saved, so an old amount left out of a submit can't reach review."""
+    row = (await session.execute(
+        select(models.SiteDetail).where(models.SiteDetail.site_id == site.id)
+    )).scalar_one_or_none()
+    saved = {src: getattr(row, dst, None) for src, dst in _SITE_DETAIL_KEY_MAP.items()}
+    _check_detail_amounts({**saved, "rent": site.expected_rent, "staggered_escalation": site.staggered_escalation})
+
+
 def _normalise_detail_keys(details: dict) -> dict:
     """Accept frontend camelCase and API snake_case detail payloads.
 
@@ -864,6 +908,7 @@ def _normalise_detail_keys(details: dict) -> dict:
             )
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+    _check_detail_amounts(normalised)
     return normalised
 
 

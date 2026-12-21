@@ -10,6 +10,8 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.domain.money import Rupees
+
 Decision = Literal["approve", "reject"]
 BudgetAction = Literal["save", "submit"]
 
@@ -17,7 +19,7 @@ BudgetAction = Literal["save", "submit"]
 class FCBudgetItemIn(BaseModel):
     idx: int = Field(ge=1, le=11)
     label: Optional[str] = None
-    amount: Optional[float] = Field(default=None, ge=0)
+    amount: Optional[Rupees] = Field(default=None, ge=0)
 
 
 class FCBudgetLineOut(BaseModel):

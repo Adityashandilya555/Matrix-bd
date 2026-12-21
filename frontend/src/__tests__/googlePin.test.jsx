@@ -119,6 +119,21 @@ describe('Add details', () => {
   });
 });
 
+describe('Add details amounts', () => {
+  const open = (over) => render(<AddDetailsPage item={{ id: 's1', code: 'X-1', name: 'Powai', rentType: 'fixed', ...over }} onClose={vi.fn()} onSubmit={vi.fn()} onSaveDraft={vi.fn()} />);
+
+  it('warns when sales are below the rent or the deposit is above 12 months of it', () => {
+    open({ expectedRent: 300000, estSales: 200000, deposit: 30000000 });
+    expect(screen.getByText(/Is a zero missing/)).toBeInTheDocument();
+    expect(screen.getByText(/Is there an extra zero/)).toBeInTheDocument();
+  });
+
+  it('says nothing about ordinary amounts', () => {
+    open({ expectedRent: 300000, estSales: 2000000, deposit: 1800000 });
+    expect(screen.queryByText(/zero/)).not.toBeInTheDocument();
+  });
+});
+
 describe('New pipeline', () => {
   const open = () => {
     render(<MemoryRouter><App /></MemoryRouter>);
