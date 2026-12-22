@@ -89,7 +89,10 @@ it('ignores a slow earlier list that arrives after a newer one', async () => {
 
 it('keeps what was typed when adding a vendor fails, and clears it when it works', async () => {
   render(<VendorsTab />);
-  const name = await screen.findByLabelText('Company name');
+  const name = await screen.findByLabelText('Company name (required)');
+  expect(name).toBeRequired();
+  expect(screen.getByLabelText('PAN')).not.toBeRequired();
+  expect(screen.getByLabelText('PAN')).toHaveAttribute('maxlength', '20');
   fireEvent.change(name, { target: { value: 'Acme Interiors' } });
   api.createVendor.mockRejectedValueOnce(new Error('Server is down'));
   fireEvent.click(screen.getByRole('button', { name: 'Add vendor' }));
@@ -99,6 +102,41 @@ it('keeps what was typed when adding a vendor fails, and clears it when it works
   await waitFor(() => expect(screen.getByRole('button', { name: 'Add vendor' })).toBeEnabled());
   fireEvent.click(screen.getByRole('button', { name: 'Add vendor' }));
   await waitFor(() => expect(name).toHaveValue(''));
+});
+
+it('finds a vendor by name, GSTIN or team code', async () => {
+  api.listVendors.mockResolvedValue({ vendors: [
+    { id: 'v1', name: 'Shreeji', gstin: '27AAUFR7926C1ZQ', staffCode: 'SHR-4827', status: 'active' },
+    { id: 'v2', name: 'Raygar', legalName: null, gstin: null, status: 'active' }] });
+  render(<VendorsTab />);
+  const search = await screen.findByLabelText('Find a vendor');
+  const names = () => ['Shreeji', 'Raygar'].filter((n) => screen.queryByText(n));
+  const find = (value) => { fireEvent.change(search, { target: { value } }); return names(); };
+  expect(names()).toEqual(['Shreeji', 'Raygar']);
+  expect(find(' rayg ')).toEqual(['Raygar']);
+  expect(find('27aauf')).toEqual(['Shreeji']);
+  expect(find('shr-48')).toEqual(['Shreeji']);
+  expect(find('nobody')).toEqual([]);
+  expect(screen.getByText('No vendor matches')).toBeInTheDocument();
+  expect(find('')).toEqual(['Shreeji', 'Raygar']);
+});
+
+it("opens a vendor's details in a popup and closes it", async () => {
+  api.listVendors.mockResolvedValue({ vendors: [
+    { id: 'v1', name: 'Shreeji', status: 'active', userCount: 2, clientCount: 0, pendingCount: 1, projectCount: 3, vendorCode: 'V/7', zone: 'North',
+      contactName: 'Asha', contactPhone: '98000 00000', contactEmail: 'asha@x.example', gstin: '07AAAAA0000A1Z5', pan: 'AAAAA0000A', address: '1 Main Road' },
+    { id: 'v2', name: 'Raygar', status: 'active' }] });
+  render(<VendorsTab />);
+  const details = await screen.findByRole('button', { name: 'Details of Shreeji' });
+  expect(screen.queryByText('07AAAAA0000A1Z5')).toBeNull();                           // not on the card any more
+  fireEvent.click(details);
+  const popup = screen.getByRole('dialog', { name: 'Shreeji' });
+  ['V/7', 'North', 'Asha', '07AAAAA0000A1Z5', 'AAAAA0000A', '1 Main Road'].forEach((x) => expect(within(popup).getByText(x)).toBeInTheDocument());
+  expect(within(popup).getByRole('link', { name: '98000 00000' })).toHaveAttribute('href', 'tel:9800000000');
+  expect(within(popup).getByRole('link', { name: 'asha@x.example' })).toHaveAttribute('href', 'mailto:asha@x.example');
+  expect([...popup.querySelectorAll('.vp-tile')].map((t) => t.textContent)).toEqual(['2Vendor users', '0Blue Tokai staff', '1Waiting to join', '3Sites']);
+  fireEvent.click(within(popup).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 describe('the fit-out board', () => {

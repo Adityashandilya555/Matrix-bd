@@ -93,15 +93,17 @@ async def put_checklists(body: ChecklistIn, user: BusinessAdmin, db: DbDep) -> d
 
 @router.get("/vendors")
 async def list_vendors(user: ProjectTeam, _m: InProjectModule, db: DbDep) -> dict:
-    """Vendor companies (the Project team needs the list to issue a PO)."""
-    return {"vendors": await svc.list_vendors(db, user["tenant_id"])}
+    """Vendor companies (the Project team needs the list to issue a PO). Contact,
+    PAN and address go to the business admin only, whatever role they are viewing as."""
+    is_admin = (user.get("real_role") or user["role"]) == Role.BUSINESS_ADMIN.value
+    return {"vendors": await svc.list_vendors(db, user["tenant_id"], details=is_admin)}
 
 
 @router.post("/vendors")
 async def create_vendor(body: VendorCreateIn, user: BusinessAdmin, db: DbDep) -> dict:
     """Add a vendor company with fresh codes."""
     await svc.create_vendor(db, tenant_id=user["tenant_id"], actor=user, body=body.model_dump())
-    return {"vendors": await svc.list_vendors(db, user["tenant_id"])}
+    return {"vendors": await svc.list_vendors(db, user["tenant_id"], details=True)}
 
 
 @router.patch("/vendors/{vendor_id}")

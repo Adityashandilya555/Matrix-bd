@@ -1,7 +1,7 @@
 // skipcq: JS-0833
 // Business-admin portal → Vendors. Everything about the vendor platform a
 // workspace can customise lives here:
-//   Vendors    — vendor companies, their two join codes, owner invites
+//   Vendors    — vendor companies, their details, two join codes, owner invites
 //   Ongoing    — every allocated site with progress, late ones highlighted; who
 //                handles each (Allocation), changing its vendor, rolling a PO back
 //   Approvals  — POs waiting for the business admin, and people waiting to join
@@ -18,7 +18,7 @@ import {
 } from '../ui/kit.jsx';
 import FitoutBoard from '../../vendor-portal/FitoutBoard.jsx';
 import PoActions from '../../vendor-portal/PoActions.jsx';
-import { SITE_TYPE_LABEL, VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
+import { Dialog, SITE_TYPE_LABEL, VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, fmtDateTime, inr, waitingOnAdmin } from '../../vendor-portal/format.js';
 
 const SUB_TABS = [
@@ -63,11 +63,10 @@ function Loading() {
 }
 
 // ── Vendors ─────────────────────────────────────────────────────────────────
-function CodeCell({ label, hint, code, onRotate, busy }) {
+function CodeCell({ label, code, onRotate, busy }) {
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <span style={{ fontSize: 11, color: T.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.06em' }}>{label}</span>
-      {hint && <span style={{ fontSize: 12, color: T.textMuted }}>{hint}</span>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <code style={{ fontSize: 12.5, padding: '3px 8px', borderRadius: 6, background: T.chip, border: `1px solid ${T.line}` }}>{code || '—'}</code>
         <Button size="sm" onClick={onRotate} loading={busy} icon={<Icon.rotate size={14} />}>{code ? 'Rotate' : 'Create'}</Button>
@@ -76,12 +75,58 @@ function CodeCell({ label, hint, code, onRotate, busy }) {
   );
 }
 
+// The company's record and who works there. `attn`: people waiting to join.
+function VendorDetails({ v, onClose }) {
+  const tiles = [
+    ['Vendor users', v.userCount, Icon.users], ['Blue Tokai staff', v.clientCount, Icon.shield],
+    ['Waiting to join', v.pendingCount, Icon.clock, true], ['Sites', v.projectCount, Icon.pin],
+  ];
+  const facts = [
+    ['Contact person', v.contactName], ['Zone', v.zone],
+    ['Phone', v.contactPhone && <a href={`tel:${v.contactPhone.replace(/\s/g, '')}`}>{v.contactPhone}</a>],
+    ['Email', v.contactEmail && <a href={`mailto:${v.contactEmail}`}>{v.contactEmail}</a>],
+    ['GSTIN', v.gstin], ['PAN', v.pan], ['Vendor code', v.vendorCode], ['Legal name', v.legalName],
+  ];
+  return (
+    <div className="vp-root vp-embedded">
+      <Dialog wide title={v.name} onClose={onClose}>
+        <div className="vp-tiles">
+          {tiles.map(([label, n, TileIcon, attn]) => (
+            <div key={label} className={`vp-tile${n ? '' : ' zero'}${attn && n ? ' attn' : ''}`}>
+              <span className="i"><TileIcon size={17} /></span><span className="v">{n || 0}</span><span className="l">{label}</span>
+            </div>
+          ))}
+        </div>
+        <dl className="vp-facts">
+          {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || '—'}</dd></div>)}
+          <div className="full"><dt>Registered address</dt><dd>{v.address || '—'}</dd></div>
+        </dl>
+      </Dialog>
+    </div>
+  );
+}
+
+const NEW_VENDOR = { name: '', legalName: '', vendorCode: '', zone: '', gstin: '', pan: '', contactName: '', contactPhone: '', contactEmail: '', ownerEmail: '', address: '' };
+// Key, label, the longest value the API takes (VendorCreateIn), input type.
+const VENDOR_FIELDS = [
+  ['name', 'Company name (required)', 120], ['legalName', 'Legal name', 160], ['vendorCode', 'Vendor code', 40], ['zone', 'Zone', 40],
+  ['gstin', 'GSTIN', 20], ['pan', 'PAN', 20], ['contactName', 'Contact person', 120], ['contactPhone', 'Contact phone', 40, 'tel'],
+  ['contactEmail', 'Contact email', 254, 'email'], ['ownerEmail', 'Owner email, creates their login', 254, 'email'],
+];
+
 function VendorsPanel() {
   const [state, load] = useLoad(listVendors);
-  const [form, setForm] = React.useState({ name: '', legalName: '', gstin: '', ownerEmail: '' });
+  const [form, setForm] = React.useState(NEW_VENDOR);
+  const [openId, setOpenId] = React.useState(null);
   const [invite, setInvite] = React.useState({});
   const [busy, setBusy] = React.useState(null);
   const [msg, setMsg] = React.useState(null);
+  const [q, setQ] = React.useState('');
+  const needle = q.trim().toLowerCase();
+  const vendors = state.data?.vendors || [];
+  const open = vendors.find((v) => v.id === openId);
+  const shown = vendors.filter((v) => [v.name, v.legalName, v.gstin, v.vendorCode, v.contactName, v.zone, v.staffCode, v.clientCode]
+    .some((x) => x?.toLowerCase().includes(needle)));
 
   // Resolves to whether it worked, so a form is cleared only once it is saved.
   const run = async (key, fn, done) => {
@@ -94,7 +139,7 @@ function VendorsPanel() {
     e.preventDefault();
     if (!form.name.trim()) { setMsg({ tone: 'bad', text: 'Enter the vendor company name.' }); return; }
     run('create', () => createVendor(form), `${form.name} added with its two join codes. Invite its owner next.`)
-      .then((ok) => { if (ok) setForm({ name: '', legalName: '', gstin: '', ownerEmail: '' }); });
+      .then((ok) => { if (ok) setForm(NEW_VENDOR); });
   };
 
   return (
@@ -104,10 +149,10 @@ function VendorsPanel() {
         <SectionHeader icon={Icon.box} title="Add a vendor company"
           description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)." />
         <form onSubmit={create} style={grid(200)}>
-          <label style={labelStyle} htmlFor="va-name">Company name<input id="va-name" style={inputStyle} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></label>
-          <label style={labelStyle} htmlFor="va-legal">Legal name<input id="va-legal" style={inputStyle} value={form.legalName} onChange={(e) => setForm({ ...form, legalName: e.target.value })} /></label>
-          <label style={labelStyle} htmlFor="va-gst">GSTIN<input id="va-gst" style={inputStyle} value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} /></label>
-          <label style={labelStyle} htmlFor="va-owner">Owner email (optional)<input id="va-owner" type="email" style={inputStyle} value={form.ownerEmail} onChange={(e) => setForm({ ...form, ownerEmail: e.target.value })} /></label>
+          {VENDOR_FIELDS.map(([k, label, max, type]) => (
+            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={k === 'name'} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
+          ))}
+          <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
           <div style={{ alignSelf: 'end' }}><Button type="submit" variant="solid" loading={busy === 'create'}>Add vendor</Button></div>
         </form>
       </Card>
@@ -117,22 +162,23 @@ function VendorsPanel() {
         {state.status === 'error' && <ErrorState message={state.message} onRetry={load} />}
         {state.status === 'ready' && (state.data.vendors?.length ? (
           <div style={{ display: 'grid', gap: 12 }}>
-            {state.data.vendors.map((v) => (
+            <input type="search" aria-label="Find a vendor" placeholder="Find by name, contact, zone, GSTIN or code" style={{ ...inputStyle, maxWidth: 380 }} value={q} onChange={(e) => setQ(e.target.value)} />
+            {!shown.length && <EmptyState title="No vendor matches" hint="Try another name, contact, zone, GSTIN or code." />}
+            {shown.map((v) => (
               <div key={v.id} style={{ border: `1px solid ${T.line}`, borderRadius: 12, padding: 14, display: 'grid', gap: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
-                  <div><b style={{ fontSize: 15 }}>{v.name}</b>
-                    <div style={{ fontSize: 12, color: T.textMuted }}>{[v.legalName, v.gstin].filter(Boolean).join(' · ') || 'No legal details yet'}</div>
-                    <div style={{ fontSize: 12, color: T.textMuted }}>{v.userCount} vendor users · {v.clientCount || 0} Blue Tokai staff · {v.pendingCount} waiting · {v.projectCount} sites</div></div>
+                  <b style={{ fontSize: 15, alignSelf: 'center' }}>{v.name}</b>
+                  <div style={{ display: 'flex', gap: 6 }}><Button size="sm" icon={<Icon.doc size={14} />} aria-label={`Details of ${v.name}`} onClick={() => setOpenId(v.id)}>Details</Button>
                   <Button size="sm" variant={v.status === 'active' ? 'subtle' : 'solid'} loading={busy === `s-${v.id}`}
                     onClick={() => run(`s-${v.id}`, () => updateVendor(v.id, { ...v, status: v.status === 'active' ? 'suspended' : 'active' }),
                       v.status === 'active' ? `${v.name} suspended. Its users can no longer sign in.` : `${v.name} reactivated.`)}>
-                    {v.status === 'active' ? 'Suspend' : 'Reactivate'}</Button>
+                    {v.status === 'active' ? 'Suspend' : 'Reactivate'}</Button></div>
                 </div>
                 {v.status !== 'active' && <div style={{ fontSize: 12.5, color: T.dangerText }}>Suspended: sign-in and joining are blocked.</div>}
                 <div style={grid(220)}>
-                  <CodeCell label="Vendor team code" hint="The vendor owner shares it with their staff and approves them." code={v.staffCode} busy={busy === `t-${v.id}`}
+                  <CodeCell label="Vendor team code" code={v.staffCode} busy={busy === `t-${v.id}`}
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
-                  <CodeCell label="Blue Tokai team code" hint="For your site staff who have no Matrix account. You approve them in Approvals, then give them sites in Ongoing fit-outs → Allocation." code={v.clientCode} busy={busy === `c-${v.id}`}
+                  <CodeCell label="Blue Tokai team code" code={v.clientCode} busy={busy === `c-${v.id}`}
                     onRotate={() => run(`c-${v.id}`, () => rotateVendorCode(v.id, 'client'), `New Blue Tokai team code for ${v.name}.`)} />
                   <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then((ok) => { if (ok) setInvite((x) => ({ ...x, [v.id]: '' })); }); }}>
                     <label style={labelStyle} htmlFor={`va-inv-${v.id}`}>Invite an owner</label>
@@ -145,6 +191,7 @@ function VendorsPanel() {
           </div>
         ) : <EmptyState title="No vendor companies yet" hint="Add the first one above." />)}
       </Card>
+      {open && <VendorDetails v={open} onClose={() => setOpenId(null)} />}
     </div>
   );
 }

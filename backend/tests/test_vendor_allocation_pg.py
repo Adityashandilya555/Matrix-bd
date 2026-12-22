@@ -57,6 +57,18 @@ async def _sites_of(s, w, user) -> set[str]:
     return {p["name"] for p in (await projects.vendor_home(s, tenant_id=w["tid"], user=user))["projects"]}
 
 
+async def test_a_new_vendor_keeps_its_details(engine, maker):  # noqa: F811
+    async with maker() as s:
+        w = await _world(engine)
+        details = {"vendor_code": "V/7", "zone": "North", "contact_name": "Asha", "contact_phone": "9800000000",
+                   "contact_email": "asha@example.com", "pan": "AAAAA0000A", "address": "1 Main Road\nDelhi"}
+        await vendor_service.create_vendor(s, tenant_id=w["tid"], actor=w["sup"],
+                                           body={"name": "Beta", "gstin": "07AAAAA0000A1Z5", **details})
+        by_name = {v["name"]: v for v in await vendor_service.list_vendors(s, w["tid"], details=True)}
+        assert {k: by_name["Beta"][k] for k in details} == details
+        assert by_name["Shreeji"]["vendor_code"] is None            # a vendor from before still lists
+
+
 async def test_each_person_sees_the_sites_allocated_to_them(engine, maker):  # noqa: F811
     w = await _world(engine)
     tid, one = w["tid"], uuid.UUID(w["vid"])

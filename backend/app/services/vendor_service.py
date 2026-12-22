@@ -43,6 +43,9 @@ VISIBILITIES = ("all", "client", "vendor")
 # shares it and approves; the vendor never sees it).
 CODE_KINDS = ("staff", "client")
 CODE_ROLE = {"staff": "site_supervisor", "client": "client_staff"}
+# What the brand's vendor list keeps on a company, and each field's length.
+VENDOR_DETAILS = {"vendor_code": 40, "zone": 40, "contact_name": 120, "contact_phone": 40, "contact_email": 254,
+                  "pan": 20, "address": 500}
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _DEFAULTS: dict[str, Any] = {
     "admission_mode": "owner_approves_staff",
@@ -398,11 +401,13 @@ async def _live_codes(session: AsyncSession, tenant_id: str | UUID) -> dict[tupl
     return {(str(r["vendor_id"]), r["kind"]): r["code"] for r in rows}
 
 
-async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dict]:
-    """Every vendor company in the tenant, with codes and head-counts."""
+async def list_vendors(session: AsyncSession, tenant_id: str | UUID, *, details: bool = False) -> list[dict]:
+    """Every vendor company in the tenant, with codes and head-counts.
+    ``details`` adds VENDOR_DETAILS, which only the business admin may read."""
     rows = (await session.execute(
         text("""
             SELECT v.id, v.name, v.legal_name, v.gstin, v.status, v.created_at,
+                   v.vendor_code, v.zone, v.contact_name, v.contact_phone, v.contact_email, v.pan, v.address,
                    (SELECT count(*) FROM vendor_users vu JOIN users u ON u.id = vu.user_id
                      WHERE vu.vendor_id = v.id AND u.is_active AND vu.vendor_role <> 'client_staff') AS user_count,
                    (SELECT count(*) FROM (
@@ -422,7 +427,7 @@ async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dic
     codes = await _live_codes(session, tenant_id)
     return [{
         "id": str(r["id"]), "name": r["name"], "legal_name": r["legal_name"], "gstin": r["gstin"],
-        "status": r["status"],
+        "status": r["status"], **({k: r[k] for k in VENDOR_DETAILS} if details else {}),
         "staff_code": codes.get((str(r["id"]), "staff")), "client_code": codes.get((str(r["id"]), "client")),
         "user_count": r["user_count"] or 0, "client_count": r["client_count"] or 0,
         "pending_count": r["pending_count"] or 0, "project_count": r["project_count"] or 0,
@@ -503,11 +508,14 @@ async def create_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: 
     async with transaction(session):
         await session.execute(
             text("""
-                INSERT INTO vendors (id, tenant_id, name, legal_name, gstin, created_by)
-                VALUES (:id, :tid, :name, :legal, :gstin, :uid)
+                INSERT INTO vendors (id, tenant_id, name, legal_name, gstin, created_by,
+                    vendor_code, zone, contact_name, contact_phone, contact_email, pan, address)
+                VALUES (:id, :tid, :name, :legal, :gstin, :uid,
+                    :vendor_code, :zone, :contact_name, :contact_phone, :contact_email, :pan, :address)
             """),
             {"id": vendor_id, "tid": tenant_id, "name": name, "legal": clean_text(body.get("legal_name"), 160),
-             "gstin": clean_text(body.get("gstin"), 20), "uid": actor["sub"]},
+             "gstin": clean_text(body.get("gstin"), 20), "uid": actor["sub"],
+             **{k: clean_text(body.get(k), limit) for k, limit in VENDOR_DETAILS.items()}},
         )
         for kind in CODE_KINDS:
             await _insert_code(session, tenant_id=tenant_id, vendor_id=vendor_id, kind=kind, actor_id=actor["sub"], vendor_name=name)

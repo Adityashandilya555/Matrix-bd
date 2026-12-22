@@ -17,7 +17,9 @@ from fastapi import HTTPException
 from app.core import deps
 from app.core.security import AuthError
 from app.rbac.roles import READ_ALL_ROLES, Role
+from app.routers import vendor_admin
 from app.services import vendor_project_service as projects
+from app.services.vendor_service import VENDOR_DETAILS
 
 
 def _req(path: str, method: str = "GET"):
@@ -50,6 +52,19 @@ def test_scope_keys_on_real_role_not_role():
     with pytest.raises(HTTPException):
         deps._assert_vendor_scope(_vendor_claims(role="supervisor"), _req("/api/sites"))
     deps._assert_vendor_scope({"role": "supervisor", "real_role": "supervisor"}, _req("/api/sites"))
+
+
+@pytest.mark.parametrize("real_role, role, sees", [
+    ("business_admin", "business_admin", True), ("business_admin", "supervisor", True),   # viewing as a supervisor
+    ("supervisor", "supervisor", False), ("executive", "executive", False), ("observer", "observer", False),
+])
+async def test_only_the_business_admin_reads_vendor_contact_and_tax_details(make_session, fake_result, real_role, role, sees):
+    row = {"id": uuid.uuid4(), "name": "Acme", "legal_name": None, "gstin": None, "status": "active", "user_count": 0,
+           "client_count": 0, "pending_count": 0, "project_count": 0, **dict.fromkeys(VENDOR_DETAILS, "private")}
+    db = make_session(fake_result(mappings_rows=[row]), fake_result(mappings_rows=[]))
+    out = await vendor_admin.list_vendors({"tenant_id": uuid.uuid4(), "real_role": real_role, "role": role}, None, db)
+    assert out["vendors"][0]["name"] == "Acme"
+    assert ("private" in out["vendors"][0].values()) is sees
 
 
 def test_unlinked_or_suspended_vendor_is_signed_out():
