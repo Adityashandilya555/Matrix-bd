@@ -48,8 +48,9 @@ export function SiteFilters({ rows, type, onType, states, show, onShow }) {
 }
 
 // A native modal dialog: the browser holds focus inside, closes it on Escape
-// and hands focus back. `side` docks it to the right edge, full height.
-export function Dialog({ title, side = false, onClose, children }) {
+// and hands focus back. `side` docks it to the right edge, full height; `wide`
+// gives a centred one more room.
+export function Dialog({ title, side = false, wide = false, onClose, children }) {
   const ref = React.useRef(null);
   const titleId = React.useId();
   React.useEffect(() => { if (!ref.current.open) ref.current.showModal(); }, []);
@@ -57,7 +58,7 @@ export function Dialog({ title, side = false, onClose, children }) {
   return (
     // Pressing the backdrop closes it too; the Close button is the keyboard way.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
-    <dialog ref={ref} className={`vp-dialog${side ? ' side' : ''}`} aria-labelledby={titleId} onClose={onClose}
+    <dialog ref={ref} className={`vp-dialog${side ? ' side' : ''}${wide ? ' wide' : ''}`} aria-labelledby={titleId} onClose={onClose}
       onMouseDown={(e) => { if (e.target === ref.current) close(); }}>
       <div className="vp-dialog-in">
         <div className="vp-row vp-between" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>

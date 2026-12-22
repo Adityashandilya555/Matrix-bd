@@ -118,6 +118,24 @@ it('finds a vendor by name, GSTIN or team code', async () => {
   expect(find('')).toEqual(['Shreeji', 'Raygar']);
 });
 
+it("opens a vendor's details in a popup and closes it", async () => {
+  api.listVendors.mockResolvedValue({ vendors: [
+    { id: 'v1', name: 'Shreeji', status: 'active', userCount: 2, clientCount: 0, pendingCount: 1, projectCount: 3, vendorCode: 'V/7', zone: 'North',
+      contactName: 'Asha', contactPhone: '9800000000', contactEmail: 'asha@x.example', gstin: '07AAAAA0000A1Z5', pan: 'AAAAA0000A', address: '1 Main Road' },
+    { id: 'v2', name: 'Raygar', status: 'active' }] });
+  render(<VendorsTab />);
+  const details = await screen.findByRole('button', { name: 'Details of Shreeji' });
+  expect(screen.queryByText('07AAAAA0000A1Z5')).toBeNull();                           // not on the card any more
+  fireEvent.click(details);
+  const popup = screen.getByRole('dialog', { name: 'Shreeji' });
+  ['V/7', 'North', 'Asha', '07AAAAA0000A1Z5', 'AAAAA0000A', '1 Main Road'].forEach((x) => expect(within(popup).getByText(x)).toBeInTheDocument());
+  expect(within(popup).getByRole('link', { name: '9800000000' })).toHaveAttribute('href', 'tel:9800000000');
+  expect(within(popup).getByRole('link', { name: 'asha@x.example' })).toHaveAttribute('href', 'mailto:asha@x.example');
+  expect([...popup.querySelectorAll('.vp-tile')].map((t) => t.textContent)).toEqual(['2Vendor users', '0Blue Tokai staff', '1Waiting to join', '3Sites']);
+  fireEvent.click(within(popup).getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
 describe('the fit-out board', () => {
   const row = (over) => ({ ...project('Indiranagar'), id: 'p1', siteId: 's1', caCode: 'CA-508', vendorId: 'v1', vendorName: 'Shreeji', status: 'active', people: [], ...over });
   const WAITING = row({ status: 'pending', scheduleStatus: 'approval', requestedBy: 'Meera', requestedAt: '2026-12-14T09:00:00Z' });

@@ -70,6 +70,13 @@ class VendorCreateIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     legal_name: Optional[str] = Field(default=None, max_length=160)
     gstin: Optional[str] = Field(default=None, max_length=20)
+    vendor_code: Optional[str] = Field(default=None, max_length=40)
+    zone: Optional[str] = Field(default=None, max_length=40)
+    contact_name: Optional[str] = Field(default=None, max_length=120)
+    contact_phone: Optional[str] = Field(default=None, max_length=40)
+    contact_email: Optional[EmailStr] = None
+    pan: Optional[str] = Field(default=None, max_length=20)
+    address: Optional[str] = Field(default=None, max_length=500)
     owner_email: Optional[EmailStr] = None
 
 

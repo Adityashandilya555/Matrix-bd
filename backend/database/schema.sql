@@ -1043,7 +1043,7 @@ CREATE INDEX idx_emag_target_supervisor_live
   WHERE status = 'approved';
 
 -- ── Vendor platform (migrations 20261104_vendor_platform_foundation.sql, 20261214_vendor_fitout_v2.sql,
--- 20261215_vendor_site_allocation.sql)
+-- 20261215_vendor_site_allocation.sql, 20261222_vendor_details.sql)
 -- users.role also admits 'vendor' (users_role_check). Reference copy only;
 -- the migration is the source of truth.
 CREATE TABLE IF NOT EXISTS public.vendors (
@@ -1057,6 +1057,13 @@ CREATE TABLE IF NOT EXISTS public.vendors (
     created_at  timestamp with time zone NOT NULL DEFAULT now(),
     updated_at  timestamp with time zone NOT NULL DEFAULT now(),
     handler_choice text NOT NULL DEFAULT 'project',  -- who picks the Blue Tokai people of its sites
+    vendor_code    text,  -- the brand's own number for the company, not a join code
+    zone           text,
+    contact_name   text,
+    contact_phone  text,
+    contact_email  text,  -- a contact, never a sign-in
+    pan            text,
+    address        text,
     CONSTRAINT vendors_pkey PRIMARY KEY (id),
     CONSTRAINT vendors_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
     CONSTRAINT vendors_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL,

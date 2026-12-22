@@ -71,6 +71,8 @@ export const saveVendorChecklists = (items) => send('put', '/vendor-admin/templa
 export const listVendors = () => get('/vendor-admin/vendors');
 export const createVendor = (v) => send('post', '/vendor-admin/vendors', {
   name: v.name, legal_name: v.legalName || null, gstin: v.gstin || null, owner_email: v.ownerEmail || null,
+  vendor_code: v.vendorCode || null, zone: v.zone || null, pan: v.pan || null, address: v.address || null,
+  contact_name: v.contactName || null, contact_phone: v.contactPhone || null, contact_email: v.contactEmail || null,
 });
 export const updateVendor = (vendorId, v) => send('patch', `/vendor-admin/vendors/${id(vendorId)}`, {
   name: v.name, legal_name: v.legalName, gstin: v.gstin, status: v.status,
