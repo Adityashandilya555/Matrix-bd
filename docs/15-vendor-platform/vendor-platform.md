@@ -33,7 +33,7 @@ Outside fit-out vendor companies get real accounts inside the brand's tenant. Th
 No vendor data exists until a business admin creates it:
 
 1. Business admin → **Vendors** → add the company. It gets two short codes (`ABC-1234`): a vendor team code and a Blue Tokai team code.
-   Its record (vendor code, zone, contact person, phone, email, GSTIN, PAN, registered address) and head-counts open from **Details** on its card. The contact email is not a sign-in.
+   Its record (vendor code, zone, contact person, phone, email, GSTIN, PAN, registered address) and head-counts open from **Details** on its card. The contact email is not a sign-in. The API returns the contact, PAN, zone, vendor code and address to the business admin only (`list_vendors`, `details`).
 2. Invite its owner by email. The account is approved, with no password yet.
 3. The owner enters the workspace code, chooses **Vendor login** and creates a password at first sign-in.
 4. The owner shares the vendor team code with their site staff; the business admin shares the Blue Tokai team code with site staff who have no Matrix account. Both join on the Vendor side's **Join** tab.

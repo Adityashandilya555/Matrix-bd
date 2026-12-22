@@ -401,8 +401,9 @@ async def _live_codes(session: AsyncSession, tenant_id: str | UUID) -> dict[tupl
     return {(str(r["vendor_id"]), r["kind"]): r["code"] for r in rows}
 
 
-async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dict]:
-    """Every vendor company in the tenant, with codes and head-counts."""
+async def list_vendors(session: AsyncSession, tenant_id: str | UUID, *, details: bool = False) -> list[dict]:
+    """Every vendor company in the tenant, with codes and head-counts.
+    ``details`` adds VENDOR_DETAILS, which only the business admin may read."""
     rows = (await session.execute(
         text("""
             SELECT v.id, v.name, v.legal_name, v.gstin, v.status, v.created_at,
@@ -426,7 +427,7 @@ async def list_vendors(session: AsyncSession, tenant_id: str | UUID) -> list[dic
     codes = await _live_codes(session, tenant_id)
     return [{
         "id": str(r["id"]), "name": r["name"], "legal_name": r["legal_name"], "gstin": r["gstin"],
-        "status": r["status"], **{k: r[k] for k in VENDOR_DETAILS},
+        "status": r["status"], **({k: r[k] for k in VENDOR_DETAILS} if details else {}),
         "staff_code": codes.get((str(r["id"]), "staff")), "client_code": codes.get((str(r["id"]), "client")),
         "user_count": r["user_count"] or 0, "client_count": r["client_count"] or 0,
         "pending_count": r["pending_count"] or 0, "project_count": r["project_count"] or 0,

@@ -64,7 +64,7 @@ async def test_a_new_vendor_keeps_its_details(engine, maker):  # noqa: F811
                    "contact_email": "asha@example.com", "pan": "AAAAA0000A", "address": "1 Main Road\nDelhi"}
         await vendor_service.create_vendor(s, tenant_id=w["tid"], actor=w["sup"],
                                            body={"name": "Beta", "gstin": "07AAAAA0000A1Z5", **details})
-        by_name = {v["name"]: v for v in await vendor_service.list_vendors(s, w["tid"])}
+        by_name = {v["name"]: v for v in await vendor_service.list_vendors(s, w["tid"], details=True)}
         assert {k: by_name["Beta"][k] for k in details} == details
         assert by_name["Shreeji"]["vendor_code"] is None            # a vendor from before still lists
 
