@@ -101,6 +101,23 @@ it('keeps what was typed when adding a vendor fails, and clears it when it works
   await waitFor(() => expect(name).toHaveValue(''));
 });
 
+it('finds a vendor by name, GSTIN or team code', async () => {
+  api.listVendors.mockResolvedValue({ vendors: [
+    { id: 'v1', name: 'Shreeji', gstin: '27AAUFR7926C1ZQ', staffCode: 'SHR-4827', status: 'active' },
+    { id: 'v2', name: 'Raygar', legalName: null, gstin: null, status: 'active' }] });
+  render(<VendorsTab />);
+  const search = await screen.findByLabelText('Find a vendor');
+  const names = () => ['Shreeji', 'Raygar'].filter((n) => screen.queryByText(n));
+  const find = (value) => { fireEvent.change(search, { target: { value } }); return names(); };
+  expect(names()).toEqual(['Shreeji', 'Raygar']);
+  expect(find(' rayg ')).toEqual(['Raygar']);
+  expect(find('27aauf')).toEqual(['Shreeji']);
+  expect(find('shr-48')).toEqual(['Shreeji']);
+  expect(find('nobody')).toEqual([]);
+  expect(screen.getByText('No vendor matches')).toBeInTheDocument();
+  expect(find('')).toEqual(['Shreeji', 'Raygar']);
+});
+
 describe('the fit-out board', () => {
   const row = (over) => ({ ...project('Indiranagar'), id: 'p1', siteId: 's1', caCode: 'CA-508', vendorId: 'v1', vendorName: 'Shreeji', status: 'active', people: [], ...over });
   const WAITING = row({ status: 'pending', scheduleStatus: 'approval', requestedBy: 'Meera', requestedAt: '2026-12-14T09:00:00Z' });

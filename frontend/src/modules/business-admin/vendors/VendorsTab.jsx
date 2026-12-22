@@ -63,11 +63,10 @@ function Loading() {
 }
 
 // ── Vendors ─────────────────────────────────────────────────────────────────
-function CodeCell({ label, hint, code, onRotate, busy }) {
+function CodeCell({ label, code, onRotate, busy }) {
   return (
     <div style={{ display: 'grid', gap: 4 }}>
       <span style={{ fontSize: 11, color: T.textFaint, fontWeight: 600, textTransform: 'uppercase', letterSpacing: '.06em' }}>{label}</span>
-      {hint && <span style={{ fontSize: 12, color: T.textMuted }}>{hint}</span>}
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         <code style={{ fontSize: 12.5, padding: '3px 8px', borderRadius: 6, background: T.chip, border: `1px solid ${T.line}` }}>{code || '—'}</code>
         <Button size="sm" onClick={onRotate} loading={busy} icon={<Icon.rotate size={14} />}>{code ? 'Rotate' : 'Create'}</Button>
@@ -82,6 +81,9 @@ function VendorsPanel() {
   const [invite, setInvite] = React.useState({});
   const [busy, setBusy] = React.useState(null);
   const [msg, setMsg] = React.useState(null);
+  const [q, setQ] = React.useState('');
+  const needle = q.trim().toLowerCase();
+  const shown = (state.data?.vendors || []).filter((v) => [v.name, v.legalName, v.gstin, v.staffCode, v.clientCode].some((x) => x?.toLowerCase().includes(needle)));
 
   // Resolves to whether it worked, so a form is cleared only once it is saved.
   const run = async (key, fn, done) => {
@@ -117,7 +119,9 @@ function VendorsPanel() {
         {state.status === 'error' && <ErrorState message={state.message} onRetry={load} />}
         {state.status === 'ready' && (state.data.vendors?.length ? (
           <div style={{ display: 'grid', gap: 12 }}>
-            {state.data.vendors.map((v) => (
+            <input type="search" aria-label="Find a vendor" placeholder="Find by name, GSTIN or team code" style={{ ...inputStyle, maxWidth: 380 }} value={q} onChange={(e) => setQ(e.target.value)} />
+            {!shown.length && <EmptyState title="No vendor matches" hint="Try another name, GSTIN or team code." />}
+            {shown.map((v) => (
               <div key={v.id} style={{ border: `1px solid ${T.line}`, borderRadius: 12, padding: 14, display: 'grid', gap: 12 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                   <div><b style={{ fontSize: 15 }}>{v.name}</b>
@@ -130,9 +134,9 @@ function VendorsPanel() {
                 </div>
                 {v.status !== 'active' && <div style={{ fontSize: 12.5, color: T.dangerText }}>Suspended: sign-in and joining are blocked.</div>}
                 <div style={grid(220)}>
-                  <CodeCell label="Vendor team code" hint="The vendor owner shares it with their staff and approves them." code={v.staffCode} busy={busy === `t-${v.id}`}
+                  <CodeCell label="Vendor team code" code={v.staffCode} busy={busy === `t-${v.id}`}
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
-                  <CodeCell label="Blue Tokai team code" hint="For your site staff who have no Matrix account. You approve them in Approvals, then give them sites in Ongoing fit-outs → Allocation." code={v.clientCode} busy={busy === `c-${v.id}`}
+                  <CodeCell label="Blue Tokai team code" code={v.clientCode} busy={busy === `c-${v.id}`}
                     onRotate={() => run(`c-${v.id}`, () => rotateVendorCode(v.id, 'client'), `New Blue Tokai team code for ${v.name}.`)} />
                   <form style={{ display: 'grid', gap: 4 }} onSubmit={(e) => { e.preventDefault(); const em = (invite[v.id] || '').trim(); if (!em) return; run(`i-${v.id}`, () => inviteVendorOwner(v.id, em), `${em} invited as owner. They sign in with your workspace code, choose Vendor login and set a password.`).then((ok) => { if (ok) setInvite((x) => ({ ...x, [v.id]: '' })); }); }}>
                     <label style={labelStyle} htmlFor={`va-inv-${v.id}`}>Invite an owner</label>
