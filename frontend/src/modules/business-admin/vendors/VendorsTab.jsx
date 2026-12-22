@@ -83,7 +83,7 @@ function VendorDetails({ v, onClose }) {
   ];
   const facts = [
     ['Contact person', v.contactName], ['Zone', v.zone],
-    ['Phone', v.contactPhone && <a href={`tel:${v.contactPhone}`}>{v.contactPhone}</a>],
+    ['Phone', v.contactPhone && <a href={`tel:${v.contactPhone.replace(/\s/g, '')}`}>{v.contactPhone}</a>],
     ['Email', v.contactEmail && <a href={`mailto:${v.contactEmail}`}>{v.contactEmail}</a>],
     ['GSTIN', v.gstin], ['PAN', v.pan], ['Vendor code', v.vendorCode], ['Legal name', v.legalName],
   ];
@@ -107,10 +107,11 @@ function VendorDetails({ v, onClose }) {
 }
 
 const NEW_VENDOR = { name: '', legalName: '', vendorCode: '', zone: '', gstin: '', pan: '', contactName: '', contactPhone: '', contactEmail: '', ownerEmail: '', address: '' };
+// Key, label, the longest value the API takes (VendorCreateIn), input type.
 const VENDOR_FIELDS = [
-  ['name', 'Company name'], ['legalName', 'Legal name'], ['vendorCode', 'Vendor code'], ['zone', 'Zone'], ['gstin', 'GSTIN'], ['pan', 'PAN'],
-  ['contactName', 'Contact person'], ['contactPhone', 'Contact phone', 'tel'], ['contactEmail', 'Contact email', 'email'],
-  ['ownerEmail', 'Owner email, creates their login (optional)', 'email'],
+  ['name', 'Company name (required)', 120], ['legalName', 'Legal name', 160], ['vendorCode', 'Vendor code', 40], ['zone', 'Zone', 40],
+  ['gstin', 'GSTIN', 20], ['pan', 'PAN', 20], ['contactName', 'Contact person', 120], ['contactPhone', 'Contact phone', 40, 'tel'],
+  ['contactEmail', 'Contact email', 254, 'email'], ['ownerEmail', 'Owner email, creates their login', 254, 'email'],
 ];
 
 function VendorsPanel() {
@@ -148,8 +149,8 @@ function VendorsPanel() {
         <SectionHeader icon={Icon.box} title="Add a vendor company"
           description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)." />
         <form onSubmit={create} style={grid(200)}>
-          {VENDOR_FIELDS.map(([k, label, type]) => (
-            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
+          {VENDOR_FIELDS.map(([k, label, max, type]) => (
+            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={k === 'name'} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
           ))}
           <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
           <div style={{ alignSelf: 'end' }}><Button type="submit" variant="solid" loading={busy === 'create'}>Add vendor</Button></div>

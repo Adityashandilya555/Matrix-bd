@@ -89,7 +89,10 @@ it('ignores a slow earlier list that arrives after a newer one', async () => {
 
 it('keeps what was typed when adding a vendor fails, and clears it when it works', async () => {
   render(<VendorsTab />);
-  const name = await screen.findByLabelText('Company name');
+  const name = await screen.findByLabelText('Company name (required)');
+  expect(name).toBeRequired();
+  expect(screen.getByLabelText('PAN')).not.toBeRequired();
+  expect(screen.getByLabelText('PAN')).toHaveAttribute('maxlength', '20');
   fireEvent.change(name, { target: { value: 'Acme Interiors' } });
   api.createVendor.mockRejectedValueOnce(new Error('Server is down'));
   fireEvent.click(screen.getByRole('button', { name: 'Add vendor' }));
@@ -121,7 +124,7 @@ it('finds a vendor by name, GSTIN or team code', async () => {
 it("opens a vendor's details in a popup and closes it", async () => {
   api.listVendors.mockResolvedValue({ vendors: [
     { id: 'v1', name: 'Shreeji', status: 'active', userCount: 2, clientCount: 0, pendingCount: 1, projectCount: 3, vendorCode: 'V/7', zone: 'North',
-      contactName: 'Asha', contactPhone: '9800000000', contactEmail: 'asha@x.example', gstin: '07AAAAA0000A1Z5', pan: 'AAAAA0000A', address: '1 Main Road' },
+      contactName: 'Asha', contactPhone: '98000 00000', contactEmail: 'asha@x.example', gstin: '07AAAAA0000A1Z5', pan: 'AAAAA0000A', address: '1 Main Road' },
     { id: 'v2', name: 'Raygar', status: 'active' }] });
   render(<VendorsTab />);
   const details = await screen.findByRole('button', { name: 'Details of Shreeji' });
@@ -129,7 +132,7 @@ it("opens a vendor's details in a popup and closes it", async () => {
   fireEvent.click(details);
   const popup = screen.getByRole('dialog', { name: 'Shreeji' });
   ['V/7', 'North', 'Asha', '07AAAAA0000A1Z5', 'AAAAA0000A', '1 Main Road'].forEach((x) => expect(within(popup).getByText(x)).toBeInTheDocument());
-  expect(within(popup).getByRole('link', { name: '9800000000' })).toHaveAttribute('href', 'tel:9800000000');
+  expect(within(popup).getByRole('link', { name: '98000 00000' })).toHaveAttribute('href', 'tel:9800000000');
   expect(within(popup).getByRole('link', { name: 'asha@x.example' })).toHaveAttribute('href', 'mailto:asha@x.example');
   expect([...popup.querySelectorAll('.vp-tile')].map((t) => t.textContent)).toEqual(['2Vendor users', '0Blue Tokai staff', '1Waiting to join', '3Sites']);
   fireEvent.click(within(popup).getByRole('button', { name: 'Close' }));
