@@ -138,8 +138,6 @@ def test_vendor_is_not_a_read_all_role():
 
 
 def test_every_vendor_portal_route_requires_the_real_vendor_role():
-    from app.routers import vendor_portal
-
     def names(dependant):
         for d in dependant.dependencies:
             yield getattr(d.call, "__qualname__", "")
@@ -147,7 +145,6 @@ def test_every_vendor_portal_route_requires_the_real_vendor_role():
 
     for route in vendor_portal.router.routes:
         assert any(n.startswith("require_real_role") for n in names(route.dependant)), route.path
-
 
 
 # ── The portal is view only ──────────────────────────────────────────────────

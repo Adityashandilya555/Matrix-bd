@@ -43,7 +43,7 @@ function Overview({ p }) {
 }
 
 function Detail({ label, value }) {
-  return <div className="vp-field">{label}<div className="vp-value">{value || 'Not filled in yet'}</div></div>;
+  return <div className="vp-field"><dt>{label}</dt><dd className="vp-value">{value || 'Not filled in yet'}</dd></div>;
 }
 
 function Initiation({ p }) {
@@ -55,12 +55,14 @@ function Initiation({ p }) {
           : <div className="vp-note warn">Not accepted yet. Start date {fmtDate(p.startDate, true)}.</div>}
       </div>
       <div className="vp-card"><h3>2 · People on site</h3>
-        <Detail label="Named full-time supervisor" value={p.supervisorName} />
-        <Detail label="Supervisor phone" value={p.supervisorPhone} />
-        <Detail label="Planned crew size" value={p.crewSize} />
+        <dl className="vp-fields">
+          <Detail label="Named full-time supervisor" value={p.supervisorName} />
+          <Detail label="Supervisor phone" value={p.supervisorPhone} />
+          <Detail label="Planned crew size" value={p.crewSize} />
+        </dl>
       </div>
       <div className="vp-card"><h3>3 · Material delivery plan</h3>
-        <Detail label="Lots and delivery days" value={p.deliveryPlan} />
+        <dl className="vp-fields"><Detail label="Lots and delivery days" value={p.deliveryPlan} /></dl>
       </div>
       <div className="vp-card"><h3>4 · Mobilisation checklist</h3>
         {p.checklist?.length ? <ChecklistView items={p.checklist} /> : <p className="vp-small vp-muted">No checklist items are shown to you.</p>}
@@ -99,8 +101,8 @@ function UpdateLog({ p }) {
     <div className="vp-card">
       <div className="vp-row vp-between"><h3>Update log</h3>
         {log.status === 'ready' && <span className="vp-small vp-muted">{log.data.submittedDays} of {log.data.expectedDays} days on record</span>}</div>
-      {log.status === 'loading' && <p className="vp-muted">Loading…</p>}
-      {log.status === 'error' && <p className="vp-error">{log.message}</p>}
+      {log.status === 'loading' && <p className="vp-muted" role="status">Loading…</p>}
+      {log.status === 'error' && <p className="vp-error" role="alert">{log.message}</p>}
       {log.status === 'ready' && (log.data.entries?.length ? (
         <div className="vp-log">{log.data.entries.map((u) => (u.missed
           ? <div key={u.reportDate} className="vp-logi miss"><div><b>{fmtDate(u.reportDate)}</b><div className="vp-small">Day {u.dayNo}</div></div><div><b>No update.</b> Counted as no progress.</div></div>
