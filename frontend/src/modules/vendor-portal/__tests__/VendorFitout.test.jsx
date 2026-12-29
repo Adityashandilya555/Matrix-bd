@@ -1,19 +1,16 @@
 // skipcq: JS-0833
-// Fit-out v2 in the portal: who files the daily update, who ticks which
-// checklist items, and how late sites are flagged and filtered.
+// Fit-out v2 in the portal: view only for everyone, who sees which checklist
+// items and reports, and how late sites are flagged and filtered.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 
 const getVendorProject = vi.fn();
 const listVendorUpdates = vi.fn();
-const saveVendorInitiation = vi.fn();
 vi.mock('../../../services/api/vendorPortalApi.js', () => ({
   getVendorProject: (...a) => getVendorProject(...a),
   listVendorUpdates: (...a) => listVendorUpdates(...a),
-  saveVendorInitiation: (...a) => saveVendorInitiation(...a),
-  acceptVendorPo: vi.fn(), submitVendorUpdate: vi.fn(),
 }));
 
 const { default: VendorSite } = await import('../VendorSite.jsx');
@@ -23,7 +20,7 @@ const PROJECT = (audience) => ({
   id: 'p1', caCode: null, name: 'Indiranagar 12th Main', city: 'Bengaluru', brand: 'BTC', model: 'Kiosk',
   siteType: 'mall', duration: 70, status: 'active', scheduleStatus: 'late', day: 12, actualPct: 10, plannedPct: 20,
   slipDays: 3, budget: 4200000, poDate: '2026-12-01', startDate: '2026-12-02', targetDate: '2027-02-10',
-  acceptedAt: '2026-12-01T10:00:00Z', updatesOpen: true, audience, canSubmitUpdate: true, vendorName: 'SM Infra',
+  acceptedAt: '2026-12-01T10:00:00Z', updatesOpen: true, audience, vendorName: 'SM Infra',
   attention: true, flags: ['phase_delayed'], delayedPhases: [{ key: 'mob', name: 'Mobilisation', days: 8 }],
   phases: [{ phaseKey: 'mob', name: 'Mobilisation', startDay: 1, endDay: 4, weight: 5, plannedPct: 100, actualPct: 50, delayDays: 8 }],
   checklist: audience === 'client'
@@ -41,7 +38,6 @@ const renderSite = (tab = '') => render(
 beforeEach(() => {
   getVendorProject.mockReset();
   listVendorUpdates.mockReset().mockResolvedValue({ entries: [], submittedDays: 0, expectedDays: 11 });
-  saveVendorInitiation.mockReset().mockResolvedValue({});
 });
 
 describe('VendorSite by audience', () => {
@@ -55,12 +51,16 @@ describe('VendorSite by audience', () => {
     expect(screen.queryByText('PO number')).toBeNull();
   });
 
-  it('lets the vendor team file its own daily update', async () => {
-    getVendorProject.mockResolvedValue(PROJECT('vendor'));
-    renderSite('?tab=update');
-    expect(await screen.findByRole('button', { name: /Submit daily update/ })).toBeInTheDocument();
-    expect(screen.getByText(/\(SM Infra\)/)).toBeInTheDocument();
-    expect(await screen.findByText('Update log')).toBeInTheDocument();
+  // Not accepted and not filled in is the state that used to offer the most to enter.
+  it.each(['vendor', 'client'])('gives the %s side nothing to enter on any tab', async (audience) => {
+    getVendorProject.mockResolvedValue({ ...PROJECT(audience), acceptedAt: null });
+    for (const [tab, seen] of [['', 'Key dates'], ['?tab=init', '1 · Site acceptance'], ['?tab=update', 'Update log']]) {
+      const { container, unmount } = renderSite(tab);
+      expect(await screen.findByText(seen)).toBeInTheDocument();
+      expect(container.querySelectorAll('input:not([disabled]), textarea, select, form')).toHaveLength(0);
+      expect(screen.queryByRole('button', { name: /accept|save|submit|update/i })).toBeNull();
+      unmount();
+    }
   });
 
   it('shows both sides\' reports for a day and marks the one that counts', async () => {
@@ -82,13 +82,7 @@ describe('VendorSite by audience', () => {
     expect(screen.getByText('Counts')).toBeInTheDocument();
   });
 
-  it('lets Blue Tokai staff file the daily update', async () => {
-    getVendorProject.mockResolvedValue(PROJECT('client'));
-    renderSite('?tab=update');
-    expect(await screen.findByRole('button', { name: /Submit daily update/ })).toBeInTheDocument();
-  });
-
-  it('vendor sees only vendor items; Blue Tokai staff tick their own items only', async () => {
+  it('shows each side only the checklist items meant for it', async () => {
     getVendorProject.mockResolvedValue(PROJECT('vendor'));
     const { unmount } = renderSite('?tab=init');
     expect(await screen.findByText('Hoarding up')).toBeInTheDocument();
@@ -97,17 +91,12 @@ describe('VendorSite by audience', () => {
 
     getVendorProject.mockResolvedValue(PROJECT('client'));
     renderSite('?tab=init');
-    const brand = await screen.findByRole('checkbox', { name: 'Mall NOC received' });
+    expect(await screen.findByRole('checkbox', { name: 'Mall NOC received' })).toBeDisabled();
     expect(screen.getByRole('checkbox', { name: 'Hoarding up' })).toBeDisabled();
-    expect(screen.queryByRole('button', { name: 'Accept site' })).toBeNull();
-    fireEvent.click(brand);
-    fireEvent.click(screen.getByRole('button', { name: 'Save checklist' }));
-    // The save runs after a state update; wait for it rather than racing it (flaked in CI).
-    await waitFor(() => expect(saveVendorInitiation).toHaveBeenCalledWith('p1', { checks: { b1: true } }));
   });
 });
 
-describe('Initiation once the vendor has filled it in', () => {
+describe('Initiation details', () => {
   const FILLED = { supervisorName: 'Dev', supervisorPhone: '98450', crewSize: 12, deliveryPlan: 'Lot 1 Monday', initiationLocked: true };
   const HISTORY = [
     { at: '2026-12-14T09:00:00Z', by: 'Asha', field: 'crew_size', label: 'Crew size', from: '10', to: '12' },
@@ -115,7 +104,7 @@ describe('Initiation once the vendor has filled it in', () => {
     { at: '2026-12-13T09:00:00Z', by: 'Ravi', field: 'delivery_plan', label: 'Material delivery plan', from: null, to: 'Lot 1 Monday' },
   ];
 
-  it('shows the vendor the values and the history, with nothing to edit', async () => {
+  it('shows the values and the history, with nothing to edit', async () => {
     getVendorProject.mockResolvedValue({ ...PROJECT('vendor'), ...FILLED, initiationHistory: HISTORY });
     renderSite('?tab=init');
     expect(await screen.findByText('Dev')).toBeInTheDocument();
@@ -124,15 +113,6 @@ describe('Initiation once the vendor has filled it in', () => {
     expect(screen.queryByRole('button', { name: /Save/ })).toBeNull();
     expect(screen.getAllByText('Asha')).toHaveLength(1);           // one save, two changes
     expect(screen.getByText('Ravi')).toBeInTheDocument();
-  });
-
-  it('lets Blue Tokai staff change it, sending only what they changed', async () => {
-    getVendorProject.mockResolvedValue({ ...PROJECT('client'), ...FILLED });
-    renderSite('?tab=init');
-    fireEvent.change(await screen.findByLabelText('Planned crew size'), { target: { value: '15' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Hoarding up' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save initiation details' }));
-    expect(saveVendorInitiation).toHaveBeenCalledWith('p1', { crewSize: 15, checks: { v1: false } });
   });
 
   it('highlights the tab from a change until it is opened', async () => {

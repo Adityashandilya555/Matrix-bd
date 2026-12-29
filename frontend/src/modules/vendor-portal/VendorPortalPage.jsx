@@ -62,8 +62,7 @@ function PortalShell({ onLogout }) {
     user: data.user, vendor: data.vendor, brand: data.brand,
     isOwner: data.user?.vendorRole === 'owner',
     // Blue Tokai staff: they see the sites allocated to them from any vendor, so
-    // `vendor` is null. They file the daily update and tick the client's
-    // checklist; the vendor team accepts and mobilises.
+    // `vendor` is null. Nobody enters site data in the portal: it is view only.
     isClient: data.user?.vendorRole === 'client_staff',
     reloadMe: load,
   } : null), [data, load]);

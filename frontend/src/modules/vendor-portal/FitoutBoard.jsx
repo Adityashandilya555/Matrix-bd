@@ -112,7 +112,7 @@ export function FitoutDetail({ projectId, canEdit = false, onPo, onAllocate }) {
         <ProgressCurve curve={p.curve} duration={p.duration} today={p.status === 'active' ? p.day : 0} />
       </>)}
       {tab === 'init' && (<>
-        <div className="vp-note">{p.initiationLocked ? 'Complete. Only Blue Tokai staff on this site can change it, in the vendor portal.' : 'The vendor is still filling this in.'}</div>
+        <div className="vp-note">{p.initiationLocked ? 'Complete.' : 'Not complete yet.'}</div>
         <dl className="vp-kv">
           <dt>Vendor supervisor</dt><dd>{p.supervisorName || 'Not named'}</dd>
           <dt>Supervisor phone</dt><dd>{p.supervisorPhone || '—'}</dd>

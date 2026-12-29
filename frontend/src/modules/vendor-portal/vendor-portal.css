@@ -1,7 +1,7 @@
 /* Vendor portal — built on the z-matrix tokens (public/colors_and_type.css) so
    it follows the Matrix light/dark theme. --vp-accent is the workspace's
    configurable accent (Vendor settings → Branding); it defaults to the Matrix
-   accent. Mobile-first: site supervisors file daily updates from a phone. */
+   accent. Mobile-first: site supervisors open it on a phone. */
 .vp-root {
   --vp-accent: var(--zm-accent, #496580);
   --vp-ok: #1C7A4C; --vp-ok-soft: rgba(28, 122, 76, .12);

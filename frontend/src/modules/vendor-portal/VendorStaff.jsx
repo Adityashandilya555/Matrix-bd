@@ -89,7 +89,7 @@ export default function VendorStaff() {
         </tbody></table></div>
       </div>
       <div className="vp-card"><h3>Client team on your sites ({clientTeam.length})</h3>
-        <p className="vp-small vp-muted">Your client&#39;s people who follow your sites and file the daily update. Your client manages this list.</p>
+        <p className="vp-small vp-muted">Your client&#39;s people who follow your sites. Your client manages this list.</p>
         {clientTeam.length ? (
           <div className="vp-tbl"><table><tbody>{clientTeam.map((u) => (
             <tr key={u.id}><td>{u.name || u.email}<div className="vp-small vp-muted">{u.email}</div></td><td>{named(u.siteIds)}</td></tr>

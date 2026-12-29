@@ -170,7 +170,7 @@ async def test_both_sides_file_and_blue_tokai_counts(engine, maker):
     w, pid, vendor = await _active_site(engine, maker)
     async with maker() as s:
         mine = await projects.vendor_project_detail(s, tenant_id=w["tid"], user=vendor, project_id=pid)
-        assert mine["can_submit_update"] is True and mine["today"] is None
+        assert mine["today"] is None
         key = _first_phase(mine)
         out = await projects.submit_today(s, tenant_id=w["tid"], actor=vendor, project_id=pid,
                                           body={"progress": {key: 80}, "note": "Vendor says 80", "manpower": 12})
