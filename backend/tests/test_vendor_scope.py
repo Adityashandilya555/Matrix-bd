@@ -170,3 +170,9 @@ async def test_site_data_is_refused_for_everyone_in_the_portal(route):
     with pytest.raises(HTTPException) as e:
         await _portal_writes()[route]("p1", _vendor_claims(vendor_role="owner"))
     assert e.value.status_code == 403 and "view only" in e.value.detail
+
+
+def test_alert_emails_are_off_until_someone_can_enter_the_data():
+    from app.core.config import Settings
+
+    assert Settings.model_fields["vendor_watch_interval_secs"].default == 0

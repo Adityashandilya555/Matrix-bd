@@ -50,7 +50,7 @@ Nobody enters site data in the vendor portal, neither the vendor team nor Blue T
 
 - **On the server:** the routes that used to accept a site, save initiation, tick a checklist or file a daily update answer 403 (`read_only`). `test_vendor_scope.py` fails if a new portal route accepts site data.
 - **Still managed in the portal:** the owner's Team page (code, joining, which staff see which sites). That is access, not site data.
-- **Until the Project module takes over data entry**, no screen can accept a site, fill initiation or file an update. The rules are kept in `accept_po`, `save_initiation` and `submit_today` for it to call. Meanwhile a site not yet accepted stays that way, and active sites collect missed days, turn late and trigger the hourly emails (`VENDOR_WATCH_INTERVAL_SECS=0` stops those).
+- **Until the Project module takes over data entry**, no screen can accept a site, fill initiation or file an update. The rules are kept in `accept_po`, `save_initiation` and `submit_today` for it to call. Meanwhile a site not yet accepted stays that way, and active sites collect missed days and turn late. The alert emails are off by default so nobody is chased for data they cannot enter; set `VENDOR_WATCH_INTERVAL_SECS=3600` when the Project screens ship.
 
 > **Source of Truth**
 > - `backend/app/routers/vendor_portal.py` — `read_only`; `frontend/src/modules/vendor-portal/VendorSite.jsx`.
@@ -173,7 +173,7 @@ A site's PO is one `vendor_projects` row. The vendor portal shows it only while 
 > - `frontend/src/modules/vendor-portal/PoActions.jsx`, `FitoutBoard.jsx`; `ApprovalsPanel` in `VendorsTab.jsx`.
 > - `backend/tests/test_vendor_po_approval_pg.py`.
 
-**Scheduler:** `vendor_watch_service.scan_all` runs hourly (`VENDOR_WATCH_INTERVAL_SECS`, `0` turns it off). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins, the vendor's owner and the Blue Tokai people on that site.
+**Scheduler:** `vendor_watch_service.scan_all` runs every `VENDOR_WATCH_INTERVAL_SECS` (off by default, `3600` for hourly). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins, the vendor's owner and the Blue Tokai people on that site.
 
 > **Source of Truth**
 > - `backend/app/services/vendor_project_service.py`, `backend/app/services/vendor_watch_service.py`.

@@ -116,8 +116,11 @@ class Settings(BaseSettings):
     notification_drain_interval_secs: int = 30
     # Vendor fit-out scheduler: how often to look for sites without a daily
     # update or with a phase past its end day, record them and email the people
-    # responsible (app/services/vendor_watch_service.py). 0 turns it off.
-    vendor_watch_interval_secs: int = Field(3600, ge=0)
+    # responsible (app/services/vendor_watch_service.py). 0 turns it off, and is the
+    # default while the vendor portal is view only: nobody can file an update,
+    # so every active site would be reported daily. Set 3600 (hourly) once the
+    # Project module takes the data.
+    vendor_watch_interval_secs: int = Field(0, ge=0)
 
     # ── NSO platform integration (signed webhooks) ──────────────────────────
     # Fernet key(s) that encrypt each workspace's webhook signing secret at rest.

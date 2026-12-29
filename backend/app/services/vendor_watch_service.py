@@ -10,7 +10,7 @@ flag queues one email through ``notification_outbox`` to:
 * the vendor's owner(s), and
 * the Blue Tokai people allocated to that site (vendor_project_members).
 
-app.main runs it every VENDOR_WATCH_INTERVAL_SECS (0 turns it off).
+app.main runs it every VENDOR_WATCH_INTERVAL_SECS (0, the default, is off).
 """
 from __future__ import annotations
 
