@@ -12,9 +12,9 @@ import { fmtDate } from './format.js';
 const siteLabel = (p) => `${p.caCode ? `${p.caCode} · ` : ''}${p.name}`;
 
 // The sites one staff member sees. New staff see none until the owner picks.
+// Keyed by the saved sites where it is used, so it starts afresh once they change.
 function StaffSites({ person, sites, busy, onSave }) {
   const [picked, setPicked] = React.useState(person.siteIds);
-  React.useEffect(() => { setPicked(person.siteIds); }, [person.siteIds]);
   if (!sites.length) return <span className="vp-muted">No open sites</span>;
   const changed = picked.length !== person.siteIds.length || picked.some((id) => !person.siteIds.includes(id));
   return (
@@ -83,7 +83,7 @@ export default function VendorStaff() {
             <tr key={u.id}><td>{u.name || u.email}<div className="vp-small vp-muted">{u.email}</div></td>
               <td>{u.vendorRole === 'owner' ? 'Owner' : 'Site supervisor'}</td><td>{fmtDate(u.approvedAt)}</td>
               <td>{u.vendorRole === 'owner' ? 'All sites'
-                : <StaffSites person={u} sites={sites} busy={busy === `sites-${u.id}`}
+                : <StaffSites key={u.siteIds.join()} person={u} sites={sites} busy={busy === `sites-${u.id}`}
                     onSave={(ids) => act(`sites-${u.id}`, () => saveVendorStaffSites(u.id, ids), `Sites saved for ${u.name || u.email}.`)} />}</td></tr>
           ))}
         </tbody></table></div>
