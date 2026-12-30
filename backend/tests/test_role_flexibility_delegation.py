@@ -422,6 +422,46 @@ async def test_supervisor_can_self_allocate_design(monkeypatch):
     assert site.design_status == "allocated"
 
 
+async def test_reallocating_a_site_mid_design_keeps_its_stage(monkeypatch):
+    """After a revoke, a new executive picks the site up where it was — the stage
+    is not reset, and the message names that stage rather than the Recce."""
+    site = _site(design_status="in_progress")
+    review = models.DesignReview(site_id=site.id, tenant_id=TENANT, current_stage="2d")
+    sent = []
+
+    async def _fetch_site(session, *, site_id, tenant_id):
+        return site
+
+    async def _existing_review(session, *, site_id):
+        return review
+
+    async def _build(session, s):
+        return {"ok": True}
+
+    async def _capture_notify(*args, **kwargs):
+        sent.append(kwargs)
+
+    monkeypatch.setattr(design_service, "fetch_site_for_update_or_404", _fetch_site)
+    monkeypatch.setattr(design_service, "_fetch_review_or_none", _existing_review)
+    monkeypatch.setattr(design_service, "_build_design_response", _build)
+    monkeypatch.setattr(design_service, "write_audit_event", _noop_audit)
+    monkeypatch.setattr(design_service, "notify_enqueue", _capture_notify)
+
+    executive = _user(role="executive")
+    session = RecordingSession([FakeResult(scalar=executive), FakeResult(scalar=None)])
+    await design_service.svc_allocate_design(
+        session, tenant_id=TENANT, actor=_supervisor(), site_id=site.id,
+        delegate_user_id=executive.id,
+    )
+    assert [o.delegate_user_id for o in session.added
+            if isinstance(o, models.SiteDelegation)] == [executive.id]
+    assert review.current_stage == "2d"
+    assert review.reviewed_by == executive.id
+    assert site.design_status == "in_progress"
+    assert "Current stage: 2D" in sent[0]["body"]
+    assert "Recce" not in sent[0]["body"]
+
+
 async def test_business_admin_passes_design_submit_gate(monkeypatch):
     """A business admin (real_role) uploading as executive needs no allocation."""
     site = _site()

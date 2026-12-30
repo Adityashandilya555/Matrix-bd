@@ -1,5 +1,5 @@
 // skipcq: JS-0833
-// Two things are locked here.
+// Three things are locked here.
 //
 // 1. THE RE-UPLOAD BUG. A rejected deliverable still has a file attached, so the
 //    backend mints a fresh Supabase signed URL for it on EVERY response. That URL
@@ -11,25 +11,31 @@
 //
 // 2. TWO-STAGE GFC. Approving 3D no longer auto-sends the site to the admin;
 //    a supervisor must press "Send for GFC approval".
+//
+// 3. REALLOCATION. The picker only showed for 'pending'/'allocated' sites, so
+//    revoking the executive once work had started left no way to add another.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const getDesignReview = vi.fn();
 const requestGfcApproval = vi.fn();
+const allocateDesign = vi.fn();
+const revokeDesignAllocation = vi.fn();
+const listDesignDelegationsForSite = vi.fn();
 let currentRole = 'executive';
 
 vi.mock('../../../services/api/designApi.js', () => ({
   getDesignReview: (...a) => getDesignReview(...a),
   requestGfcApproval: (...a) => requestGfcApproval(...a),
-  allocateDesign: vi.fn(),
-  revokeDesignAllocation: vi.fn(),
-  listDesignDelegationsForSite: async () => ({ items: [] }),
+  allocateDesign: (...a) => allocateDesign(...a),
+  revokeDesignAllocation: (...a) => revokeDesignAllocation(...a),
+  listDesignDelegationsForSite: (...a) => listDesignDelegationsForSite(...a),
   submitDeliverable: vi.fn(),
   uploadDeliverable: vi.fn(),
   reviewDeliverable: vi.fn(),
 }));
-vi.mock('../../../services/api/adapters/httpAdapter.js', () => ({ listMyTeam: async () => [] }));
+vi.mock('../../../services/api/adapters/httpAdapter.js', () => ({ listMyTeam: async () => [{ id: 'e2', name: 'Vatsal' }] }));
 vi.mock('../../../state/SessionContext.jsx', () => ({
   useSession: () => ({ role: currentRole, session: {}, user: { id: 'u1' } }),
 }));
@@ -63,6 +69,9 @@ beforeEach(() => {
   currentRole = 'executive';
   getDesignReview.mockReset();
   requestGfcApproval.mockReset();
+  allocateDesign.mockReset();
+  revokeDesignAllocation.mockReset();
+  listDesignDelegationsForSite.mockReset().mockResolvedValue({ items: [] });
 });
 
 // ── 1. Re-upload ────────────────────────────────────────────────────────────
@@ -181,5 +190,59 @@ describe('two-stage GFC', () => {
     expect(
       await screen.findByRole('button', { name: /send to supervisor for approval/i }),
     ).toBeInTheDocument();
+  });
+});
+
+// ── 3. Reallocation ─────────────────────────────────────────────────────────
+
+describe('reallocating a site mid-design', () => {
+  const to = (delegateUserId, delegateName) => ({ items: [{ delegateUserId, delegateName }] });
+
+  it('lets the supervisor pick a new executive after revoking the old one', async () => {
+    currentRole = 'supervisor';
+    const user = userEvent.setup();
+    getDesignReview.mockResolvedValue(review({ currentStage: '2d' }));
+    listDesignDelegationsForSite.mockResolvedValue(to('e1', 'Bhavya'));
+    revokeDesignAllocation.mockResolvedValue({});
+    allocateDesign.mockResolvedValue(review({ currentStage: '2d' }));
+    render(<DesignReviewPage/>);
+
+    await user.click(await screen.findByRole('button', { name: 'Revoke' }));
+    await user.selectOptions(await screen.findByRole('combobox'), 'e2');
+    listDesignDelegationsForSite.mockResolvedValue(to('e2', 'Vatsal'));
+    await user.click(screen.getByRole('button', { name: 'Allocate' }));
+
+    expect(allocateDesign).toHaveBeenCalledWith('s1', 'e2');
+    expect(await screen.findByText(/Allocated · Vatsal/)).toBeInTheDocument();
+  });
+
+  it('lets a supervisor who delegated the site to themselves upload', async () => {
+    currentRole = 'supervisor';
+    getDesignReview.mockResolvedValue(review());
+    listDesignDelegationsForSite.mockResolvedValue(to('u1', 'Me'));
+    render(<DesignReviewPage/>);
+
+    await screen.findByText(/Allocated · Me/);
+    expect(screen.getByRole('button', { name: /upload & approve/i })).toBeInTheDocument();
+  });
+
+  it('keeps the upload away from the supervisor while an executive holds the site', async () => {
+    currentRole = 'supervisor';
+    getDesignReview.mockResolvedValue(review());
+    listDesignDelegationsForSite.mockResolvedValue(to('e1', 'Bhavya'));
+    render(<DesignReviewPage/>);
+
+    await screen.findByText(/Allocated · Bhavya/);
+    expect(screen.queryByRole('button', { name: /upload & approve/i })).toBeNull();
+  });
+
+  it('does not offer the picker when the current allocation failed to load', async () => {
+    currentRole = 'supervisor';
+    getDesignReview.mockResolvedValue(review());
+    listDesignDelegationsForSite.mockRejectedValue(new Error('down'));
+    render(<DesignReviewPage/>);
+
+    await screen.findByText(/could not load the current allocation/i);
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 });
