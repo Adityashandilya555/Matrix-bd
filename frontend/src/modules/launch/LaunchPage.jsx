@@ -17,6 +17,7 @@ import LaunchReviewModal from './LaunchReviewModal.jsx';
 import ClosureDetailsDrawer from './ClosureDetailsDrawer.jsx';
 import { keyActivate } from '../../lib/a11y.js';
 import { displayCode } from '../../lib/displayCode.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // LaunchPage — BD-facing page for the post-NSO validation loop.
 //
@@ -153,11 +154,8 @@ export default function LaunchPage() {
   // Scope filter for exec view (NSO sites tab)
   const rows = isExec ? filterByScope(allRows, role, user) : allRows;
   const filtered = rows.filter((site) => {
-    if (needle) {
-      const owner = site.createdBy?.name || site.createdBy || '';
-      const hay = `${site.caCode || ''} ${site.code || ''} ${site.name || ''} ${site.city || ''} ${owner}`.toLowerCase();
-      if (!hay.includes(needle)) return false;
-    }
+    const owner = site.createdBy?.name || site.createdBy;
+    if (!matchesSearch(q, [site.caCode, site.code, site.name, site.city, owner])) return false;
     return inRange(site.updatedAt, range.from, range.to);
   });
   const dateActive = !!(range.from || range.to);
@@ -181,12 +179,9 @@ export default function LaunchPage() {
   // Shared by both queue tables. The launch queue is a raw snake_case
   // pass-through while the closure queue is camelCased by its adapter, so each
   // field is read under either spelling.
-  const matchesQuery = (row, extra = '') => {
-    if (!needle) return true;
-    const code = row.ca_code || row.caCode || row.site_code || row.siteCode || '';
-    const name = row.site_name || row.siteName || '';
-    return `${code} ${name} ${row.city || ''} ${extra}`.toLowerCase().includes(needle);
-  };
+  const matchesQuery = (row, extra) => matchesSearch(q, [
+    row.ca_code || row.caCode || row.site_code || row.siteCode, row.site_name || row.siteName, row.city, extra,
+  ]);
 
   const launchedFiltered = launchedItems.filter((i) => matchesQuery(i));
 

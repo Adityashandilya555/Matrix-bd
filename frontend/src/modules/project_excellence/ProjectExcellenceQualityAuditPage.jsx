@@ -3,6 +3,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import { useSession } from '../../state/SessionContext.jsx';
 import { usePageContext } from '../../App.jsx';
 import { ROUTES } from '../../router/routes.js';
@@ -17,6 +18,7 @@ import {
   revokeQAAllocation,
 } from '../../services/api/projectExcellenceApi.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // Project Excellence → Quality Audit. The chain: the project executive sets the
 // quality-audit date → the project supervisor approves → it lands here. The PE
@@ -157,6 +159,7 @@ export default function ProjectExcellenceQualityAuditPage() {
   const myUserId = session?.userId || session?.id || session?.sub || null;
   const [state, setState] = React.useState({ status: 'loading', items: [], error: null });
   const [filter, setFilter] = React.useState(null);         // null | 'primary' | 'secondary'
+  const [search, setSearch] = React.useState('');
   const [dialogSiteId, setDialogSiteId] = React.useState(null);
   const [team, setTeam] = React.useState([]);
   const [allocation, setAllocation] = React.useState(null); // QA delegation of the open dialog's site
@@ -206,8 +209,9 @@ export default function ProjectExcellenceQualityAuditPage() {
   const items = state.items;
   const primaryPending = items.filter(needsPrimary).length;
   const secondaryPending = items.filter(needsSecondary).length;
-  const visible = filter === 'primary' ? items.filter(needsPrimary)
-    : filter === 'secondary' ? items.filter(needsSecondary) : items;
+  const visible = (filter === 'primary' ? items.filter(needsPrimary)
+    : filter === 'secondary' ? items.filter(needsSecondary) : items)
+    .filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city, row.qaReportDelegateName]));
   const dialogRow = items.find((r) => r.siteId === dialogSiteId) || null;
 
   // Signed before/after PDF URLs for the open dialog — refetched when an upload
@@ -321,6 +325,10 @@ export default function ProjectExcellenceQualityAuditPage() {
         </div>
       )}
 
+      {state.status === 'ready' && items.length > 0 && (
+        <div style={{ display: 'flex' }}><SearchBox value={search} onChange={setSearch} placeholder="Search code, site, city, person…"/></div>
+      )}
+
       {state.status === 'loading' && (
         <div className="zm-glass" style={{ padding: 24, textAlign: 'center', color: 'var(--zm-fg-3)' }}>Loading the quality-audit queue…</div>
       )}
@@ -329,7 +337,7 @@ export default function ProjectExcellenceQualityAuditPage() {
       {state.status === 'ready' && visible.length === 0 && (
         <div className="zm-glass" style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)' }}>
           <Icon name="box" size={20}/>
-          <p style={{ margin: '12px 0 0' }}>{filter ? 'No sites match this filter.' : 'No sites awaiting quality-audit reports.'}</p>
+          <p style={{ margin: '12px 0 0' }}>{search.trim() ? `No sites match “${search.trim()}”.` : filter ? 'No sites match this filter.' : 'No sites awaiting quality-audit reports.'}</p>
         </div>
       )}
 

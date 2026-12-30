@@ -2,15 +2,17 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import SubFilterPill from '../shared/primitives/SubFilterPill.jsx';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useSession } from '../../state/SessionContext.jsx';
 import { getProjectQueue } from '../../services/api/projectApi.js';
 import { projectSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const STATUS_LABELS = {
   pending: 'Awaiting allocation',
@@ -58,22 +60,24 @@ export default function ProjectQueuePage({ mode = 'pipeline' }) {
   const { role } = useSession();
   const isSupervisor = role === 'supervisor';
   // "View more" batch pager — `total` is the server COUNT(*) of the whole queue;
-  // `items` are the rows loaded so far (client mode/status filters operate over
-  // these accumulated rows).
-  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getProjectQueue({ limit, offset }));
-
+  // `items` are the rows loaded so far. Search and the status filter run over
+  // these, so using either loads the remaining batches.
   // ?filter=<projectStatus> deep link (HashRouter — read location.search via
   // react-router, never window.location.search).
   const filterParam = new URLSearchParams(location.search).get('filter');
   const [statusFilter, setStatusFilter] = React.useState(
     STATUS_FILTERS.some((f) => f.key === filterParam) ? filterParam : 'all',
   );
+  const [search, setSearch] = React.useState('');
+  const narrowed = Boolean(search.trim()) || statusFilter !== 'all';
+  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
+    usePagedList(({ limit, offset }) => getProjectQueue({ limit, offset }), { loadAll: narrowed });
   // Re-sync when the param changes; reset when it goes away or when the same
   // mounted component flips between Pipeline and Sites (router reuses it).
   React.useEffect(() => {
     setStatusFilter(STATUS_FILTERS.some((f) => f.key === filterParam) ? filterParam : 'all');
   }, [filterParam, mode]);
+  React.useEffect(() => { setSearch(''); }, [mode]);
 
   useFocusSite(); // scroll/flash a row reached via ?focus=<siteId>
 
@@ -86,13 +90,14 @@ export default function ProjectQueuePage({ mode = 'pipeline' }) {
   // quality-audit doc + inspection date (quality_audit_status leaves 'pending').
   const inSites = (row) => !!row.qualityAuditStatus && row.qualityAuditStatus !== 'pending';
   const modeItems = items.filter((row) => (mode === 'sites' ? inSites(row) : !inSites(row)));
+  const found = modeItems.filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city, row.allocatedToName]));
   const statusCounts = STATUS_FILTERS.reduce((acc, f) => {
-    acc[f.key] = modeItems.filter((row) => row.projectStatus === f.key).length;
+    acc[f.key] = found.filter((row) => row.projectStatus === f.key).length;
     return acc;
   }, {});
   const visibleItems = statusFilter === 'all'
-    ? modeItems
-    : modeItems.filter((row) => row.projectStatus === statusFilter);
+    ? found
+    : found.filter((row) => row.projectStatus === statusFilter);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, height: 'calc(100vh - 152px)', minHeight: 400 }}>
@@ -116,13 +121,17 @@ export default function ProjectQueuePage({ mode = 'pipeline' }) {
         </div>
       )}
 
-      {status === 'ready' && modeItems.length > 0 && (
+      {status === 'ready' && items.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {STATUS_FILTERS.filter((f) => statusCounts[f.key] > 0 || f.key === statusFilter).map((f) => (
+          <SearchBox value={search} onChange={setSearch} placeholder="Search code, site, city, person…"/>
+          {/* A status nobody has loaded yet still gets its pill while more batches remain. */}
+          {STATUS_FILTERS.filter((f) => (
+            hasMore || f.key === statusFilter || modeItems.some((row) => row.projectStatus === f.key)
+          )).map((f) => (
             <SubFilterPill
               key={f.key}
               label={f.label}
-              count={statusCounts[f.key]}
+              count={statusCounts[f.key] || (hasMore ? undefined : 0)}
               color={f.color}
               active={statusFilter === f.key}
               onClick={() => setStatusFilter((s) => (s === f.key ? 'all' : f.key))}
@@ -135,8 +144,8 @@ export default function ProjectQueuePage({ mode = 'pipeline' }) {
         <div className="zm-glass" style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)' }}>
           <Icon name="box" size={20}/>
           <p style={{ margin: '12px 0 0' }}>
-            {statusFilter !== 'all' && modeItems.length > 0
-              ? 'No sites match the current status filter.'
+            {narrowed && items.length > 0
+              ? emptySearchText(search.trim() ? `No sites match “${search.trim()}”.` : 'No sites match the current status filter.', { hasMore, error })
               : mode === 'sites'
                 ? 'No sites have reached the quality-audit stage yet.'
                 : 'No design-approved sites are waiting for Project right now.'}

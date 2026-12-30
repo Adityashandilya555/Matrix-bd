@@ -2,15 +2,17 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import SubFilterPill from '../shared/primitives/SubFilterPill.jsx';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useSession } from '../../state/SessionContext.jsx';
 import { getPEQueue } from '../../services/api/projectExcellenceApi.js';
 import { projectExcellenceSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const STATUS_LABELS = {
   pending: 'Awaiting allocation',
@@ -61,11 +63,15 @@ export default function ProjectExcellenceQueuePage({ mode = 'pipeline' }) {
   const navigate = useNavigate();
   const { role } = useSession();
   // "View more" batch pager — `total` is the server COUNT(*) of the whole PE
-  // queue; `items` are the rows loaded so far (client mode/status filters
-  // operate over these accumulated rows).
-  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getPEQueue({ limit, offset }));
+  // queue; `items` are the rows loaded so far. Search and the status filter run
+  // over these, so using either loads the remaining batches.
   const [statusFilter, setStatusFilter] = React.useState('all');
+  const [search, setSearch] = React.useState('');
+  const narrowed = Boolean(search.trim()) || statusFilter !== 'all';
+  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
+    usePagedList(({ limit, offset }) => getPEQueue({ limit, offset }), { loadAll: narrowed });
+  // Pipeline and History are the same mounted component, with different statuses.
+  React.useEffect(() => { setStatusFilter('all'); setSearch(''); }, [mode]);
 
   useFocusSite();
 
@@ -78,13 +84,14 @@ export default function ProjectExcellenceQueuePage({ mode = 'pipeline' }) {
   const scopedItems = isHistory
     ? items.filter((row) => HISTORY_STATUSES.includes(row.excellenceStatus))
     : items;
+  const found = scopedItems.filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city, row.allocatedToName]));
   const statusCounts = filters.reduce((acc, f) => {
-    acc[f.key] = scopedItems.filter((row) => row.excellenceStatus === f.key).length;
+    acc[f.key] = found.filter((row) => row.excellenceStatus === f.key).length;
     return acc;
   }, {});
   const visibleItems = statusFilter === 'all'
-    ? scopedItems
-    : scopedItems.filter((row) => row.excellenceStatus === statusFilter);
+    ? found
+    : found.filter((row) => row.excellenceStatus === statusFilter);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, height: 'calc(100vh - 152px)', minHeight: 400 }}>
@@ -106,13 +113,17 @@ export default function ProjectExcellenceQueuePage({ mode = 'pipeline' }) {
         <div className="zm-glass" style={{ padding: 18, color: 'var(--zm-danger)' }}>{error}</div>
       )}
 
-      {status === 'ready' && scopedItems.length > 0 && (
+      {status === 'ready' && items.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {filters.filter((f) => statusCounts[f.key] > 0 || f.key === statusFilter).map((f) => (
+          <SearchBox value={search} onChange={setSearch} placeholder="Search code, site, city, person…"/>
+          {/* A status nobody has loaded yet still gets its pill while more batches remain. */}
+          {filters.filter((f) => (
+            hasMore || f.key === statusFilter || scopedItems.some((row) => row.excellenceStatus === f.key)
+          )).map((f) => (
             <SubFilterPill
               key={f.key}
               label={f.label}
-              count={statusCounts[f.key]}
+              count={statusCounts[f.key] || (hasMore ? undefined : 0)}
               color={f.color}
               active={statusFilter === f.key}
               onClick={() => setStatusFilter((s) => (s === f.key ? 'all' : f.key))}
@@ -125,8 +136,8 @@ export default function ProjectExcellenceQueuePage({ mode = 'pipeline' }) {
         <div className="zm-glass" style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)' }}>
           <Icon name="box" size={20}/>
           <p style={{ margin: '12px 0 0' }}>
-            {statusFilter !== 'all' && scopedItems.length > 0
-              ? 'No sites match the current status filter.'
+            {narrowed && items.length > 0
+              ? emptySearchText(search.trim() ? `No sites match “${search.trim()}”.` : 'No sites match the current status filter.', { hasMore, error })
               : isHistory
                 ? 'No project-excellence sites have been approved or completed yet.'
                 : 'No design-GFC-approved sites are waiting for Project Excellence right now.'}

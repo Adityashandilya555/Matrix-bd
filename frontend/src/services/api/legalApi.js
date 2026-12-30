@@ -31,6 +31,7 @@ function queueItemFromServer(row) {
     ddStage:          row.dd_stage || 'published',
     legalReviewAt:    row.legal_review_at,
     submittedByName:  row.submitted_by_name,
+    allocatedToName:  row.allocated_to_name,
   };
 }
 

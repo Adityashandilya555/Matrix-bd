@@ -3,6 +3,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import { useSession } from '../../state/SessionContext.jsx';
 import { usePageContext } from '../../App.jsx';
 import { ROUTES } from '../../router/routes.js';
@@ -13,6 +14,7 @@ import {
   markQAReportsViewed,
 } from '../../services/api/projectApi.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // NSO Handover tab — project-completed sites awaiting the supervisor's push to
 // NSO. The push is gated on Project Excellence having pushed BOTH quality-audit
@@ -68,6 +70,7 @@ export default function NsoHandoverPage() {
   const isSupervisor = role === 'supervisor';
   const [state, setState] = React.useState({ status: 'loading', items: [], total: 0, error: null });
   const [filter, setFilter] = React.useState(null);
+  const [search, setSearch] = React.useState('');
   const [pushingId, setPushingId] = React.useState(null);
   const [pushError, setPushError] = React.useState(null);
   const [viewSiteId, setViewSiteId] = React.useState(null);
@@ -94,8 +97,9 @@ export default function NsoHandoverPage() {
   const items = state.items;
   const primaryPending = items.filter(needsPrimary).length;
   const secondaryPending = items.filter(needsSecondary).length;
-  const visible = filter === 'primary' ? items.filter(needsPrimary)
-    : filter === 'secondary' ? items.filter(needsSecondary) : items;
+  const visible = (filter === 'primary' ? items.filter(needsPrimary)
+    : filter === 'secondary' ? items.filter(needsSecondary) : items)
+    .filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city]));
   const viewRow = items.find((r) => r.siteId === viewSiteId) || null;
 
   const handlePush = React.useCallback((row) => {
@@ -178,6 +182,10 @@ export default function NsoHandoverPage() {
         </div>
       )}
 
+      {state.status === 'ready' && items.length > 0 && (
+        <div style={{ display: 'flex' }}><SearchBox value={search} onChange={setSearch}/></div>
+      )}
+
       {pushError && <div className="zm-glass" style={{ padding: 14, color: 'var(--zm-danger)' }}>{pushError}</div>}
       {state.status === 'loading' && <div className="zm-glass" style={{ padding: 24, textAlign: 'center', color: 'var(--zm-fg-3)' }}>Loading NSO handover queue...</div>}
       {state.error && <div className="zm-glass" style={{ padding: 18, color: 'var(--zm-danger)' }}>{state.error}</div>}
@@ -185,7 +193,7 @@ export default function NsoHandoverPage() {
       {state.status === 'ready' && visible.length === 0 && (
         <div className="zm-glass" style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)' }}>
           <Icon name="route" size={20}/>
-          <p style={{ margin: '12px 0 0' }}>{filter ? 'No sites match this filter.' : 'No project-completed sites are waiting for NSO handover right now.'}</p>
+          <p style={{ margin: '12px 0 0' }}>{search.trim() ? `No sites match “${search.trim()}”.` : filter ? 'No sites match this filter.' : 'No project-completed sites are waiting for NSO handover right now.'}</p>
         </div>
       )}
 

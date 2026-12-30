@@ -21,6 +21,7 @@ import {
 import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const CONFIG = {
   legal: {
@@ -357,8 +358,7 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
 
   // Search and the state filter run in the browser over loaded rows, so using
   // either loads the remaining batches and covers every site in the module.
-  const needle = query.trim().toLowerCase();
-  const narrowed = Boolean(needle) || stateFilter !== 'all';
+  const narrowed = Boolean(query.trim()) || stateFilter !== 'all';
   const {
     items, total, status, error, hasMore, loadingMore, loadMore, reload: loadList,
   } = usePagedList(
@@ -383,10 +383,7 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
 
   const filtered = items.filter((item) => {
     if (stateFilter !== 'all' && moduleState(moduleKey, item) !== stateFilter) return false;
-    if (!needle) return true;
-    return [item.siteCode, item.caCode, item.siteName, item.city, item.submittedByName]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(needle));
+    return matchesSearch(query, [item.siteCode, item.caCode, item.siteName, item.city, item.submittedByName]);
   });
 
   const count = narrowed ? filtered.length : total;

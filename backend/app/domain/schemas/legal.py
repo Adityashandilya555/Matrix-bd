@@ -169,6 +169,7 @@ class LegalQueueItem(BaseModel):
     dd_stage:        ChecklistStage = "published"
     legal_review_at: Optional[datetime] = None
     submitted_by_name: Optional[str] = None
+    allocated_to_name: Optional[str] = None
 
 
 class LegalQueueResponse(BaseModel):
