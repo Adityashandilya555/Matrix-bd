@@ -14,15 +14,17 @@ export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : m
 export const money = (n) => { const [unit, name] = n >= 1e7 ? [1e7, 'Cr'] : [1e5, 'L']; return `₹${(n / unit).toLocaleString('en-IN', { maximumSignificantDigits: 3 })} ${name}`; };
 export const sum = (list, pick) => list.reduce((n, x) => n + (Number(pick(x)) || 0), 0);
 
-// What the daily reports say about each activity: { [id]: { doneOn, delays } }.
+// What the daily reports say about each activity: { [id]: { pct, doneOn, delays } }.
+// At 100% it is finished, on the day of that report.
 // Reports are the only record, so a missed day filled in later, or a changed
 // report, is worked in at its own date.
 export function workOf(reports) {
   const work = {};
-  [...reports].sort((a, b) => (a.on < b.on ? -1 : 1)).forEach(({ on, by, tasks }) => tasks.forEach(({ id, done, extra, comment }) => {
-    const w = work[id] || (work[id] = { delays: [] });
+  [...reports].sort((a, b) => (a.on < b.on ? -1 : 1)).forEach(({ on, by, tasks }) => tasks.forEach(({ id, pct, extra, comment }) => {
+    const w = work[id] || (work[id] = { pct: 0, delays: [] });
     if (w.doneOn) return;
-    if (done) w.doneOn = on;
+    w.pct = pct;
+    if (pct >= 100) w.doneOn = on;
     else if (extra) w.delays.push({ days: extra, on, by, reason: comment });
   }));
   return work;
@@ -41,15 +43,15 @@ export function schedule({ template, siteType, startDate: start }, work = {}) {
   const count = () => { const over = to - from + 1 - base; lost += Math.max(0, over); saved += Math.max(0, -over); };
   const stages = template.stages.map((s) => {
     const [first, baseFirst] = [to + 1, baseTo + 1];
-    const tasks = s.tasks.map(({ id, name, boq, days }) => {
+    const tasks = s.tasks.map(({ id, name, boq, days, weight = 1 }) => {
       const own = days[siteType];
       if (own) { count(); base = own; baseFrom = baseTo + 1; baseTo += own; from = to + 1; }
-      const { doneOn, delays = [] } = work[id] || {};
+      const { doneOn, delays = [], pct = 0 } = work[id] || {};
       const doneDay = doneOn && daysBetween(start, doneOn) + 1;
       const firstDay = doneDay ? Math.min(from, doneDay) : from;
       const lastDay = doneDay || from + base + sum(delays, (d) => d.days) - 1;
       to = Math.max(to, lastDay);
-      return { id, name, boq, stage: s.id, doneOn, delays, days: lastDay - firstDay + 1, start: date(firstDay), end: date(lastDay),
+      return { id, name, boq, weight, stage: s.id, pct: doneOn ? 100 : pct, doneOn, delays, days: lastDay - firstDay + 1, start: date(firstDay), end: date(lastDay),
         base: { days: base, start: date(baseFrom), end: date(baseTo) } };
     });
     const start1 = tasks.reduce((d, t) => (t.start < d ? t.start : d), date(first));
@@ -81,8 +83,11 @@ export function forecast(site, work, today) {
 export const daysLate = (plan) => daysBetween(plan.base.launch, plan.launch);
 
 export const lateText = (n) => (n > 0 ? `${plural(n, 'day')} late` : n < 0 ? `${plural(-n, 'day')} ahead` : 'on time');
-// The progress people last reported for a stage. Reports are kept newest first.
-export const reported = (reports, stageId) => reports.find((r) => r.progress?.[stageId] !== undefined)?.progress[stageId] || 0;
+// How much of a stage is done, 0 to 1. Its activities count equally unless the
+// template gives them other weights.
+export const doneOf = ({ tasks }) => sum(tasks, (t) => t.pct * t.weight) / (100 * sum(tasks, (t) => t.weight));
+// A percentage to show. Nothing reads 100% before it is finished.
+export const whole = (n) => (n >= 100 ? 100 : Math.min(99, Math.round(n)));
 // The vendors of a site, each once, in stage order.
 export const vendorsOf = (vendors) => [...new Set(Object.values(vendors || {}))].filter(Boolean);
 
@@ -90,6 +95,16 @@ const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 // How much of the project the baseline expects done by the end of `day`.
 export const plannedOf = (stage, day) => stage.limit * clamp((day - stage.base.startDay + 1) / stage.base.days, 0, 1);
 export const plannedPct = (plan, day) => sum(plan.stages, (s) => plannedOf(s, day));
+
+// Work done on each day with a report, oldest first, beside the plan for that day.
+export function history({ plan, reports, startDate }) {
+  const pct = {};
+  return [...reports].reverse().map(({ on, tasks }) => {
+    tasks.forEach((t) => { pct[t.id] = t.pct; });
+    const day = daysBetween(startDate, on) + 1;
+    return { on, day, planned: plannedPct(plan, day), done: sum(plan.stages, (s) => s.limit * doneOf({ tasks: s.tasks.map((t) => ({ ...t, pct: pct[t.id] || 0 })) })) };
+  });
+}
 
 // A stage payment against the project budget. The limit is compared in whole
 // paise, not in rounded percentages, so "5.0% of 5%" is never wrongly over.
@@ -127,14 +142,14 @@ function missingDays(site, plan, today) {
 
 // Everything the screens show about a site, worked out from what was entered.
 // A site follows the template version its PO was issued with; before that, the latest.
-export function derive(saved, me, templates) {
+// `role` is who is looking: executive, supervisor or admin.
+export function derive(saved, me, templates, role) {
   const site = { ...saved, template: templates[(saved.po?.template || templates.length) - 1] };
   const today = localToday();
   const work = workOf(site.reports);
   const plan = site.startDate ? schedule(site, work) : null;
-  // People report the progress; only a stage with every activity finished is full.
-  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(reported(site.reports, s.id), s.limit - 1)])) : {};
-  const actual = sum(Object.values(progress), (x) => x);
+  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.limit * doneOf(s)])) : {};
+  const actual = plan?.stages.every((s) => s.done) ? 100 : sum(Object.values(progress), (x) => x);
   const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
     .map((s) => ({ stage: s, ...site.payments[s.id], ...payment(site.payments[s.id].amount, site.budget, s.limit) })) : [];
   const day = plan ? daysBetween(plan.start, today) + 1 : 0;
@@ -143,11 +158,11 @@ export function derive(saved, me, templates) {
   const expected = begun ? forecast(site, work, today) : plan;
   const late = begun ? daysLate(expected) : 0;
   return {
-    ...site, me, today, plan, expected, progress, actual, day, released, running, late,
+    ...site, me, role, mine: role === 'executive' && site.executive === me, today, plan, expected, progress, actual, day, released, running, late,
     lost: expected?.lost || 0, saved: expected?.saved || 0, vendorNames: vendorsOf(site.vendors),
     overdue: running ? overdue(plan, today) : [],
     missing: begun ? missingDays(site, plan, today) : [],
-    paid: sum(released, (p) => p.amount),
+    paid: sum(Object.values(site.payments), (p) => (p.releasedOn ? p.amount : 0)),
     overBy: sum(released, (p) => p.overBy),
     planned: plan ? plannedPct(plan, day) : 0,
     status: statusOf(site, plan, actual, late, today),
@@ -161,6 +176,5 @@ export const matches = (s, q) => [s.caCode, s.name, s.city, ...s.vendorNames].so
 export function answersOf(fields, report) {
   const given = fields.map((f) => ({ ...f, value: report.answers[f.id] }));
   const bad = given.filter((f) => f.warn && (f.type === 'tick' ? !f.value : f.value));
-  const say = (f) => `${f.label}: ${f.type === 'tick' ? (f.value ? 'yes' : 'no') : f.value}`;
-  return { bad: bad.map(say), rest: given.filter((f) => !bad.includes(f) && f.value).map(say) };
+  return { bad: bad.map((f) => `${f.label}: ${f.type === 'tick' ? 'no' : f.value}`), rest: given.filter((f) => !bad.includes(f) && f.value) };
 }

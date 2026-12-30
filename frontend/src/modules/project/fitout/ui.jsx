@@ -10,15 +10,18 @@ import Icon from '../../shared/primitives/Icon.jsx';
 export function Popup({ title, side = false, wide = false, onClose, children }) {
   const ref = React.useRef(null);
   const titleId = React.useId();
-  React.useEffect(() => { if (!ref.current.open) ref.current.showModal(); }, []);
+  // Focus starts on the title, so it is read out first and no button lights up.
+  const heading = React.useRef(null);
+  React.useEffect(() => { if (!ref.current.open) ref.current.showModal(); heading.current.focus(); }, []);
   const close = () => ref.current.close();
   return (
-    // Pressing outside closes it too; the close button is the keyboard way.
+    // Pressing outside closes it too; the close button is the keyboard way. React
+    // hands a popup's close on to the popup it was opened from, so each heeds only its own.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
-    <dialog ref={ref} className={`fo-pop${side ? ' side' : ''}${wide ? ' wide' : ''}`} aria-labelledby={titleId} onClose={onClose}
+    <dialog ref={ref} className={`fo-pop${side ? ' side' : ''}${wide ? ' wide' : ''}`} aria-labelledby={titleId} onClose={(e) => { if (e.target === ref.current) onClose(); }}
       onMouseDown={(e) => { if (e.target === ref.current) close(); }}>
       <div className="fo-pop-in">
-        <header><h2 id={titleId}>{title}</h2>
+        <header><h2 id={titleId} ref={heading} tabIndex={-1}>{title}</h2>
           <button type="button" className="fo-x" aria-label="Close" onClick={close}><Icon name="x" size={20} /></button></header>
         <div className="fo-pop-body">{children}</div>
       </div>
@@ -46,12 +49,14 @@ export function Menu({ label, items }) {
       menu.style.top = `${Math.max(SPACE, below ? at.bottom + 4 : at.top - 4 - menu.offsetHeight)}px`;
       menu.style.left = `${Math.max(SPACE, Math.min(at.right, w - SPACE) - menu.offsetWidth)}px`;
       menu.querySelector('button:enabled')?.focus({ preventScroll: true });
+      // It would stay behind if the page moved under it. Only from here on: reaching
+      // the button may have scrolled the page, and that is still being reported.
+      window.addEventListener('scroll', hide, true);
+      window.addEventListener('resize', hide);
     };
     const toggle = (e) => {
-      const change = e.newState === 'open' ? 'addEventListener' : 'removeEventListener';
-      // It would stay behind if the page moved under it.
-      window[change]('scroll', hide, true);
-      window[change]('resize', hide);
+      window.removeEventListener('scroll', hide, true);
+      window.removeEventListener('resize', hide);
       if (e.newState === 'open') requestAnimationFrame(place);
     };
     menu.addEventListener('beforetoggle', toggle);

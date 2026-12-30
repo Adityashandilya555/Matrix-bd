@@ -58,7 +58,7 @@ const STAGES = [
 const FIELDS = [
   { id: 'people', label: 'People on site', type: 'number', required: true },
   { id: 'material', label: 'Material received', type: 'text' },
-  { id: 'blocker', label: 'Work blocked by', type: 'long', warn: true },
+  { id: 'blocker', label: 'Anything blocking work', type: 'long', warn: true },
   { id: 'note', label: 'Other comments', type: 'long' },
   { id: 'supervisor', label: 'The vendor’s supervisor was on site all day', type: 'tick', warn: true },
   { id: 'ppe', label: 'Everyone wore safety gear', type: 'tick', warn: true },

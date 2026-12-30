@@ -8,6 +8,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate, lakh } from '../../vendor-portal/format.js';
+import FitoutSite from './FitoutSite.jsx';
 import FitoutSites, { SiteDrawer } from './FitoutSites.jsx';
 import { derive, plural, SITE_TYPE, sum } from './plan.js';
 import { useSample } from './sample.js';
@@ -151,7 +152,7 @@ function Vendors({ vendors, setVendors, sites }) {
     setName('');
   };
   const count = (v) => sites.filter((s) => Object.values(s.vendors).includes(v)).length;
-  const paid = (v) => sum(sites, (s) => sum(Object.entries(s.payments), ([id, p]) => (p.releasedOn && s.vendors[id] === v ? p.amount : 0)));
+  const paid = (v) => sum(sites, (s) => sum(Object.entries(s.payments), ([id, p]) => (p.releasedOn && (s.vendors[id] || Object.values(s.vendors).at(-1)) === v ? p.amount : 0)));
   return (
     <div className="vp-stack">
       <p>The project team picks from this list for each stage. Removing a vendor does not change the sites they are on.</p>
@@ -193,7 +194,7 @@ const body = ({ stages, checklist, fields }) => JSON.stringify({ stages, checkli
 
 export default function FitoutAdmin() {
   const sample = useSample('Business admin');
-  const { sites, templates, saveTemplate, reset } = sample;
+  const { sites, templates, saveTemplate, reset, update } = sample;
   const [params, setParams] = useSearchParams();
   const part = TEMPLATE.find(([k]) => k === params.get('view'));
   const view = part ? VIEWS[1] : VIEWS.find(([k]) => k === params.get('view')) || VIEWS[0];
@@ -212,8 +213,10 @@ export default function FitoutAdmin() {
   const withPo = sites.filter((s) => s.po);
   const using = withPo.filter((s) => s.po.template === current.version).length;
   const unread = sum(sites, (s) => s.notices.filter((n) => !n.closedOn).length);
-  const derived = sites.map((s) => derive(s, 'Business admin', templates));
+  const derived = sites.map((s) => derive(s, 'Business admin', templates, 'admin'));
+  // `view=site` is the site's own page; `site` on any other view opens its drawer.
   const opened = derived.find((s) => s.id === params.get('site'));
+  const page = params.get('view') === 'site' && opened?.po ? opened : null;
   return (
     <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page fo-shell">
       <header className="fo-header"><h1>Vendor fit-out</h1><StatusPill dot>Sample data</StatusPill>
@@ -229,7 +232,9 @@ export default function FitoutAdmin() {
             {withPo.length > using && ` ${withPo.length - using} keep an earlier version.`}</p>
           <p className="vp-small vp-muted">A site keeps the version its PO was issued with. What you save here applies to new POs.</p></div>
           {body(draft) !== body(DEFAULTS) && <button type="button" className="vp-btn" onClick={() => edit(DEFAULTS)}>Go back to the defaults</button>}</div></>)}
-      <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${view[0]}`}><View draft={draft} set={edit} {...sample} derived={derived} onOpen={(site) => setParams({ ...at, site })} /></div>
+      <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${view[0]}`}>{page ? (
+        <FitoutSite key={page.id} s={page} panel={params.get('open')} onPanel={(open) => setParams({ tab: 'vendors', view: 'site', site: page.id, ...(open && { open }) }, { replace: !open })} onBack={() => show('sites')}
+          update={(...x) => update(page.id, ...x)} />) : <View draft={draft} set={edit} {...sample} derived={derived} onOpen={(site, stage) => setParams({ ...at, site, ...(stage && { stage }) })} />}</div>
       <div role="status" className={isTemplate && changed ? 'fo-save' : undefined}>
         {isTemplate && changed && (<>
           <div>{wrong.length ? <ul className="vp-late">{wrong.slice(0, 3).map((w) => <li key={w}>{w}</li>)}{wrong.length > 3 && <li>And {wrong.length - 3} more.</li>}</ul>
@@ -237,7 +242,7 @@ export default function FitoutAdmin() {
           <span className="vp-row"><button type="button" className="vp-btn" onClick={() => setDraft(current)}>Discard changes</button>
             <button type="button" className="vp-btn primary" disabled={wrong.length > 0} onClick={() => { saveTemplate(draft); setSaved(true); }}>Save template</button></span></>)}
         {isTemplate && !changed && saved && <div className="vp-note ok">Template version {current.version} saved. The next PO will use it.</div>}</div>
-      {opened && <SiteDrawer key={opened.id} s={opened} onClose={() => setParams(at, { replace: true })} />}
+      {opened && !page && <SiteDrawer key={opened.id} s={opened} update={(...x) => update(opened.id, ...x)} onClose={() => setParams(at, { replace: true })} />}
       {startOver && (
         <Popup title="Start over?" onClose={() => setStartOver(false)}>
           <p>Reset sample changes saved in this browser.</p>

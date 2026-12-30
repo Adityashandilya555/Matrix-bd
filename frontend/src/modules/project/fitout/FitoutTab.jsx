@@ -14,7 +14,8 @@ import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
 import { derive, matches, payment, plural, schedule, SITE_TYPE, sum, vendorsOf } from './plan.js';
-import { useSample } from './sample.js';
+import { EXECUTIVES, useSample } from './sample.js';
+import { Waiting } from './SiteParts.jsx';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
@@ -88,7 +89,7 @@ function RunningCells({ s }) {
 
 // The project supervisor's own PO is approved as it is issued. Anyone else's waits for them.
 function IssuePo({ s, vendors, approves, onClose, onIssue }) {
-  const [f, setF] = React.useState({ vendors: {}, siteType: s.siteType, brand: s.brand });
+  const [f, setF] = React.useState({ vendors: {}, siteType: s.siteType, brand: s.brand, executive: approves ? '' : s.me });
   const planFor = (siteType) => schedule({ ...s, siteType });
   const plan = planFor(f.siteType);
   const names = vendorsOf(f.vendors);
@@ -112,6 +113,9 @@ function IssuePo({ s, vendors, approves, onClose, onIssue }) {
           <label className="vp-field" htmlFor="fo-brand">Brand
             <select id="fo-brand" className="vp-input" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
               <option>BTC</option><option>GOT</option></select></label>
+          {approves && <label className="vp-field" htmlFor="fo-exec">Executive for the daily updates
+            <select id="fo-exec" className="vp-input" required value={f.executive} onChange={(e) => setF({ ...f, executive: e.target.value })}>
+              <option value="">Choose</option>{EXECUTIVES.map((v) => <option key={v}>{v}</option>)}</select></label>}
         </div>
         <div className="vp-stack" style={{ gap: 6 }}>
           <h3>Baseline from the initiation date</h3>
@@ -125,7 +129,7 @@ function IssuePo({ s, vendors, approves, onClose, onIssue }) {
           </table></div>
           <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with {plural(plan.tasks.at(-1).base.days, 'day')} planned for the launch.</p>
         </div>
-        <p className="vp-small vp-muted">{approves ? 'Issuing the PO approves it.' : 'The project supervisor approves the PO. Daily reports and payments open after that.'} This site keeps template version {s.template.version}, even if the template changes later.</p>
+        <p className="vp-small vp-muted">{approves ? 'Issuing the PO approves it.' : 'The project supervisor approves the PO. Daily updates, which you fill in, and payments open after that.'} This site keeps template version {s.template.version}, even if the template changes later.</p>
         <div><button type="submit" className="vp-btn primary">{approves ? 'Issue PO' : 'Send for approval'}</button></div>
       </form>
     </Dialog>
@@ -136,17 +140,18 @@ const FILTERS = [['all', 'All'], ['non_mall', SITE_TYPE.non_mall], ['mall', SITE
 
 export default function FitoutTab() {
   const { user, role } = useSession();
-  const me = user?.name || 'You';
+  const canEdit = role === 'supervisor';
+  // The sample signs both roles in as one person, so an executive is played by the first one.
+  const me = canEdit ? user?.name || 'You' : EXECUTIVES[0];
   const { sites, templates, vendors, update, reset } = useSample(me);
   const [params, setParams] = useSearchParams();
   const [q, setQ] = React.useState('');
   const [type, setType] = React.useState('all');
   const [issuing, setIssuing] = React.useState(null);
   const [msg, setMsg] = React.useState('');
-  const canEdit = role === 'supervisor';
-  const all = sites.map((s) => derive(s, me, templates));
+  const all = sites.map((s) => derive(s, me, templates, canEdit ? 'supervisor' : 'executive'));
   const open = all.find((s) => s.id === params.get('site') && s.po);
-  const go = (site, tab) => { setMsg(''); setParams(site ? { site, ...(tab ? { tab } : {}) } : {}); };
+  const go = (site, tab, stage) => { setMsg(''); setParams(site ? { site, ...(tab && { tab }), ...(stage && { stage }) } : {}); };
 
   const unread = sum(sites, (s) => s.notices.filter((n) => !n.closedOn).length);
   const shown = all.filter((s) => (type === 'all' || s.siteType === type) && matches(s, q.trim().toLowerCase()));
@@ -159,21 +164,16 @@ export default function FitoutTab() {
   const issue = (s, f) => {
     const to = vendorsOf(f.vendors).join(' and ');
     update(s.id, () => ({ siteType: f.siteType, brand: f.brand, vendors: f.vendors, sentBack: null,
-      po: { issuedOn: s.today, issuedBy: me, template: s.template.version, ...(canEdit ? { status: 'active', approvedOn: s.today, approvedBy: me } : { status: 'pending' }) } }),
+      executive: f.executive, po: { issuedOn: s.today, issuedBy: me, template: s.template.version, ...(canEdit ? { status: 'active', approvedOn: s.today, approvedBy: me } : { status: 'pending' }) } }),
     canEdit ? `PO issued to ${to} and approved` : `PO for ${to} sent for approval`);
     setIssuing(null); setMsg(canEdit ? `PO for ${s.name} issued to ${to}.` : `PO for ${s.name} sent to the project supervisor for approval.`);
   };
-  const accept = (s) => {
-    update(s.id, () => ({ startStatus: 'approved' }), `Initiation date ${fmtDate(s.startDate, true)} accepted`);
-    setMsg(`Initiation date accepted. ${s.name} is ready for a PO.`);
-  };
-
   return (
-    <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page">
-      <p className="fo-sample vp-small"><span>Sample data, kept in this browser only.</span><button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button>
+    <div className="vp-root vp-embedded fo"><div className={`vp-stack fo-page${open ? ' fo-shell' : ''}`}>
+      <p className="fo-sample vp-small"><span>Sample data, kept in this browser only. You are {me}, project {canEdit ? 'supervisor' : 'executive'}.</span><button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button>
         <Link className="fo-link" to={`/business-admin-preview?tab=vendors`}>Open the business admin&#39;s side{unread > 0 && `, ${unread} to read`}</Link></p>
       {open ? (
-        <FitoutSite key={open.id} s={open} vendors={vendors} canEdit={canEdit} tab={params.get('tab') || (open.running ? 'report' : 'stages')} onTab={(t) => go(open.id, t)} onBack={() => go(null)}
+        <FitoutSite key={open.id} s={open} vendors={vendors} executives={EXECUTIVES} panel={params.get('tab')} onPanel={(t) => go(open.id, t)} onBack={() => go(null)}
           update={(patch, text) => update(open.id, patch, text)} />
       ) : (<>
         <header className="vp-row vp-between fo-top">
@@ -185,6 +185,7 @@ export default function FitoutTab() {
           </div>
         </header>
         <div role="status">{msg && <div className="vp-note ok">{msg}</div>}</div>
+        <Waiting sites={all} update={update} onOpen={(id, stage) => go(id, null, stage)} />
         <Group title="PO waiting for approval" hint={canEdit ? 'Check the vendors and approve, or send it back.' : 'With the project supervisor.'} rows={pending} columns={['Project budget', '']}>
           {(s) => (
             <Row key={s.id} s={s}><Dates s={s} /><Cell label="Project budget"><span className="vp-num">{lakh(s.budget)}</span></Cell>
@@ -206,7 +207,6 @@ export default function FitoutTab() {
                 <span>{!s.gfcOn ? 'GFC drawings are still in review with Design.'
                   : s.startStatus === 'proposed' ? `GFC approved ${fmtDate(s.gfcOn)}. Initiation date ${fmtDate(s.startDate, true)} is proposed, not accepted.`
                     : 'GFC approved. The initiation date is not set.'}</span>
-                {canEdit && s.gfcOn && s.startStatus === 'proposed' && <button type="button" className="vp-btn" aria-label={`Accept the initiation date for ${s.name}`} onClick={() => accept(s)}>Accept date</button>}
               </li>))}</ul></details>)}
         {!shown.length && <div className="vp-card"><p className="fo-flush">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setType('all'); }}>Clear the search</button></p></div>}
       </>)}

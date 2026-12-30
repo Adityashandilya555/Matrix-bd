@@ -4,15 +4,12 @@
 // own stages, dates and money are in its drawer.
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
-import { fmtDate, lakh } from '../../vendor-portal/format.js';
-import { stageState } from './FitoutSite.jsx';
-import { answersOf, matches, money, payment, plural, SITE_TYPE, sum } from './plan.js';
+import { fmtDate } from '../../vendor-portal/format.js';
+import { matches, money, plural, SITE_TYPE, sum, whole } from './plan.js';
+import { todo } from './approvals.js';
+import { approved, Dates, Latest, Money, place, Stages, Status, ToDo, useOpenStage, Vendors, Waiting } from './SiteParts.jsx';
 import { Drawer, Popup, StageBar, StatusPill } from './ui.jsx';
-
-const share = (part, whole) => `${whole ? Math.min(100, (part / whole) * 100) : 0}%`;
-const approved = (s) => s.po?.status === 'active';
 
 const groupOf = (s) => (!approved(s) ? 'nopo' : s.actual >= 100 ? 'done' : !s.running ? 'soon' : s.late > 0 ? 'late' : 'ontime');
 const GROUPS = [['all', 'All', 'plain'], ['late', 'Late', 'bad'], ['ontime', 'On time', 'ok'], ['soon', 'Not started', 'warn'], ['nopo', 'No approved PO', 'info'], ['done', 'Finished', 'ok']];
@@ -47,8 +44,7 @@ function Figures({ all, group, setGroup }) {
   );
 }
 
-const Status = ({ s }) => <StatusPill dot tone={s.status[0]}>{s.status[1]}</StatusPill>;
-const Done = ({ s, word = ' done' }) => <StatusPill tone={s.actual > 0 ? 'ok' : 'muted'}>{Math.round(s.actual)}%{word}</StatusPill>;
+const Done = ({ s, word = ' done' }) => <StatusPill tone={s.actual > 0 ? 'ok' : 'muted'}>{whole(s.actual)}%{word}</StatusPill>;
 const paidPct = (s) => Math.round((s.paid / s.budget) * 100);
 const Paid = ({ s, word = ' paid' }) => <StatusPill tone={s.overBy > 0 ? 'bad' : s.paid > 0 ? 'paid' : 'muted'}>{paidPct(s)}%{word}</StatusPill>;
 const Over = ({ s }) => s.overBy > 0 && <StatusPill tone="bad">{money(s.overBy)} over limit</StatusPill>;
@@ -56,7 +52,7 @@ const Over = ({ s }) => s.overBy > 0 && <StatusPill tone="bad">{money(s.overBy)}
 const Budget = ({ s }) => !approved(s) && s.budget && <StatusPill tone="paid">{money(s.budget)} budget</StatusPill>;
 
 // What has to happen before the work, in order: GFC drawings, initiation date, PO.
-function Before({ s }) {
+function Steps({ s }) {
   const steps = [['GFC drawings', Boolean(s.gfcOn)], ['Initiation date', s.startStatus === 'approved'], ['PO', false]];
   const now = steps.findIndex(([, done]) => !done);
   return (
@@ -75,7 +71,7 @@ function SiteCard({ s, onOpen }) {
         <StageBar late={s.late > 0} parts={s.plan.stages.map((st) => s.progress[st.id] / st.limit)} />
         <div className="fo-card-foot"><Done s={s} /><Paid s={s} /><Over s={s} />
           <span className="fo-meta"><Icon name="calendar" size={15} />Handover {fmtDate(s.expected.handover)}</span></div>
-      </>) : <Before s={s} />}
+      </>) : <Steps s={s} />}
     </li>
   );
 }
@@ -112,7 +108,7 @@ function StatusPopup({ all, onOpen, onClose }) {
       <ul className="fo-compare">{sites.map((s) => (
         <li key={s.id} className={s.late > 0 ? 'late' : undefined}>
           <button type="button" className="fo-open" onClick={() => onOpen(s.id)}>{s.name}</button><Status s={s} />
-          <span className="fo-pair"><Bar tone="done" value={s.actual} /><span>{Math.round(s.actual)}% done</span>
+          <span className="fo-pair"><Bar tone="done" value={s.actual} /><span>{whole(s.actual)}% done</span>
             <Bar tone={s.overBy > 0 ? 'over' : 'paid'} value={paidPct(s)} /><span className={s.overBy > 0 ? 'vp-late' : undefined}>{paidPct(s)}% paid</span>
             {s.overBy > 0 && <span className="vp-late fo-pair-note">{money(s.overBy)} over limit</span>}</span>
           <Icon name="chevron" size={16} />
@@ -122,66 +118,41 @@ function StatusPopup({ all, onOpen, onClose }) {
   );
 }
 
-const Step = ({ tone, title, status, children }) => (
-  <li className={`fo-step ${tone}`}><b>{title}</b><span className="fo-step-status">{status}</span>{children}</li>
-);
-
-function StageStep({ s, stage }) {
-  const [tone, status] = stageState(s, stage);
-  // A stage whose date has come still waits while the one before it is not finished.
-  const current = s.plan.stages.find((st) => !st.done);
-  const begun = s.running && (stage === current || stage.tasks.some((t) => t.doneOn));
-  const late = tone === 'vp-late';
-  const paid = s.payments[stage.id]?.releasedOn ? s.payments[stage.id].amount : 0;
-  const { over, limitAmount } = payment(paid, s.budget, stage.limit);
-  const text = stage.done || late || !begun ? status : `${Math.round((s.progress[stage.id] / stage.limit) * 100)}% done`;
+// What comes before the work, in order. Each step says who has it.
+function Before({ s }) {
+  const accepted = s.startStatus === 'approved';
+  const steps = [
+    ['GFC drawings', Boolean(s.gfcOn), s.gfcOn ? `Approved ${fmtDate(s.gfcOn, true)}` : 'In review with Design'],
+    ['Initiation date', accepted, !s.startDate ? 'Not set yet' : `${fmtDate(s.startDate, true)}, ${accepted ? 'accepted' : 'proposed'}`],
+    ['PO', false, s.po ? `With the project supervisor since ${fmtDate(s.po.issuedOn)}` : s.sentBack ? `Sent back by ${s.sentBack.by}: ${s.sentBack.reason}` : s.canIssue ? 'Ready for the project team to issue' : 'After the initiation date']];
+  const now = steps.findIndex(([, done]) => !done);
   return (
-    <Step tone={stage.done ? 'done' : !begun ? '' : late || s.late > 0 ? 'late' : 'now'} title={`${stage.id}. ${stage.name}`} status={s.running && !begun && stage.start <= s.today ? `Waiting for stage ${current.id}` : text}>
-      <span className="vp-bar" aria-hidden="true"><i style={{ width: share(s.progress[stage.id], stage.limit) }} /></span>
-      <span className={`fo-step-cost vp-num${over ? ' vp-late' : ''}`}>{paid ? <><b>{lakh(paid)}</b> paid, limit </> : begun || stage.done ? 'Not paid, limit ' : 'Limit '}{lakh(limitAmount)}</span>
-    </Step>
+    <ol className="fo-trail">{steps.map(([title, done, text], i) => (
+      <li key={title} className={done ? 'done' : i === now ? 'now' : undefined}><span className="fo-chip" aria-hidden="true">{done ? <Icon name="check" size={14} stroke={2.4} /> : i + 1}</span>
+        <div><b>{title}</b><span className="vp-muted">{text}</span></div></li>))}</ol>
   );
 }
 
-function BeforeSteps({ s }) {
-  const accepted = s.startStatus === 'approved';
-  return (<>
-    <Step tone={s.gfcOn ? 'done' : 'now'} title="GFC drawings" status={s.gfcOn ? `Approved ${fmtDate(s.gfcOn, true)}` : 'In review with Design'} />
-    <Step tone={accepted ? 'done' : s.gfcOn ? 'now' : ''} title="Initiation date" status={!s.startDate ? 'Not set' : `${fmtDate(s.startDate, true)}, ${accepted ? 'accepted' : 'proposed'}`} />
-    <Step tone={s.po || s.canIssue ? 'now' : ''} title="PO" status={s.po ? `With the project supervisor since ${fmtDate(s.po.issuedOn)}` : s.sentBack ? `Sent back: ${s.sentBack.reason}` : s.canIssue ? 'Ready to be issued' : 'Not issued'} />
-  </>);
-}
-
-// Who does which stages, or just the vendor when there is one.
-const whoDoes = (s) => (s.vendorNames.length < 2 ? s.vendorNames.join() : s.vendorNames.map((v) => {
-  const ids = s.plan.stages.filter((st) => s.vendors[st.id] === v).map((st) => st.id);
-  return `${v} for ${ids.length > 1 ? 'stages' : 'stage'} ${ids.join(', ')}`;
-}).join('; '));
-
-export function SiteDrawer({ s, onClose }) {
-  const last = s.running && s.reports[0];
-  const bad = last ? answersOf(s.template.fields, last).bad : [];
-  const { handover, launch, base } = s.expected || {};
+export function SiteDrawer({ s, update, onClose }) {
+  const [open, setOpen, toStage] = useOpenStage();
   return (
     <Drawer title={s.name} onClose={onClose}>
-      <p className="vp-row"><Status s={s} /><span className="vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span></p>
-      <dl className="fo-cost">
-        <div><dt>Budget</dt><dd>{s.budget ? lakh(s.budget) : 'Not set'}</dd></div>
-        {approved(s) && <><div><dt>Paid</dt><dd>{lakh(s.paid)}</dd>{s.overBy > 0 && <dd className="vp-late">{lakh(s.overBy)} over stage limit</dd>}</div><div><dt>Left</dt><dd>{lakh(s.budget - s.paid)}</dd></div></>}
-      </dl>
-      <ol className="fo-flow">{approved(s) ? s.plan.stages.map((st) => <StageStep key={st.id} s={s} stage={st} />) : <BeforeSteps s={s} />}</ol>
-      {approved(s) && (
-        <div className="fo-site-foot vp-small">
-          {bad.length > 0 && <p className={s.late > 0 ? 'fo-alert late' : 'fo-alert'}><Icon name="alertTriangle" size={15} stroke={2} /><span><b>{fmtDate(last.on)} report.</b> {bad.join('. ')}</span></p>}
-          <p>Handover <b>{fmtDate(handover)}</b>{handover !== base.handover && ` (baseline ${fmtDate(base.handover)})`}, launch <b>{fmtDate(launch)}</b>. {whoDoes(s)}{s.missing.length > 0 && `. ${plural(s.missing.length, 'day')} without a report`}</p></div>)}
-      {s.po && <Link className="vp-btn primary big" to={`${ROUTES.PROJECT_VENDOR_FITOUT}?site=${s.id}`}>Open site<Icon name="arrow" size={18} /></Link>}
+      {s.po && <div><Link className={`vp-btn big${todo(s).length ? '' : ' primary'}`} to={`?tab=vendors&view=site&site=${s.id}`}>Open site<Icon name="arrow" size={18} /></Link></div>}
+      <p className="vp-row"><Status s={s} /><span className="vp-muted">{place(s)}</span></p>
+      <ToDo s={s} update={update} onStage={toStage} />
+      <Money s={s} />
+      <section className="fo-part line"><h3><Icon name="calendar" size={17} />Project dates</h3><Dates s={s} /></section>
+      {s.po ? <section className="fo-part"><h3>Construction stages<StatusPill>{plural(s.plan.stages.length, 'stage')}</StatusPill></h3><Stages s={s} open={open} setOpen={setOpen} /></section>
+        : <section className="fo-part"><h3>Before construction</h3><Before s={s} /></section>}
+      {approved(s) && s.day >= 1 && <section className="fo-part line"><h3>Latest daily update</h3><Latest s={s} /></section>}
+      {s.po && <section className="fo-part line"><h3>{s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'}</h3><Vendors s={s} /></section>}
     </Drawer>
   );
 }
 
 const LAYOUTS = [['cards', 'Cards', 'grid'], ['table', 'Table', 'table']];
 
-export default function FitoutSites({ derived, onOpen }) {
+export default function FitoutSites({ derived, onOpen, update }) {
   const [group, setGroup] = React.useState('all');
   const [q, setQ] = React.useState('');
   const [layout, setLayout] = React.useState('cards');
@@ -191,6 +162,7 @@ export default function FitoutSites({ derived, onOpen }) {
   return (
     <div className="vp-stack fo-admin">
       <Figures all={derived} group={group} setGroup={setGroup} />
+      <Waiting sites={derived} update={update} onOpen={onOpen} />
       <div className="fo-section">
         <h2>Sites</h2><StatusPill>{plural(shown.length, 'site')}</StatusPill>
         {group === 'over' && <button type="button" className="fo-clear" aria-label="Over stage limits, clear this filter" onClick={() => setGroup('all')}>Over stage limits<Icon name="x" size={15} stroke={2} /></button>}

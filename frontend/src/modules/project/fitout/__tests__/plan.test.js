@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { daysLate, forecast, overdue, payment, plannedPct, schedule, sum, workOf } from '../plan.js';
+import { approvePayment, askPayment, mostFor, payables, returnPayment, stageState, todo } from '../approvals.js';
+import { daysLate, derive, doneOf, forecast, history, overdue, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
 import { DEFAULTS, numbered, problems, totalDays } from '../template.js';
 
 const START = '2026-12-01';
@@ -107,15 +108,83 @@ describe('baseline and moved dates', () => {
     expect([find(p, '2.3').start, find(p, '2.4').start]).toEqual(['2026-12-06', '2026-12-11']);
   });
   it('works a missed day in at its own date: the earliest finish counts, and days added after it do not', () => {
-    const late = { on: '2026-12-11', by: 'A', tasks: [{ id: '2.2', extra: 2, comment: 'Rain' }] };
-    const done = { on: '2026-12-12', by: 'A', tasks: [{ id: '2.2', done: true }] };
-    expect(workOf([done, late])['2.2']).toEqual({ doneOn: '2026-12-12', delays: [{ days: 2, on: '2026-12-11', by: 'A', reason: 'Rain' }] });
-    expect(workOf([done, late, { on: '2026-12-10', by: 'B', tasks: [{ id: '2.2', done: true }] }])['2.2']).toEqual({ doneOn: '2026-12-10', delays: [] });
+    const late = { on: '2026-12-11', by: 'A', tasks: [{ id: '2.2', pct: 60, extra: 2, comment: 'Rain' }] };
+    const done = { on: '2026-12-12', by: 'A', tasks: [{ id: '2.2', pct: 100 }] };
+    expect(workOf([late])['2.2'].pct).toBe(60);
+    expect(workOf([done, late])['2.2']).toEqual({ pct: 100, doneOn: '2026-12-12', delays: [{ days: 2, on: '2026-12-11', by: 'A', reason: 'Rain' }] });
+    expect(workOf([done, late, { on: '2026-12-10', by: 'B', tasks: [{ id: '2.2', pct: 100 }] }])['2.2']).toEqual({ pct: 100, doneOn: '2026-12-10', delays: [] });
   });
   it('counts overdue work as late until it is reported, but not on its last day', () => {
     const work = { 1.1: { doneOn: '2026-12-01' } }; // 1.2 ends on 4 Dec, 2.1 on 7 Dec
     const late = (today) => daysLate(forecast(site('non_mall'), work, today));
     expect(overdue(plan(work), '2026-12-04')).toHaveLength(0);
     expect([late('2026-12-04'), late('2026-12-07'), late('2026-12-20')]).toEqual([0, 3, 16]);
+  });
+});
+
+describe('progress of a stage', () => {
+  const tasks = (...pcts) => pcts.map((pct) => ({ pct, weight: 1 }));
+  it('counts every activity equally, unless the template weighs them', () => {
+    expect(doneOf({ tasks: tasks(100, 50, 0, 0) })).toBe(0.375);
+    expect(doneOf({ tasks: [{ pct: 100, weight: 3 }, { pct: 0, weight: 1 }] })).toBe(0.75);
+    const heavy = structuredClone(DEFAULTS);
+    heavy.stages[0].tasks[1].weight = 4;
+    const plan = schedule(site('non_mall', heavy), workOf([{ on: START, tasks: [{ id: '1.2', pct: 50 }] }]));
+    expect(doneOf(plan.stages[0])).toBe(0.4);
+  });
+  it('never shows 100% before everything is finished', () => {
+    expect([whole(99.7), whole(100), whole(0.4)]).toEqual([99, 100, 0]);
+  });
+  it('adds up what each day reported', () => {
+    const reports = [{ on: '2026-12-02', tasks: [{ id: '1.2', pct: 50 }] }, { on: START, tasks: [{ id: '1.1', pct: 100 }] }];
+    expect(history({ plan: schedule(site('non_mall')), reports, startDate: START }).map((d) => [d.day, d.done])).toEqual([[1, 2.5], [2, 3.75]]);
+  });
+});
+
+describe('payments: executive, then project supervisor, then business admin', () => {
+  let saved;
+  const as = (role, me = role) => derive(saved, me, [{ ...DEFAULTS, version: 1 }], role);
+  const save = ([patch]) => { saved = { ...saved, ...patch(saved) }; };
+  const stage = (s, id) => payables(s).find((p) => p.id === id);
+  const start = () => { saved = { gfcOn: START, startDate: START, startStatus: 'approved', siteType: 'non_mall', budget: 1000000, executive: 'Kabir', po: { status: 'active', template: 1 },
+    vendors: Object.fromEntries([1, 2, 3, 4, 5].map((id) => [id, 'Kaveri'])), payments: {}, signoff: {}, reports: [], notices: [], log: [] }; };
+  const waiting = () => [as('executive', 'Kabir'), as('supervisor'), as('admin')].map((s) => todo(s).map((t) => t.key).join());
+
+  it('is paid only after both approve it, and tells the business admin when it is over the limit', () => {
+    start();
+    const exec = as('executive', 'Kabir');
+    save(askPayment(exec, stage(exec, 1), 300000, 'Advance'));
+    expect([waiting(), as('admin').paid]).toEqual([['', 'pay-1', ''], 0]);
+    save(approvePayment(as('supervisor'), stage(as('supervisor'), 1)));
+    expect([waiting(), as('admin').paid, saved.notices.map((n) => n.text)]).toEqual([['', '', 'pay-1'], 0, ['Stage 1 payment of ₹3,00,000 to Kaveri is ₹2,50,000 over its limit. Advance']]);
+    save(approvePayment(as('admin'), stage(as('admin'), 1)));
+    expect([waiting(), as('admin').paid, as('admin').overBy]).toEqual([['', '', ''], 300000, 250000]);
+  });
+  it('goes back to the executive from either step, and starts again from the supervisor', () => {
+    start();
+    const ask = (n) => { const s = as('executive', 'Kabir'); save(askPayment(s, stage(s, 1), n, '')); };
+    ask(40000);
+    save(returnPayment(as('supervisor'), stage(as('supervisor'), 1), 'Wrong amount'));
+    expect([waiting(), todo(as('executive', 'Meera'))]).toEqual([['pay-1', '', ''], []]);
+    ask(50000);
+    save(approvePayment(as('supervisor'), stage(as('supervisor'), 1)));
+    save(returnPayment(as('admin'), stage(as('admin'), 1), 'Attach the audit'));
+    expect(waiting()).toEqual(['pay-1', '', '']);
+    ask(45000);
+    expect([waiting(), saved.notices, as('admin').paid]).toEqual([['', 'pay-1', ''], [], 0]);
+  });
+  it('keeps the last 10% out of reach of the stages', () => {
+    start();
+    saved.payments = { 1: { amount: 500000, releasedOn: START }, 2: { amount: 200000 }, 3: { amount: 90000, back: { reason: 'x' } } };
+    expect([mostFor(as('admin'), 4), mostFor(as('admin'), 'held')]).toEqual([200000, 100000]);
+  });
+  it('asks the supervisor to approve a stage once every activity is at 100%', () => {
+    start();
+    saved.reports = [{ on: START, tasks: [{ id: '1.1', pct: 100 }, { id: '1.2', pct: 95 }] }];
+    expect(waiting()).toEqual(['', '', '']);
+    saved.reports = [{ on: START, tasks: [{ id: '1.1', pct: 100 }, { id: '1.2', pct: 100 }] }];
+    expect([waiting(), stageState(as('admin'), as('admin').plan.stages[0])]).toEqual([['', 'stage-1', ''], 'waiting']);
+    saved.signoff = { 1: { status: 'back', by: 'supervisor', on: START, reason: 'Clean up' } };
+    expect(waiting()).toEqual(['stage-1', '', '']);
   });
 });
