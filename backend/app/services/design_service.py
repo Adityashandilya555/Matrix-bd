@@ -519,7 +519,8 @@ async def svc_allocate_design(
             subject=f"Design site allocated: {site.name}",
             body=(
                 f"You have been allocated design responsibility for '{site.name}' "
-                f"({site.code}). Open the Design queue and upload the Recce to begin."
+                f"({site.code}). Current stage: {review.current_stage.upper()}. "
+                f"Open the Design queue to continue."
             ),
         )
 
