@@ -1,0 +1,135 @@
+/* Fit-out tab: layout only. Colours, buttons, pills, bars and dialogs come from
+   vendor-portal.css and the z-matrix tokens, so light and dark both follow. */
+.fo-page { padding: 4px 0 48px; gap: 20px; container-type: inline-size; }
+.fo .vp-btn.primary { color: var(--zm-accent-on); }
+.fo .vp-btn { min-height: 36px; }
+.fo .vp-muted { color: var(--zm-fg-3); }
+/* A grid's default column grows to its widest unbreakable child (the tabs, on a
+   phone); this keeps every stack as wide as the page. */
+.fo .vp-stack { grid-template-columns: minmax(0, 1fr); }
+.fo .vp-muted > b { color: var(--zm-fg); }
+.fo-flush, .fo p { margin: 0; }
+.fo-h2 { margin: 0; font-size: 16px; font-weight: 700; display: inline; }
+.fo-nowrap { white-space: nowrap; }
+.fo-right { text-align: right !important; }
+.fo-ok { color: var(--vp-ok); font-weight: 600; }
+.fo-link { border: 0; padding: 2px 0; background: none; font: inherit; font-weight: 600; color: var(--vp-accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+.fo-link:hover { text-decoration-color: currentColor; }
+.fo-link:focus-visible, .fo summary:focus-visible, .fo input[type="range"]:focus-visible, .fo input[type="checkbox"]:focus-visible, .fo .vp-tabs button:focus-visible { outline: 2px solid var(--vp-accent); outline-offset: 2px; border-radius: 4px; }
+.fo-sample { color: var(--zm-fg-2); }
+.fo-find { width: 240px; }
+
+/* List: one grid shared by the header and every row, so dates line up. */
+.fo-table { background: var(--zm-surface); border: 1px solid var(--zm-line); border-radius: 10px; }
+.fo-table ul, .fo-table ol, ul.fo-table, .fo-checks, .fo-log, .fo-miles { list-style: none; margin: 0; padding: 0; }
+.fo-row { position: relative; display: grid; gap: 4px 18px; align-items: start; padding: 14px 16px; border-top: 1px solid var(--zm-line);
+  grid-template-columns: minmax(0, 2.1fr) repeat(4, minmax(0, .85fr)) minmax(0, 1.7fr) minmax(0, 1.35fr) 16px; }
+.fo-row:has(.vp-srow-open):hover, .fo-stage-head:has(.vp-srow-open):hover { background: var(--zm-surface-2); }
+.fo-table > .fo-head { border-top: 0; padding-block: 10px; font-size: 12.5px; font-weight: 600; color: var(--zm-fg-3); }
+.fo-row-id { display: grid; gap: 2px; min-width: 0; }
+.fo-row-id b { font-size: 15px; }
+.fo .vp-srow-open { font-weight: inherit; }
+.fo-cell { display: grid; gap: 3px; min-width: 0; justify-items: start; }
+.fo-cell .vp-bar { width: 100%; margin-top: 3px; height: 6px; }
+.fo-cell-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.fo-act { justify-items: end; align-self: center; grid-column: span 2; } .fo-act + .fo-chev { display: none; }
+.fo-details summary { cursor: pointer; padding: 6px 0; }
+.fo-details > ul { margin-top: 8px !important; }
+.fo-wait { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 2fr) auto; gap: 8px 18px; align-items: center; padding: 14px 16px; }
+.fo-wait + .fo-wait { border-top: 1px solid var(--zm-line); }
+
+/* Site page */
+.fo-title { display: grid; gap: 6px; justify-items: start; }
+/* Focus moves here when a site opens, for screen readers; it is not a control. */
+.fo-title h1:focus-visible { outline: none !important; box-shadow: none !important; }
+.fo-back { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; min-height: 32px; }
+.fo-miles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.fo-miles li { position: relative; display: grid; gap: 1px; align-content: start; padding: 28px 12px 0 0; }
+.fo-miles li::before { content: ""; position: absolute; top: 9px; left: 0; right: 0; height: 2px; background: var(--zm-line-strong); }
+.fo-miles li:last-child::before { right: auto; width: 9px; }
+.fo-miles li.done:has(+ .done)::before { background: var(--vp-accent); }
+.fo-dot { position: absolute; top: 0; left: 0; width: 20px; height: 20px; box-sizing: border-box; border-radius: 50%; display: grid; place-items: center; background: var(--zm-surface); border: 2px solid var(--zm-line-strong); }
+.done > .fo-dot { background: var(--vp-accent); border-color: var(--vp-accent); color: var(--zm-accent-on); }
+.fo-miles b { font-size: 15px; }
+.fo-standing { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px 32px; align-items: center; }
+.fo-scale { display: grid; grid-template-columns: auto minmax(0, 1fr) 48px; gap: 10px 12px; align-items: center; }
+.fo-scale > b { text-align: right; }
+.fo-scale-note { grid-column: 2 / -1; }
+.fo-nums { grid-column: 2 / 3; display: flex; margin-bottom: -6px; } .fo-l1, .fo-l2 { grid-column: 1; } .fo-nums span { text-align: center; }
+.fo-track { position: relative; height: 14px; display: flex; }
+.fo-seg { position: relative; overflow: hidden; background: color-mix(in srgb, var(--zm-fg) 10%, transparent); border-right: 2px solid var(--zm-surface); box-sizing: border-box; }
+.fo-seg:first-child { border-radius: 4px 0 0 4px; } .fo-seg:last-of-type { border-radius: 0 4px 4px 0; border-right: 0; }
+.fo-seg i { position: absolute; inset: 0 auto 0 0; background: var(--vp-accent); } .fo-track.money i { background: var(--zm-info); } .fo-track.money i.over { background: var(--vp-bad); }
+.fo-track em { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--zm-fg); }
+.fo-block { display: block; }
+.fo-facts { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px 20px; margin: 0; }
+.fo-facts dt { font-size: 12.5px; color: var(--zm-fg-2); } .fo-facts dd { margin: 2px 0 0; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.fo-stage + .fo-stage, .fo-head + ol > .fo-stage:first-child { border-top: 1px solid var(--zm-line); }
+.fo-stage-head { position: relative; display: grid; gap: 4px 18px; padding: 14px 16px; align-items: start; grid-template-columns: minmax(0, 1.9fr) minmax(0, 1.1fr) minmax(0, 1.1fr) minmax(0, 1.2fr) 16px; }
+.fo-stage h3 { margin: 0; font-size: 15px; line-height: 1.35; }
+.fo-stage-name { display: grid; gap: 2px; }
+.fo-chev { align-self: center; color: var(--zm-fg-3); display: grid; }
+.fo-stage.open .fo-chev { transform: rotate(180deg); }
+.fo-stage.open { background: var(--zm-surface-2); }
+.fo-stage-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 4px 16px 20px; }
+.fo-forms { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; } .fo-forms > form { display: grid; grid-template-columns: minmax(0, 1fr); }
+.fo-field { margin: 0; border: 1px solid var(--zm-line); border-radius: 10px; background: var(--zm-surface); padding: 14px 16px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
+.fo-field legend { float: left; padding: 0; font-weight: 700; } .fo-field legend + * { clear: both; }
+.fo-field[disabled] { opacity: .6; }
+.fo-slide { display: flex; align-items: center; gap: 14px; }
+.fo-slide input[type="range"] { flex: 1; min-width: 0; height: 28px; accent-color: var(--vp-accent); }
+.fo-unit { display: flex; align-items: center; gap: 8px; white-space: nowrap; } .fo-unit input { width: 68px; }
+.fo-money { display: flex; align-items: center; border: 1px solid var(--zm-line-strong); border-radius: 7px; background: var(--zm-surface); padding-left: 12px; }
+.fo-money:focus-within { outline: 2px solid var(--vp-accent); outline-offset: 2px; }
+.fo-money.over { border-color: var(--vp-bad); } .fo-money.over:focus-within { outline-color: var(--vp-bad); }
+.fo-money input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: inherit; font: inherit; font-size: 16px; font-weight: 600; padding: 9px 12px 9px 6px; font-variant-numeric: tabular-nums; }
+.fo-money input:focus-visible { outline: none !important; box-shadow: none !important; }
+.fo-money input::placeholder { font-weight: 400; font-size: 14px; color: var(--zm-fg-3); }
+.fo-paid b { font-size: 18px; }
+.fo-tasks { border-collapse: collapse; width: 100%; } .fo-tasks caption { text-align: left; font-weight: 700; padding-bottom: 6px; }
+.fo-tasks td { padding: 8px 12px 8px 0; border-top: 1px solid var(--zm-line); vertical-align: top; } .fo-tasks td:first-child { width: 36px; } .fo-tasks td:last-child { padding-right: 0; }
+.fo-tasks .vp-small, .fo-checks label .vp-small, .fo-log .vp-small { display: block; }
+
+/* Checklist and activity */
+.fo-group { margin-bottom: 8px; padding-right: 16px; } .fo-group h3 { margin: 0; font-size: 15px; }
+.fo-checks, .fo-log { background: var(--zm-surface); border: 1px solid var(--zm-line); border-radius: 10px; }
+/* `relative` holds the visually hidden owner label inside its row. */
+.fo-checks li { position: relative; display: flex; align-items: center; gap: 16px; padding-right: 16px; }
+.fo-checks li + li, .fo-log li + li { border-top: 1px solid var(--zm-line); }
+.fo-checks label { flex: 1; min-width: 0; display: grid; grid-template-columns: 18px 24px minmax(0, 1fr); gap: 10px; padding: 11px 0 11px 16px; cursor: pointer; }
+.fo-checks input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--vp-accent); }
+.fo-checks li.done label > span:last-child { color: var(--zm-fg-2); }
+.fo-owner { min-width: 64px; text-align: right; font-weight: 600; color: var(--zm-fg-2); }
+.fo-log li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 11px 16px; }
+.fo-plain th { text-transform: none; letter-spacing: 0; font-size: 12.5px; }
+
+@container (max-width: 900px) {
+  .fo-table > .fo-head { display: none; }
+  .fo-table > ul > .fo-row:first-child, .fo-head + ol > .fo-stage:first-child { border-top: 0; }
+  .fo-cell-label { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: 12.5px; color: var(--zm-fg-3); }
+  .fo-row { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 16px; } .fo-row-id { grid-column: 1 / -1; }
+  .fo-row > .fo-cell:nth-last-child(-n + 3) { grid-column: span 2; } .fo-row > .fo-chev { position: absolute; top: 16px; right: 16px; }
+  .fo-stage-head { grid-template-columns: repeat(3, minmax(0, 1fr)) 16px; gap: 10px 16px; } .fo-stage-name { grid-column: 1 / 4; } .fo-chev { grid-area: 1 / 4; }
+  .fo-standing { grid-template-columns: minmax(0, 1fr); }
+}
+@container (max-width: 620px) {
+  .fo-top, .fo-top > .vp-row { width: 100%; } .fo-find { width: 100%; }
+  .fo-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fo-row > .fo-cell:nth-last-child(-n + 3) { grid-column: 1 / -1; } .fo-act { justify-items: stretch; } .fo-act .vp-btn { justify-content: center; }
+  .fo-wait { grid-template-columns: minmax(0, 1fr); } .fo-wait .vp-btn { justify-self: start; }
+  .fo-miles { grid-template-columns: minmax(0, 1fr); } .fo-miles li { padding: 0 0 14px 32px; grid-template-columns: 1fr auto; column-gap: 12px; }
+  .fo-miles li > .vp-muted { grid-column: 1 / -1; }
+  .fo-miles li::before { top: 4px; bottom: -4px; left: 9px; right: auto; width: 2px; height: auto; } .fo-miles li:last-child::before { display: none; }
+  .fo-facts { grid-template-columns: minmax(0, 1fr); gap: 6px; } .fo-facts > div { display: flex; justify-content: space-between; align-items: baseline; }
+  .fo-stage-head { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16px; } .fo-stage-name { grid-column: 1 / 3; } .fo-chev { grid-area: 1 / 3; }
+  .fo-stage-head .fo-cell:nth-child(2) { grid-column: 1 / -1; }
+  /* Each bar gets the full width, with its name and percentage above it. */
+  .fo-scale { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
+  .fo-l1 { grid-area: 1 / 1; } .fo-v1 { grid-area: 1 / 2; } .fo-nums { grid-area: 2 / 1 / auto / -1; } .fo-t1 { grid-area: 3 / 1 / auto / -1; }
+  .fo-l2 { grid-area: 4 / 1; } .fo-v2 { grid-area: 4 / 2; } .fo-t2 { grid-area: 5 / 1 / auto / -1; }
+  .fo-slide { flex-wrap: wrap; gap: 4px 14px; } .fo-slide input[type="range"] { flex-basis: 100%; }
+  .fo-field legend { max-width: 100%; }
+  .fo-forms { grid-template-columns: minmax(0, 1fr); } .fo-scale-note { grid-column: 1 / -1; }
+  .fo-checks li { flex-wrap: wrap; gap: 0 12px; padding: 0 16px 10px 0; } .fo-checks label { flex-basis: 100%; padding-bottom: 4px; } .fo-checks li > .fo-link, .fo-owner { margin-left: 78px; text-align: left; } .fo-checks li > .fo-link + .fo-owner { margin-left: 0; }
+  .fo-log li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}

@@ -50,7 +50,11 @@ const ObserverPortalPage = lazy(() => import('../modules/business-admin/Observer
 // Vendor platform portal (outside fit-out vendor companies) and the Project
 // team's Vendor fit-out page inside the shell.
 const VendorPortalPage = lazy(() => import('../modules/vendor-portal/VendorPortalPage.jsx'));
-const VendorFitoutPage = lazy(() => import('../modules/project/VendorFitoutPage.jsx'));
+// Development serves the redesigned tab with sample data; a production build
+// keeps the live page until the real build lands (fitout-v3-plan.md).
+const VendorFitoutPage = lazy(() => (import.meta.env.DEV
+  ? import('../modules/project/fitout/FitoutTab.jsx')
+  : import('../modules/project/VendorFitoutPage.jsx')));
 const ProjectQueuePage = lazy(() => import('../modules/project/ProjectQueuePage.jsx'));
 
 // Dev-only: Approval Center UI preview with mock data (no backend / no login).
