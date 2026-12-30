@@ -1,3 +1,4 @@
+// skipcq: JS-0833
 const NOT_A_LETTER_OR_DIGIT = /[^\p{L}\p{M}\p{N}]+/gu;
 
 // Case, punctuation, spacing and doubled letters don't count, so "ca9001" finds
