@@ -35,7 +35,7 @@ vi.mock('../../../services/api/designApi.js', () => ({
   uploadDeliverable: vi.fn(),
   reviewDeliverable: vi.fn(),
 }));
-vi.mock('../../../services/api/adapters/httpAdapter.js', () => ({ listMyTeam: async () => [{ id: 'e2', name: 'Vatsal' }] }));
+vi.mock('../../../services/api/adapters/httpAdapter.js', () => ({ listMyTeam: async () => [{ id: 'e2', name: 'Ravi' }] }));
 vi.mock('../../../state/SessionContext.jsx', () => ({
   useSession: () => ({ role: currentRole, session: {}, user: { id: 'u1' } }),
 }));
@@ -202,18 +202,18 @@ describe('reallocating a site mid-design', () => {
     currentRole = 'supervisor';
     const user = userEvent.setup();
     getDesignReview.mockResolvedValue(review({ currentStage: '2d' }));
-    listDesignDelegationsForSite.mockResolvedValue(to('e1', 'Bhavya'));
+    listDesignDelegationsForSite.mockResolvedValue(to('e1', 'Asha'));
     revokeDesignAllocation.mockResolvedValue({});
     allocateDesign.mockResolvedValue(review({ currentStage: '2d' }));
     render(<DesignReviewPage/>);
 
     await user.click(await screen.findByRole('button', { name: 'Revoke' }));
     await user.selectOptions(await screen.findByRole('combobox'), 'e2');
-    listDesignDelegationsForSite.mockResolvedValue(to('e2', 'Vatsal'));
+    listDesignDelegationsForSite.mockResolvedValue(to('e2', 'Ravi'));
     await user.click(screen.getByRole('button', { name: 'Allocate' }));
 
     expect(allocateDesign).toHaveBeenCalledWith('s1', 'e2');
-    expect(await screen.findByText(/Allocated · Vatsal/)).toBeInTheDocument();
+    expect(await screen.findByText(/Allocated · Ravi/)).toBeInTheDocument();
   });
 
   it('lets a supervisor who delegated the site to themselves upload', async () => {
@@ -229,10 +229,10 @@ describe('reallocating a site mid-design', () => {
   it('keeps the upload away from the supervisor while an executive holds the site', async () => {
     currentRole = 'supervisor';
     getDesignReview.mockResolvedValue(review());
-    listDesignDelegationsForSite.mockResolvedValue(to('e1', 'Bhavya'));
+    listDesignDelegationsForSite.mockResolvedValue(to('e1', 'Asha'));
     render(<DesignReviewPage/>);
 
-    await screen.findByText(/Allocated · Bhavya/);
+    await screen.findByText(/Allocated · Asha/);
     expect(screen.queryByRole('button', { name: /upload & approve/i })).toBeNull();
   });
 
