@@ -1,16 +1,16 @@
 // skipcq: JS-0833
-// One site with a vendor: its dates, where the money stands, the five stages
-// with progress and payment, the checklist (Projects' and NSO's items) and what
-// changed. `s` is derived in FitoutTab; `update(patch, text)` saves a change.
+// One site with a vendor: its dates, where the money stands, the daily report,
+// the five stages with their activities and payment, the checklist (Projects'
+// and NSO's items) and what changed. `s` is derived in FitoutTab; `update(patch, text)` saves a change.
 import React from 'react';
 import Icon from '../../shared/primitives/Icon.jsx';
 import MoneyInput, { isTooSmall } from '../../shared/primitives/MoneyInput.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import { CHECKLIST, CHECKLIST_ITEMS } from './checklist.js';
-import { daysBetween, payment, schedule, SITE_TYPE } from './plan.js';
+import DailyReport, { ActivityCells, Comments } from './DailyReport.jsx';
+import { daysBetween, payment, plural, schedule, SITE_TYPE } from './plan.js';
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const pct = (n) => `${Number(n).toFixed(1).replace(/\.0$/, '')}%`;
 const away = (n) => (n === 0 ? 'Today' : n > 0 ? `In ${plural(n, 'day')}` : `${plural(-n, 'day')} ago`);
 
@@ -31,12 +31,13 @@ function ChangeStart({ s, onClose, onSave }) {
 
 function Milestones({ s, onChangeStart }) {
   const left = (d) => daysBetween(s.today, d);
+  const note = (k) => (s.plan[k] === s.plan.base[k] ? away(left(s.plan[k])) : `Baseline ${fmtDate(s.plan.base[k])}, moved ${plural(daysBetween(s.plan.base[k], s.plan[k]), 'day')}`);
   const items = [
     ['GFC approved', s.gfcOn, away(left(s.gfcOn))],
     ['PO issued', s.po.issuedOn, s.po.status === 'pending' ? 'Waiting for approval' : `By ${s.po.issuedBy}`],
     ['Initiation', s.startDate, s.day >= 1 ? `Day ${Math.min(s.day, s.plan.days)} of ${s.plan.days}` : away(left(s.startDate))],
-    ['Handover', s.plan.handover, away(left(s.plan.handover))],
-    ['Launch', s.plan.launch, away(left(s.plan.launch))],
+    ['Handover', s.plan.handover, note('handover')],
+    ['Launch', s.plan.launch, note('launch')],
   ];
   return (
     <ol className="fo-miles">{items.map(([label, date, note]) => {
@@ -76,7 +77,7 @@ function Standing({ s }) {
           return p ? [p.amount / p.limitAmount, p.over] : [0];
         }} /></div>
         <b className="vp-num fo-v2">{pct((s.paid / s.budget) * 100)}</b>
-        <span className="fo-scale-note vp-small vp-muted">Stages 1 to 5, each as wide as its share of the project. {s.day >= 1 ? `The upright line is today’s plan, ${Math.round(s.planned)}%.` : 'Work has not started.'}
+        <span className="fo-scale-note vp-small vp-muted">Stages 1 to 5, each as wide as its share of the project. {s.day >= 1 ? `The upright line is the baseline for today, ${Math.round(s.planned)}%.` : 'Work has not started.'}
           {over.map((p) => <span key={p.stage.id} className="vp-late fo-block">Stage {p.stage.id} was paid {inr(p.overBy)} over its limit.</span>)}</span>
       </div>
       <dl className="fo-facts">
@@ -85,28 +86,6 @@ function Standing({ s }) {
         <div><dt>Left to pay</dt><dd>{inr(s.budget - s.paid)}</dd></div>
       </dl>
     </section>
-  );
-}
-
-function ProgressForm({ s, stage, saved, locked, onSave }) {
-  const [draft, setDraft] = React.useState(String(saved));
-  const [done, setDone] = React.useState(false);
-  const planned = Math.max(0, Math.min(stage.limit, Math.round(((s.day - stage.startDay + 1) / stage.days) * stage.limit)));
-  const value = Math.max(0, Math.min(stage.limit, Math.round(Number(draft) || 0)));
-  const change = (e) => { setDone(false); setDraft(e.target.value); };
-  // Dragging or typing saves once, when the person lets go or leaves the box.
-  const commit = () => { setDraft(String(value)); if (value !== saved) { onSave(value); setDone(true); } };
-  return (
-    <fieldset className="fo-field" disabled={locked}>
-      <legend>Progress</legend>
-      <div className="fo-slide">
-        <input type="range" min="0" max={stage.limit} value={value} aria-label={`Progress of ${stage.name}, up to ${stage.limit}%`}
-          onChange={change} onPointerUp={commit} onBlur={commit} />
-        <label className="fo-unit"><input type="number" inputMode="numeric" min="0" max={stage.limit} className="vp-input vp-num" aria-label={`Progress percent of ${stage.name}`}
-          value={draft} onChange={change} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') commit(); }} /><span>of {stage.limit}%</span></label>
-      </div>
-      <p className="vp-small vp-muted" role="status">{done && <span className="fo-ok">Saved. </span>}{Math.round((value / stage.limit) * 100)}% of this stage is done. The plan for today is {planned} of {stage.limit}%.</p>
-    </fieldset>
   );
 }
 
@@ -182,25 +161,27 @@ function PaymentForm({ s, stage, locked, update }) {
   </>);
 }
 
-function stageState(s, stage, progress) {
-  if (progress >= stage.limit) return ['fo-ok', 'Complete'];
+function stageState(s, stage) {
+  if (stage.done) return ['fo-ok', 'Complete'];
+  const finished = `${stage.tasks.filter((t) => t.doneOn).length} of ${stage.tasks.length} activities finished`;
   const wait = daysBetween(s.today, stage.start);
   if (wait > 0) return ['vp-muted', `Starts in ${plural(wait, 'day')}`];
   const late = daysBetween(stage.end, s.today);
-  return late > 0 ? ['vp-late', `${plural(late, 'day')} past its end date`] : ['vp-muted', `Day ${1 - wait} of ${stage.days}`];
+  return late > 0 ? ['vp-late', `${plural(late, 'day')} past its end date`] : ['vp-muted', finished];
 }
 
-function Stage({ s, stage, open, onToggle, locked, update }) {
+function Stage({ s, stage, open, onToggle, locked, update, onReport }) {
   const progress = s.progress[stage.id] || 0;
   const paid = s.payments[stage.id];
   const pay = paid?.releasedOn ? payment(paid.amount, s.budget, stage.limit) : null;
-  const [tone, text] = stageState(s, stage, progress);
+  const [tone, text] = stageState(s, stage);
   return (
     <li id={`fo-stage-${stage.id}`} className={open ? 'fo-stage open' : 'fo-stage'}>
       <div className="fo-stage-head">
         <div className="fo-stage-name"><h3><button type="button" className="vp-srow-open" aria-expanded={open} aria-controls={`fo-body-${stage.id}`} onClick={onToggle}>{stage.id}. {stage.name}</button></h3>
           <span className={`vp-small ${tone}`}>{text}</span></div>
-        <div className="fo-cell"><span className="fo-cell-label">Dates</span><span className="vp-num">{fmtDate(stage.start)} to {fmtDate(stage.end)}</span><span className="vp-small vp-muted">{plural(stage.days, 'day')}</span></div>
+        <div className="fo-cell"><span className="fo-cell-label">Dates</span><span className="vp-num">{fmtDate(stage.start)} to {fmtDate(stage.end)}</span>
+          <span className="vp-small vp-muted">{plural(stage.days, 'day')}{(stage.start !== stage.base.start || stage.end !== stage.base.end) && `. Baseline ${fmtDate(stage.base.start)} to ${fmtDate(stage.base.end)}`}</span></div>
         <div className="fo-cell"><span className="fo-cell-label">Progress</span><span className="vp-num"><b>{progress}</b> <span className="vp-muted">of {stage.limit}%</span></span>
           <span className="vp-small vp-muted vp-num">{Math.round((progress / stage.limit) * 100)}% of the stage</span>
           <span className="vp-bar" aria-hidden="true"><i style={{ width: `${(progress / stage.limit) * 100}%` }} /></span></div>
@@ -212,16 +193,12 @@ function Stage({ s, stage, open, onToggle, locked, update }) {
       </div>
       {open && (
         <div id={`fo-body-${stage.id}`} className="fo-stage-body">
-          <div className="fo-forms">
-            <ProgressForm s={s} stage={stage} saved={progress} locked={locked}
-              onSave={(v) => update((x) => ({ progress: { ...x.progress, [stage.id]: v } }), `${stage.name} set to ${v}% of ${stage.limit}%`)} />
-            <PaymentForm s={s} stage={stage} locked={locked} update={update} />
-          </div>
-          <table className="fo-tasks"><caption>Work in this stage</caption>
-            <tbody>{stage.tasks.map((t) => (
-              <tr key={t.id}><td className="vp-num vp-muted">{t.id}</td><td>{t.name}<span className="vp-small vp-muted">{t.boq}</span></td>
-                <td className="vp-num fo-right fo-nowrap">{t.days ? <>{t.start === t.end ? fmtDate(t.start) : `${fmtDate(t.start)} to ${fmtDate(t.end)}`}<span className="vp-small vp-muted">{plural(t.days, 'day')}</span></>
-                  : <span className="vp-small vp-muted">Alongside</span>}</td></tr>))}</tbody></table>
+          <div className="fo-table fo-work">
+            <div className="fo-work-row fo-head" aria-hidden="true"><span>Activity</span><span>Baseline</span><span>Now</span><span>Status</span></div>
+            <ul aria-label={`Activities of ${stage.name}`}>{stage.tasks.map((t) => (
+              <li key={t.id} className="fo-work-row"><ActivityCells t={t} today={s.today}><Comments s={s} id={t.id} /></ActivityCells></li>))}</ul></div>
+          {s.running && !stage.done && stage.start <= s.today && <p className="vp-small vp-muted">Progress and dates come from the <button type="button" className="fo-link" onClick={onReport}>daily report</button>.</p>}
+          <div className="fo-pay"><PaymentForm s={s} stage={stage} locked={locked} update={update} /></div>
         </div>)}
     </li>
   );
@@ -275,10 +252,10 @@ function Checklist({ s, canEdit, update, onStage }) {
   );
 }
 
-const TABS = [['stages', 'Stages and payments'], ['checklist', 'Checklist'], ['activity', 'Activity']];
+const TABS = [['report', 'Daily report'], ['stages', 'Stages and payments'], ['checklist', 'Checklist'], ['history', 'History']];
 
 export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
-  const current = (s.plan.stages.find((st) => (s.progress[st.id] || 0) < st.limit) || s.plan.stages[4]).id;
+  const current = (s.plan.stages.find((st) => !st.done) || s.plan.stages[4]).id;
   const [open, setOpen] = React.useState([current]);
   const [moving, setMoving] = React.useState(false);
   const heading = React.useRef(null);
@@ -288,7 +265,8 @@ export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
     setOpen([id]); onTab('stages');
     requestAnimationFrame(() => document.getElementById(`fo-stage-${id}`)?.scrollIntoView({ block: 'center' }));
   };
-  const started = s.actual > 0;
+  // Moving the initiation date after work has started would move days already on record.
+  const started = s.reports.length > 0;
   return (
     <div className="vp-stack">
       <div className="fo-title">
@@ -300,19 +278,23 @@ export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
       {pending && (
         <div className="vp-note warn vp-row vp-between"><span><b>Waiting for the business admin&#39;s approval.</b> Progress and payments open once the PO is approved.</span>
           <button type="button" className="vp-btn sm" onClick={() => update((x) => ({ po: { ...x.po, status: 'active' } }), 'PO approved by the business admin')}>Sample: approve as business admin</button></div>)}
+      {s.overdue.length > 0 && tab !== 'report' && (
+        <div className="vp-note bad vp-row vp-between"><span><b>{plural(s.overdue.length, 'activity is', 'activities are')} past the end date.</b> Report the work finished, or add the days it needs.</span>
+          <button type="button" className="vp-btn sm" onClick={() => onTab('report')}>Open the daily report</button></div>)}
       <Milestones s={s} onChangeStart={canEdit && !started ? () => setMoving(true) : undefined} />
       <Standing s={s} />
       <div className="vp-tabs" role="tablist" aria-label="Site details">{TABS.map(([k, l]) => (
         <button key={k} type="button" role="tab" id={`fo-tab-${k}`} aria-controls="fo-panel" aria-selected={tab === k} onClick={() => onTab(k)}>
           {l}{k === 'checklist' && <span className="vp-muted vp-num"> {Object.keys(s.checks).length} of {CHECKLIST_ITEMS.length}</span>}</button>))}</div>
       <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${tab}`}>
+        {tab === 'report' && <DailyReport s={s} canEdit={canEdit} update={update} />}
         {tab === 'stages' && (
           <div className="fo-table"><div className="fo-stage-head fo-head" aria-hidden="true"><span>Stage</span><span>Dates</span><span>Progress</span><span>Payment</span><span /></div>
             <ol>{s.plan.stages.map((st) => (
-              <Stage key={st.id} s={s} stage={st} open={open.includes(st.id)} locked={pending || !canEdit} update={update}
+              <Stage key={st.id} s={s} stage={st} open={open.includes(st.id)} locked={pending || !canEdit} update={update} onReport={() => onTab('report')}
                 onToggle={() => setOpen((o) => (o.includes(st.id) ? o.filter((x) => x !== st.id) : [...o, st.id]))} />))}</ol></div>)}
         {tab === 'checklist' && <Checklist s={s} canEdit={canEdit} update={update} onStage={toStage} />}
-        {tab === 'activity' && (s.log.length
+        {tab === 'history' && (s.log.length
           ? <ul className="fo-log">{s.log.map((l, i) => <li key={`${l.on}-${s.log.length - i}`}><span className="vp-num vp-muted">{fmtDate(l.on, true)}</span><span>{l.text}<span className="vp-small vp-muted">{l.by}</span></span></li>)}</ul>
           : <p className="vp-muted">Nothing recorded yet.</p>)}
       </div>

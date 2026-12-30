@@ -2,14 +2,20 @@
 
 Status: the screens are built as a localhost sample with made-up data. The backend part below is not built.
 
-The source is the Projects Tracker template (sheets High Street, Mall, Checklist) and the request of 30 Dec 2026.
+The source is the Projects Tracker template (sheets High Street, Mall, Checklist) and the requests of 30 Dec 2026. Vendor fit-out is part of the Project module, not a separate platform.
 
 ## How it works
 
 1. **Ready for a PO.** A site appears once its GFC is approved and its initiation date is accepted. GFC approved, initiation, handover and launch dates show on the list before anything is opened.
 2. **Issue PO.** The project team picks the vendor, site type and brand. Dates and budget are filled in from the Project module.
-3. **Dates.** Every stage and activity date is counted from the initiation date. Moving that date moves all of them. High Street is 45 days, Mall is 60.
-4. **Progress.** People set it per stage, up to what the stage is worth: 5, 40, 25, 20 and 10% of the project.
+3. **Dates.** Every stage and all 29 activities have real dates, counted from the project initiation date. High Street is 45 days, Mall is 60. These are the baseline and never move. Activities the sheet gives no duration share the dates of the timed row above them.
+4. **Daily report.** Filled once a day, built on the sheet's activities.
+   - It lists the work that should be under way, with baseline dates, current dates and a comment for each activity.
+   - Work that is due but not finished must say how many more days it needs, and why. Every later activity, the handover and the launch then move by that much. The baseline stays beside them.
+   - An activity finished late moves later work too. Extra days that were not used are given back. Finishing early does not pull later work forward.
+   - Progress is set per stage, up to what the stage is worth: 5, 40, 25, 20 and 10%. A stage is full only when all its activities are finished.
+   - It keeps the fields of today's daily update: people on site, material received, blockers, comments, supervisor present, safety gear.
+   - Days without a report show as gaps. Today's report can be changed until the day ends.
 5. **Payment.** People type the amount for a stage. Matrix works out its percentage of the project budget.
 6. **Over the limit.** A stage's Progress % is also the most its payment may take of the budget. Above it, the screen shows by how much and offers **Inform business admin**.
 7. **Checklist.** All 65 items, Projects' and NSO's, are ticked inside the Project module. Each tick keeps who and when.
@@ -25,27 +31,33 @@ Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js
 | 3 | The template pays 90% in total and names a retention release at step 5.5. Is the last 10% held back and tracked? | Not tracked. |
 | 4 | Does the business admin still approve each PO? The rule was added so vendors saw only approved sites. | Yes, as today. Progress and payments open after approval. |
 | 5 | Mall is 70 days in Matrix today and 60 in the template. | 60. |
+| 6 | If an activity finishes early, should later ones start earlier? | No, their dates stay. |
+| 7 | Who may add days? Should a large delay need the business admin? | Whoever fills the daily report, with a reason. No approval. |
+| 8 | May a missed day be filled in later? | No. Only today's report can be filled. |
 
 ## Building it for real
 
-**Reuse.** `vendor_plan_phases` already holds days and weights per site type, so the five stages and their limits go there and stay editable by the business admin. `vendor_checklist_items` and its ticks hold the checklist. Progress is saved as Blue Tokai's daily update, so delays, the progress curve and alerts keep working. The notice to the business admin goes through `notification_outbox`.
+**Reuse.** `vendor_plan_phases` already holds days and weights per site type, so the five stages and their limits go there and stay editable by the business admin. `vendor_checklist_items` and its ticks hold the checklist. The daily report is saved as Blue Tokai's row in `vendor_daily_updates`, with stage progress in `vendor_update_progress`, so the progress curve and missed-report alerts keep working. The notice to the business admin goes through `notification_outbox`.
 
 **New.**
 
 | Change | Why |
 | --- | --- |
 | `vendor_projects.plan` (jsonb) | A copy of the stages when the PO is issued. Editing the template later must not change the limits or dates of a site under way. Sites already running keep their six phases. |
+| `vendor_update_activities` (daily update, activity, finished, extra days, comment) | What each report says about each activity. Current dates are worked out from these rows and the baseline, so nothing can drift apart. |
+| Moved handover written to `project_reviews.expected_completion_date` | Project and NSO then see the same date as the fit-out tab. An audit row says who moved it and why. |
+| `vendor_schedule.py` follows the moved dates | Today it only compares progress with the plan. `daysLate` and `schedule` in the sample's `plan.js`, with their tests, are the rules to port. |
 | `vendor_stage_payments` (project, stage, amount, released by and on, informed by, on, amount and note) | One payment per stage. The server works out the percentage and the limit from its own budget, never from the browser. |
 | `vendor_checklist_items`: a new kind, an owner (Projects, NSO or both) and with whom | The 65 items and whose they are. |
 | GFC approval date in the site list response | It is already stored (`design_reviews.gfc_decided_at`); the list just does not return it. |
 
-**Endpoints**, under the existing `/vendor-admin/projects/{id}`: `PUT progress`, `PUT payments/{stage}`, `POST payments/{stage}/inform`, `PUT checklist/{item}`. Project supervisors write, executives read. Every write leaves an audit row.
+**Endpoints**, under the existing `/vendor-admin/projects/{id}`: `PUT daily-report` (today only, activities, progress and site details in one save), `PUT payments/{stage}`, `POST payments/{stage}/inform`, `PUT checklist/{item}`. Project supervisors write, executives read. Every write leaves an audit row.
 
 **Order of work.** Each step can ship alone.
 
 1. Migration, template stages and checklist, with the copy onto new POs.
 2. Payments with the limit check and the notice, tested at exactly the limit, one paisa over, and with no budget.
-3. Progress and checklist endpoints.
+3. Daily report with baseline and moved dates, then the checklist endpoint.
 4. Replace `sample.js` with the API calls, serve the new tab in production, and carry over the Allocation button and the closed POs from the current page.
 5. The business admin's side: the over-limit notice in Approvals, opening the site.
 

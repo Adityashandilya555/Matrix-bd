@@ -13,38 +13,46 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
-import { daysBehind, daysBetween, localToday, payment, plannedPct, schedule, SITE_TYPE, sum } from './plan.js';
+import { addDays, daysBetween, daysLate, localToday, overdue, payment, plannedPct, plural, schedule, SITE_TYPE, sum } from './plan.js';
 import { useSampleSites, VENDORS } from './sample.js';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-
-function statusOf(site, plan, actual, today) {
+function statusOf(site, plan, actual, late, today) {
   if (site.po.status === 'pending') return ['warn', 'Waiting for approval'];
   if (actual >= 100) return ['ok', 'Complete'];
   const wait = daysBetween(today, plan.start);
   if (wait > 0) return ['muted', `Starts in ${plural(wait, 'day')}`];
-  const behind = daysBehind(plan, actual, today);
-  if (behind > 0) return [behind > 3 ? 'bad' : 'warn', `${plural(behind, 'day')} behind plan`];
-  return ['ok', behind < 0 ? `${plural(-behind, 'day')} ahead of plan` : 'Work on plan'];
+  return late > 0 ? [late > 3 ? 'bad' : 'warn', `${plural(late, 'day')} late`] : ['ok', 'Work on time'];
+}
+
+// Days in a row without a report, back from yesterday.
+function missedDays(site, today) {
+  let n = 0;
+  for (let on = addDays(today, -1); on >= site.startDate && !site.reports.some((r) => r.on === on); on = addDays(on, -1)) n += 1;
+  return n;
 }
 
 // Everything the screens show about a site, worked out from what was entered.
 function derive(site, me) {
   const today = localToday();
-  const plan = site.startDate ? schedule(site.siteType, site.startDate) : null;
-  const actual = sum(Object.values(site.progress), (x) => x);
+  const plan = site.startDate ? schedule(site.siteType, site.startDate, site.work) : null;
+  // People report the progress; only a stage with every activity finished is full.
+  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(site.progress[s.id] || 0, s.limit - 1)])) : {};
+  const actual = sum(Object.values(progress), (x) => x);
   const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
     .map((s) => ({ stage: s, ...site.payments[s.id], ...payment(site.payments[s.id].amount, site.budget, s.limit) })) : [];
   const day = plan ? daysBetween(plan.start, today) + 1 : 0;
+  const running = site.po?.status === 'active' && day >= 1 && actual < 100;
+  const late = running ? daysLate(site.siteType, site.startDate, site.work, today) : 0;
   return {
-    ...site, me, today, plan, actual, day, released,
+    ...site, me, today, plan, progress, actual, day, released, running, late,
+    overdue: running ? overdue(plan, today) : [],
+    missed: running ? missedDays(site, today) : 0,
     paid: sum(released, (p) => p.amount),
     overBy: sum(released, (p) => p.overBy),
-    behind: plan ? daysBehind(plan, actual, today) : 0,
     planned: plan ? plannedPct(plan, day) : 0,
-    status: plan && site.po ? statusOf(site, plan, actual, today) : null,
+    status: plan && site.po ? statusOf(site, plan, actual, late, today) : null,
     canIssue: !site.po && Boolean(site.gfcOn) && site.startStatus === 'approved',
   };
 }
@@ -77,8 +85,8 @@ function Row({ s, onOpen, children }) {
 const Dates = ({ s }) => (<>
   <DateCell label="GFC approved" date={s.gfcOn} />
   <DateCell label="Initiation" date={s.startDate} />
-  <DateCell label="Handover" date={s.plan?.handover} />
-  <DateCell label="Launch" date={s.plan?.launch} />
+  {['handover', 'launch'].map((k) => (
+    <DateCell key={k} label={k === 'handover' ? 'Handover' : 'Launch'} date={s.plan?.[k]} note={s.plan && s.plan[k] !== s.plan.base[k] && `Baseline ${fmtDate(s.plan.base[k])}`} />))}
 </>);
 
 function Group({ title, hint, rows, columns, children }) {
@@ -101,8 +109,10 @@ function RunningCells({ s }) {
   return (<>
     <Cell label="Progress">
       <span className={`vp-pill ${s.status[0]}`}>{s.status[1]}</span>
-      <span className="vp-small vp-num"><b>{Math.round(s.actual)}%</b> <span className="vp-muted">done, plan {Math.round(s.planned)}%</span></span>
+      <span className="vp-small vp-num"><b>{Math.round(s.actual)}%</b> <span className="vp-muted">done, baseline {Math.round(s.planned)}%</span></span>
       <span className="vp-bar" aria-hidden="true"><i style={{ width: `${s.actual}%` }} /><b style={{ left: `${s.planned}%` }} /></span>
+      {s.overdue.length > 0 && <span className="vp-small vp-late">{plural(s.overdue.length, 'activity', 'activities')} past the end date</span>}
+      {s.missed > 0 && <span className="vp-small vp-muted">No report for {plural(s.missed, 'day')}</span>}
     </Cell>
     <Cell label="Paid to vendor">
       <span className="vp-num"><b>{s.paid ? lakh(s.paid) : 'Nothing yet'}</b></span>
@@ -135,7 +145,7 @@ function IssuePo({ s, onClose, onIssue }) {
               <option>BTC</option><option>GOT</option></select></label>
         </div>
         <div className="vp-stack" style={{ gap: 6 }}>
-          <h3>Plan from the initiation date</h3>
+          <h3>Baseline from the initiation date</h3>
           <div className="vp-tbl fo-plain"><table>
             <thead><tr><th>Stage</th><th>Dates</th><th className="fo-right">Payment limit</th></tr></thead>
             <tbody>{plan.stages.map((st) => (
@@ -169,8 +179,8 @@ export default function FitoutTab() {
 
   const shown = all.filter((s) => (type === 'all' || s.siteType === type) && matches(s, q.trim().toLowerCase()));
   const ready = shown.filter((s) => s.canIssue);
-  // The site furthest behind its plan comes first.
-  const running = shown.filter((s) => s.po).sort((a, b) => b.behind - a.behind);
+  // The latest site comes first.
+  const running = shown.filter((s) => s.po).sort((a, b) => b.late - a.late);
   const waiting = shown.filter((s) => !s.po && !s.canIssue);
 
   const issue = (s, f) => {
@@ -187,7 +197,7 @@ export default function FitoutTab() {
     <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page">
       <p className="fo-sample vp-small">Sample data, kept in this browser only. <button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button></p>
       {open ? (
-        <FitoutSite key={open.id} s={open} canEdit={canEdit} tab={params.get('tab') || 'stages'} onTab={(t) => go(open.id, t)} onBack={() => go(null)}
+        <FitoutSite key={open.id} s={open} canEdit={canEdit} tab={params.get('tab') || (open.running ? 'report' : 'stages')} onTab={(t) => go(open.id, t)} onBack={() => go(null)}
           update={(patch, text) => update(open.id, patch, text)} />
       ) : (<>
         <header className="vp-row vp-between fo-top">

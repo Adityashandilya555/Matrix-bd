@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CHECKLIST_ITEMS } from '../checklist.js';
-import { daysBehind, payment, plannedPct, schedule, sum } from '../plan.js';
+import { applyReport, daysLate, overdue, payment, plannedPct, schedule, sum } from '../plan.js';
 
 const START = '2026-12-01';
 
@@ -36,15 +36,45 @@ describe('stage payment against the project budget', () => {
   });
 });
 
-describe('days behind the plan', () => {
-  const plan = schedule('non_mall', START);
-  it('expects 5% after stage 1 and 100% at the end', () => {
-    expect([plannedPct(plan, 0), plannedPct(plan, 4), plannedPct(plan, 45)]).toEqual([0, 5, 100]);
+describe('baseline and moved dates', () => {
+  const plan = (work) => schedule('non_mall', START, work);
+  const find = (p, id) => p.tasks.find((t) => t.id === id);
+  const dates = (t) => [t.start, t.end];
+  it('gives all 29 activities real dates, blank durations sharing the timed row above', () => {
+    const p = plan();
+    expect(p.tasks).toHaveLength(29);
+    expect(p.tasks.every((t) => t.start >= START && t.end >= t.start)).toBe(true);
+    expect(dates(find(p, '2.8'))).toEqual(dates(find(p, '2.6')));
+    expect([plannedPct(p, 0), plannedPct(p, 4), plannedPct(p, 45)]).toEqual([0, 5, 100]);
   });
-  it('counts finished days, and keeps growing after the handover date', () => {
-    expect(daysBehind(plan, 5, '2026-12-05')).toBe(0);
-    expect(daysBehind(plan, 5, '2026-12-08')).toBe(3);
-    expect(daysBehind(plan, 45, '2026-12-25')).toBe(-5);
-    expect(daysBehind(plan, 99, '2027-04-12')).toBe(90);
+  it('moves everything after an activity by the days added to it, and keeps the baseline', () => {
+    const p = plan({ 2.2: { delays: [{ days: 2 }, { days: 1 }] } }); // 8 to 10 Dec becomes 8 to 13 Dec
+    expect(dates(find(p, '2.1'))).toEqual(['2026-12-05', '2026-12-07']);
+    expect(dates(find(p, '2.2'))).toEqual(['2026-12-08', '2026-12-13']);
+    expect(find(p, '2.3')).toMatchObject({ start: '2026-12-14', base: { start: '2026-12-11' } });
+    expect([p.launch, p.base.launch, p.stages[1].days, p.stages[1].base.days]).toEqual(['2027-01-16', '2027-01-13', 28, 25]);
+  });
+  it('moves later work only as far as the longest activity on the same dates', () => {
+    expect(plan({ 2.6: { delays: [{ days: 4 }] }, 2.8: { delays: [{ days: 1 }] } }).launch).toBe('2027-01-17');
+  });
+  it('uses the real finish: late moves later work, unused extra days are given back, early changes nothing', () => {
+    const extra = [{ days: 3 }];
+    expect(find(plan({ 1.1: { doneOn: '2026-12-02' } }), '1.2').start).toBe('2026-12-03');
+    expect(plan({ 2.2: { delays: extra, doneOn: '2026-12-11' } }).launch).toBe('2027-01-14');
+    expect(plan({ 2.2: { doneOn: '2026-12-08' } }).launch).toBe('2027-01-13');
+  });
+  it('replaces what the same day reported before, and keeps earlier days', () => {
+    const first = applyReport({ 2.2: { delays: [{ days: 1, on: '2026-12-09' }] } }, { on: '2026-12-10', by: 'A', tasks: [{ id: '2.2', extra: 5, comment: 'Rain' }] });
+    expect(first['2.2'].delays.map((d) => d.days)).toEqual([1, 5]);
+    const second = applyReport(first, { on: '2026-12-10', by: 'A', tasks: [{ id: '2.2', done: true, extra: 5 }] });
+    expect(second['2.2']).toEqual({ doneOn: '2026-12-10', delays: [{ days: 1, on: '2026-12-09' }] });
+    expect(applyReport(second, { on: '2026-12-10', tasks: [] })['2.2'].doneOn).toBeUndefined();
+  });
+  it('counts overdue work as late until it is reported, but not on its last day', () => {
+    const work = { 1.1: { doneOn: '2026-12-01' } }; // 1.2 ends on 4 Dec
+    expect(overdue(plan(work), '2026-12-04')).toHaveLength(0);
+    expect(daysLate('non_mall', START, work, '2026-12-04')).toBe(0);
+    expect(overdue(plan(work), '2026-12-07').map((t) => t.id)).toEqual(['1.2']);
+    expect(daysLate('non_mall', START, work, '2026-12-07')).toBe(3);
   });
 });

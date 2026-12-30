@@ -72,7 +72,6 @@
 .fo-stage.open .fo-chev { transform: rotate(180deg); }
 .fo-stage.open { background: var(--zm-surface-2); }
 .fo-stage-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 4px 16px 20px; }
-.fo-forms { display: grid; gap: 16px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; } .fo-forms > form { display: grid; grid-template-columns: minmax(0, 1fr); }
 .fo-field { margin: 0; border: 1px solid var(--zm-line); border-radius: 10px; background: var(--zm-surface); padding: 14px 16px 16px; display: grid; gap: 10px; align-content: start; min-width: 0; }
 .fo-field legend { float: left; padding: 0; font-weight: 700; } .fo-field legend + * { clear: both; }
 .fo-field[disabled] { opacity: .6; }
@@ -86,21 +85,37 @@
 .fo-money input:focus-visible { outline: none !important; box-shadow: none !important; }
 .fo-money input::placeholder { font-weight: 400; font-size: 14px; color: var(--zm-fg-3); }
 .fo-paid b { font-size: 18px; }
-.fo-tasks { border-collapse: collapse; width: 100%; } .fo-tasks caption { text-align: left; font-weight: 700; padding-bottom: 6px; }
-.fo-tasks td { padding: 8px 12px 8px 0; border-top: 1px solid var(--zm-line); vertical-align: top; } .fo-tasks td:first-child { width: 36px; } .fo-tasks td:last-child { padding-right: 0; }
-.fo-tasks .vp-small, .fo-checks label .vp-small, .fo-log .vp-small { display: block; }
+.fo-pay { max-width: 560px; }
+.fo-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; } .fo-two .vp-check { border: 0; padding: 0; } .fo-two .vp-input { width: 100%; }
+
+/* Activities, as the sheet lists them. The daily report adds a line to each. */
+.fo-work-row { position: relative; display: grid; gap: 8px 18px; align-items: start; padding: 12px 16px; border-top: 1px solid var(--zm-line);
+  grid-template-columns: minmax(0, 2.4fr) minmax(0, 1.15fr) minmax(0, 1.15fr) minmax(0, 1fr); }
+.fo-stage-body .fo-work li:first-child, .fo-work .fo-head + ul > li:first-child { border-top: 1px solid var(--zm-line); }
+.fo-work-id { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; }
+.fo-update { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-left: 34px; }
+.fo-work-row > p { grid-column: 1 / -1; padding-left: 34px; } .fo-work-row > p:empty { display: none; } .fo-work-row > p b { color: var(--zm-fg); }
+.fo-pick { display: flex; gap: 16px; white-space: nowrap; } .fo-pick label, .fo-days { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; cursor: pointer; }
+.fo-pick input { width: 18px; height: 18px; margin: 0; accent-color: var(--vp-accent); }
+.fo-days { font-weight: 600; } .fo-days input { width: 72px; }
+.fo .fo-comment { flex: 1 1 260px; width: auto; min-width: 0; }
+.fo-more { padding: 12px 16px; border-top: 1px solid var(--zm-line); } .fo-more select { max-width: 360px; }
+.fo-comments { margin-top: 4px; } .fo-comments summary { cursor: pointer; color: var(--vp-accent); font-weight: 600; width: fit-content; }
+.fo-comments ul, .fo-reports ul { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 4px; }
+.fo-reports li > div { display: grid; gap: 4px; } .fo-reports ul { margin: 0; }
+.fo-work-id .vp-small, .fo-checks label .vp-small, .fo-log .vp-small { display: block; }
 
 /* Checklist and activity */
 .fo-group { margin-bottom: 8px; padding-right: 16px; } .fo-group h3 { margin: 0; font-size: 15px; }
 .fo-checks, .fo-log { background: var(--zm-surface); border: 1px solid var(--zm-line); border-radius: 10px; }
 /* `relative` holds the visually hidden owner label inside its row. */
 .fo-checks li { position: relative; display: flex; align-items: center; gap: 16px; padding-right: 16px; }
-.fo-checks li + li, .fo-log li + li { border-top: 1px solid var(--zm-line); }
+.fo-checks li + li, .fo-log > li + li { border-top: 1px solid var(--zm-line); }
 .fo-checks label { flex: 1; min-width: 0; display: grid; grid-template-columns: 18px 24px minmax(0, 1fr); gap: 10px; padding: 11px 0 11px 16px; cursor: pointer; }
 .fo-checks input { width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--vp-accent); }
 .fo-checks li.done label > span:last-child { color: var(--zm-fg-2); }
 .fo-owner { min-width: 64px; text-align: right; font-weight: 600; color: var(--zm-fg-2); }
-.fo-log li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 11px 16px; }
+.fo-log > li { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 11px 16px; }
 .fo-plain th { text-transform: none; letter-spacing: 0; font-size: 12.5px; }
 
 @container (max-width: 900px) {
@@ -111,6 +126,8 @@
   .fo-row > .fo-cell:nth-last-child(-n + 3) { grid-column: span 2; } .fo-row > .fo-chev { position: absolute; top: 16px; right: 16px; }
   .fo-stage-head { grid-template-columns: repeat(3, minmax(0, 1fr)) 16px; gap: 10px 16px; } .fo-stage-name { grid-column: 1 / 4; } .fo-chev { grid-area: 1 / 4; }
   .fo-standing { grid-template-columns: minmax(0, 1fr); }
+  .fo-work-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } .fo-work-id { grid-column: 1 / -1; }
+  .fo-work-row > .fo-cell { padding-left: 34px; } .fo-work-row > .fo-cell ~ .fo-cell { padding-left: 0; }
 }
 @container (max-width: 620px) {
   .fo-top, .fo-top > .vp-row { width: 100%; } .fo-find { width: 100%; }
@@ -127,9 +144,11 @@
   .fo-scale { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; }
   .fo-l1 { grid-area: 1 / 1; } .fo-v1 { grid-area: 1 / 2; } .fo-nums { grid-area: 2 / 1 / auto / -1; } .fo-t1 { grid-area: 3 / 1 / auto / -1; }
   .fo-l2 { grid-area: 4 / 1; } .fo-v2 { grid-area: 4 / 2; } .fo-t2 { grid-area: 5 / 1 / auto / -1; }
+  .fo-work-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } .fo-work-row > .fo-cell, .fo-update, .fo-work-row > p { padding-left: 0; }
+  .fo-two { grid-template-columns: minmax(0, 1fr); }
   .fo-slide { flex-wrap: wrap; gap: 4px 14px; } .fo-slide input[type="range"] { flex-basis: 100%; }
   .fo-field legend { max-width: 100%; }
-  .fo-forms { grid-template-columns: minmax(0, 1fr); } .fo-scale-note { grid-column: 1 / -1; }
+  .fo-scale-note { grid-column: 1 / -1; }
   .fo-checks li { flex-wrap: wrap; gap: 0 12px; padding: 0 16px 10px 0; } .fo-checks label { flex-basis: 100%; padding-bottom: 4px; } .fo-checks li > .fo-link, .fo-owner { margin-left: 78px; text-align: left; } .fo-checks li > .fo-link + .fo-owner { margin-left: 0; }
-  .fo-log li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .fo-log > li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }

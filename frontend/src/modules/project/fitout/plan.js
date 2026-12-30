@@ -9,8 +9,8 @@
 
 export const SITE_TYPE = { non_mall: 'High Street', mall: 'Mall' };
 
-// [id, activity, BOQ category, High Street days, Mall days]. No days means the
-// work runs alongside the rest of its stage.
+// [id, activity, BOQ category, High Street days, Mall days]. The sheet leaves some
+// durations blank: that work runs on the same dates as the timed row above it.
 const STAGES = [
   { id: 1, name: 'Site mobilisation and demolition', limit: 5, templatePayment: 30, tasks: [
     ['1.1', 'Site mobilisation, setup and protection', 'Civil misc', 1, 1],
@@ -59,40 +59,63 @@ export const addDays = (iso, n) => new Date(utc(iso) + n * DAY).toISOString().sl
 export const daysBetween = (from, to) => Math.round((utc(to) - utc(from)) / DAY);
 export const localToday = () => new Date().toLocaleDateString('en-CA');
 
-// Every date of a site from its initiation date: stages run one after another,
-// and so do the timed activities inside them. Handover is the day before launch.
-export function schedule(siteType, start) {
-  let day = 1;
+export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+export const sum = (list, pick) => list.reduce((n, x) => n + (Number(pick(x)) || 0), 0);
+
+// Every date of a site, counted from its initiation date. `base` is the template
+// as it stands: the baseline, which never moves. The other dates follow `work`,
+// { [activity id]: { doneOn, delays: [{ days, on, reason, by }] } }: an activity
+// lasts its baseline days plus the days added to it, or until the day it was
+// finished if that is later, and everything after it moves along. Finishing early
+// does not pull later work forward. Handover is the day before launch.
+export function schedule(siteType, start, work = {}) {
+  const date = (day) => addDays(start, day - 1);
+  let [base, baseFrom, baseTo, from, to] = [0, 1, 0, 1, 0];
   const stages = STAGES.map((s) => {
-    const startDay = day;
+    const [first, baseFirst] = [to + 1, baseTo + 1];
     const tasks = s.tasks.map(([id, name, boq, highStreet, mall]) => {
-      const days = (siteType === 'mall' ? mall : highStreet) || 0;
-      const task = { id, name, boq, days, start: days ? addDays(start, day - 1) : null, end: days ? addDays(start, day + days - 2) : null };
-      day += days;
-      return task;
+      const own = siteType === 'mall' ? mall : highStreet;
+      if (own) { base = own; baseFrom = baseTo + 1; baseTo += own; from = to + 1; }
+      const { doneOn, delays = [] } = work[id] || {};
+      const days = doneOn ? Math.max(base, daysBetween(date(from), doneOn) + 1) : base + sum(delays, (d) => d.days);
+      to = Math.max(to, from + days - 1);
+      return { id, name, boq, stage: s.id, doneOn, delays, days, start: date(from), end: date(from + days - 1),
+        base: { days: base, start: date(baseFrom), end: date(baseTo) } };
     });
-    return { ...s, tasks, startDay, endDay: day - 1, days: day - startDay, start: addDays(start, startDay - 1), end: addDays(start, day - 2) };
+    return { ...s, tasks, done: tasks.every((t) => t.doneOn), days: to - first + 1, start: date(first), end: date(to),
+      base: { startDay: baseFirst, days: baseTo - baseFirst + 1, start: date(baseFirst), end: date(baseTo) } };
   });
-  const launch = stages[4].tasks[5].start;
-  return { stages, days: day - 1, start, handover: addDays(launch, -1), launch };
+  const last = stages[4].tasks[5];
+  return { stages, tasks: stages.flatMap((s) => s.tasks), days: to, start, handover: addDays(last.start, -1), launch: last.start,
+    base: { days: baseTo, handover: addDays(last.base.start, -1), launch: last.base.start } };
+}
+
+// `work` after a daily report. A report can be changed until its day ends, so
+// whatever it said earlier the same day is taken out first.
+export function applyReport(work, { on, by, tasks }) {
+  const next = Object.fromEntries(Object.entries(work).map(([id, w]) => [id,
+    { doneOn: w.doneOn === on ? undefined : w.doneOn, delays: (w.delays || []).filter((d) => d.on !== on) }]));
+  tasks.forEach(({ id, done, extra, comment }) => {
+    const { doneOn, delays = [] } = next[id] || {};
+    next[id] = { doneOn: done ? on : doneOn, delays: !done && extra ? [...delays, { days: extra, on, by, reason: comment }] : delays };
+  });
+  return next;
+}
+
+export const overdue = (plan, today) => plan.tasks.filter((t) => !t.doneOn && t.end < today);
+
+// Days the launch is behind the baseline, counting overdue work as if it
+// finished today, so the figure keeps growing until someone reports on it.
+export function daysLate(siteType, start, work, today) {
+  const late = overdue(schedule(siteType, start, work), today).map((t) => [t.id, { ...work[t.id], doneOn: today }]);
+  const plan = schedule(siteType, start, { ...work, ...Object.fromEntries(late) });
+  return daysBetween(plan.base.launch, plan.launch);
 }
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
-export const sum = (list, pick) => list.reduce((n, x) => n + (Number(pick(x)) || 0), 0);
-
-// How much of the project the plan expects done by the end of `day`.
-export const plannedPct = (plan, day) =>
-  sum(plan.stages, (s) => s.limit * clamp((day - s.startDay + 1) / s.days, 0, 1));
-
-// Days behind the plan (negative when ahead), counting finished days only.
-export function daysBehind(plan, actual, today) {
-  const done = clamp(daysBetween(plan.start, today), 0, plan.days);
-  let reached = 0;
-  while (reached < plan.days && plannedPct(plan, reached) < actual - 1e-6) reached += 1;
-  const late = daysBetween(plan.handover, today);
-  if (actual >= 100) return 0;
-  return late > 0 ? Math.max(done - reached, late) : done - reached;
-}
+// How much of the project the baseline expects done by the end of `day`.
+export const plannedOf = (stage, day) => stage.limit * clamp((day - stage.base.startDay + 1) / stage.base.days, 0, 1);
+export const plannedPct = (plan, day) => sum(plan.stages, (s) => plannedOf(s, day));
 
 // A stage payment against the project budget. The limit is compared in whole
 // paise, not in rounded percentages, so "5.0% of 5%" is never wrongly over.
