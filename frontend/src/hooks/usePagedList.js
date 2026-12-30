@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export function usePagedList(fetchPage, { pageSize = 50, deps = [] } = {}) {
+export function usePagedList(fetchPage, { pageSize = 50, deps = [], loadAll = false } = {}) {
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('loading'); // 'loading' | 'ready' | 'error'
@@ -28,6 +28,7 @@ export function usePagedList(fetchPage, { pageSize = 50, deps = [] } = {}) {
         if (!aliveRef.current || reqId !== reqIdRef.current) return;
         setItems(data?.items || []);
         setTotal(data?.total ?? 0);
+        setError(null);
         setStatus('ready');
       })
       .catch((err) => {
@@ -49,12 +50,15 @@ export function usePagedList(fetchPage, { pageSize = 50, deps = [] } = {}) {
     const reqId = reqIdRef.current; // tie to the current reload generation
     loadingMoreRef.current = true;
     setLoadingMore(true);
+    setError(null);
     Promise.resolve(fetchPageRef.current({ limit: pageSize, offset: lengthRef.current }))
       .then((data) => {
         if (!aliveRef.current || reqId !== reqIdRef.current) return;
-        setItems((prev) => [...prev, ...(data?.items || [])]);
-        // Keep the latest total — the filtered count can move between pages.
-        setTotal(data?.total ?? 0);
+        const page = data?.items || [];
+        setItems((prev) => [...prev, ...page]);
+        // Keep the latest total — the filtered count can move between pages. An
+        // empty page is the end whatever the count says, or loadAll never stops.
+        setTotal(page.length ? data.total ?? 0 : lengthRef.current);
       })
       .catch((err) => {
         if (!aliveRef.current || reqId !== reqIdRef.current) return;
@@ -80,6 +84,14 @@ export function usePagedList(fetchPage, { pageSize = 50, deps = [] } = {}) {
   }, deps);
 
   const hasMore = items.length < total;
+
+  // A client-side search only sees loaded rows, so a page sets loadAll while
+  // someone is searching. The remaining batches come in one at a time, and typing
+  // then costs no requests. Stops on an error; "View more" or a refresh retries.
+  // ponytail: pages through the whole list, move the search to the server if a list passes ~1,000 rows.
+  useEffect(() => {
+    if (loadAll && status === 'ready' && hasMore && !loadingMore && !error) loadMore();
+  }, [loadAll, status, hasMore, loadingMore, error, items.length, loadMore]);
 
   return { items, total, status, error, hasMore, loadingMore, loadMore, reload };
 }

@@ -70,10 +70,12 @@ export default function DesignQueuePage() {
   const { role } = useSession();
   const isSupervisor = role === 'supervisor';
   // "View more" batch pager — `total` is the server COUNT(*) of the whole queue;
-  // `items` are the rows loaded so far. Search and filters only see loaded rows,
-  // so the page asks for 500 (the server's default) rather than the usual 50.
+  // `items` are the rows loaded so far (client filters operate over these).
+  // Searching loads the remaining batches, so it covers the whole queue.
+  const [search, setSearch] = React.useState('');
+  const needle = search.trim().toLowerCase();
   const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getDesignQueue({ limit, offset }), { pageSize: 500 });
+    usePagedList(({ limit, offset }) => getDesignQueue({ limit, offset }), { loadAll: Boolean(needle) });
   // Deep links from the overview page: ?stage= preselects a stage chip,
   // ?filter= narrows by designStatus, ?focus= scrolls to a specific row.
   const params = new URLSearchParams(location.search);
@@ -92,7 +94,6 @@ export default function DesignQueuePage() {
     const wanted = statusParam.split(',').filter((s) => STATUS_LABELS[s]);
     return wanted.length ? wanted : null;
   }, [statusParam]);
-  const [search, setSearch] = React.useState('');
   useFocusSite();
 
   useSiteDataRefresh(reload, { sources: ['design', 'businessAdmin', 'siteTrackerApi', 'legalApi'] });
@@ -100,12 +101,18 @@ export default function DesignQueuePage() {
   const open = (row) => navigate(designSiteRoute(row.siteId));
 
   // Search runs before the stage chips, so their counts show where the matches are.
-  const needle = search.trim().toLowerCase();
   const visibleItems = items
     .filter((r) => !statusFilter || statusFilter.includes(r.designStatus))
     .filter((r) => !needle || [r.siteCode, r.siteName, r.city, r.allocatedToName]
       .filter(Boolean).join(' ').toLowerCase().includes(needle));
   const rows = visibleItems.filter((r) => matchesStageFilter(r, stageFilter));
+  let emptyText = 'No sites match this filter.';
+  if (needle) emptyText = `No sites match “${search.trim()}”.`;
+  if (needle && hasMore) {
+    emptyText = error
+      ? 'Some sites could not be loaded, so this search is incomplete. Use “View more” to try again.'
+      : 'Searching the remaining sites…';
+  }
 
   const COLS = '120px minmax(200px, 1fr) 120px 170px 110px 120px';
 
@@ -201,7 +208,7 @@ export default function DesignQueuePage() {
           <div style={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
             {rows.length === 0 && (
               <p role="status" style={{ margin: 0, padding: 32, textAlign: 'center', fontFamily: 'var(--zm-font-body)', fontSize: 13, color: 'var(--zm-fg-3)' }}>
-                {needle ? `No sites match “${search.trim()}”.` : 'No sites match this filter.'}
+                {emptyText}
               </p>
             )}
             {rows.map((row) => (

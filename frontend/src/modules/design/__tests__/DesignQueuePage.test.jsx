@@ -1,6 +1,6 @@
 // skipcq: JS-0833
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const getDesignQueue = vi.fn();
@@ -63,9 +63,41 @@ describe('design sites search', () => {
     expect(shown()).toHaveLength(3);
   });
 
-  it('asks for the whole queue, so a search cannot miss a site further down', async () => {
+  it('sends nothing to the server while typing once every site is loaded', async () => {
+    const user = userEvent.setup();
     render(<DesignQueuePage/>);
-    await screen.findByText('Cafe One');
-    expect(getDesignQueue).toHaveBeenCalledWith({ limit: 500, offset: 0 });
+    await user.type(await screen.findByRole('textbox', { name: /search/i }), 'cafe one');
+    expect(getDesignQueue).toHaveBeenCalledTimes(1);
+  });
+
+  describe('with more sites than one batch', () => {
+    const queue = Array.from({ length: 120 }, (_, i) => site(`CA-${i}`, `Cafe ${i}`, 'Pune', '2d'));
+    const batch = ({ limit, offset }) => Promise.resolve({ items: queue.slice(offset, offset + limit), total: 120 });
+
+    it('opens with one batch and finds a site further down', async () => {
+      const user = userEvent.setup();
+      getDesignQueue.mockImplementation(batch);
+      render(<DesignQueuePage/>);
+      const box = await screen.findByRole('textbox', { name: /search/i });
+      expect(getDesignQueue.mock.calls).toEqual([[{ limit: 50, offset: 0 }]]);
+
+      await user.type(box, 'cafe 117');
+      await waitFor(() => expect(shown()).toEqual(['CA-117']));
+      expect(getDesignQueue.mock.calls.map(([p]) => p.offset)).toEqual([0, 50, 100]);
+    });
+
+    it('never says "no match" when part of the list failed to load', async () => {
+      const user = userEvent.setup();
+      getDesignQueue.mockImplementation((p) => (p.offset ? Promise.reject(new Error('Server busy')) : batch(p)));
+      render(<DesignQueuePage/>);
+      await user.type(await screen.findByRole('textbox', { name: /search/i }), 'cafe 117');
+      expect(await screen.findByText(/this search is incomplete/)).toBeInTheDocument();
+      expect(screen.queryByText(/No sites match/)).toBeNull();
+      expect(getDesignQueue).toHaveBeenCalledTimes(2);
+
+      getDesignQueue.mockImplementation(batch);
+      await user.click(screen.getByRole('button', { name: /view more/i }));
+      await waitFor(() => expect(shown()).toEqual(['CA-117']));
+    });
   });
 });
