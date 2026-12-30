@@ -8,10 +8,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate, lakh } from '../../vendor-portal/format.js';
-import FitoutSites from './FitoutSites.jsx';
+import FitoutSites, { SiteDrawer } from './FitoutSites.jsx';
 import { derive, plural, SITE_TYPE, sum } from './plan.js';
 import { useSample } from './sample.js';
 import { DEFAULTS, FIELD_TYPE, problems, totalDays } from './template.js';
+import { Menu, Popup, StatusPill } from './ui.jsx';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
@@ -198,6 +199,8 @@ export default function FitoutAdmin() {
   const view = part ? VIEWS[1] : VIEWS.find(([k]) => k === params.get('view')) || VIEWS[0];
   const View = (part || view)[2];
   const show = (k) => setParams({ tab: 'vendors', view: k });
+  const at = { tab: 'vendors', view: part ? part[0] : view[0] };
+  const [startOver, setStartOver] = React.useState(false);
   const current = templates.at(-1);
   const [draft, setDraft] = React.useState(current);
   const [saved, setSaved] = React.useState(false);
@@ -209,14 +212,16 @@ export default function FitoutAdmin() {
   const withPo = sites.filter((s) => s.po);
   const using = withPo.filter((s) => s.po.template === current.version).length;
   const unread = sum(sites, (s) => s.notices.filter((n) => !n.closedOn).length);
+  const derived = sites.map((s) => derive(s, 'Business admin', templates));
+  const opened = derived.find((s) => s.id === params.get('site'));
   return (
-    <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page">
-      <div className="vp-row vp-between fo-top"><h1 className="vp-h1">Vendor fit-out</h1>
-        <p className="fo-sample vp-small"><span>Sample data, kept in this browser only.</span><button type="button" className="fo-link" onClick={() => { reset(); setSaved(false); }}>Start over</button>
-          <Link className="fo-link" to={ROUTES.PROJECT_VENDOR_FITOUT}>Open the project team&#39;s side</Link></p></div>
-      <div className="vp-tabs" role="tablist" aria-label="Vendor fit-out settings">{VIEWS.map(([k, l]) => (
+    <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page fo-shell">
+      <header className="fo-header"><h1>Vendor fit-out</h1><StatusPill dot>Sample data</StatusPill>
+        <span><Link className="vp-btn big" to={ROUTES.PROJECT_VENDOR_FITOUT}>Project team view<Icon name="external" size={17} /></Link>
+          <Menu label="More" items={[{ label: 'Start over', danger: true, onSelect: () => setStartOver(true) }]} /></span></header>
+      <div className="fo-tabs" role="tablist" aria-label="Vendor fit-out">{VIEWS.map(([k, l]) => (
         <button key={k} type="button" role="tab" id={`fo-tab-${k}`} aria-controls="fo-panel" aria-selected={k === view[0]} onClick={() => show(k)}>
-          {l}{k === 'notices' && unread > 0 && <span className="vp-muted vp-num"> {unread}</span>}</button>))}</div>
+          {l}{k === 'notices' && unread > 0 && <StatusPill tone="bad">{unread}</StatusPill>}</button>))}</div>
       {isTemplate && (<>
         <div className="vp-chips" role="group" aria-label="Part of the template">{TEMPLATE.map(([k, l]) => <button key={k} type="button" className="vp-chip" aria-pressed={k === part[0]} onClick={() => show(k)}>{l}</button>)}</div>
         <div className="vp-row vp-between fo-top"><div>
@@ -224,7 +229,7 @@ export default function FitoutAdmin() {
             {withPo.length > using && ` ${withPo.length - using} keep an earlier version.`}</p>
           <p className="vp-small vp-muted">A site keeps the version its PO was issued with. What you save here applies to new POs.</p></div>
           {body(draft) !== body(DEFAULTS) && <button type="button" className="vp-btn" onClick={() => edit(DEFAULTS)}>Go back to the defaults</button>}</div></>)}
-      <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${view[0]}`}><View draft={draft} set={edit} {...sample} derived={sites.map((s) => derive(s, 'Business admin', templates))} onNotices={() => show('notices')} /></div>
+      <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${view[0]}`}><View draft={draft} set={edit} {...sample} derived={derived} onOpen={(site) => setParams({ ...at, site })} /></div>
       <div role="status" className={isTemplate && changed ? 'fo-save' : undefined}>
         {isTemplate && changed && (<>
           <div>{wrong.length ? <ul className="vp-late">{wrong.slice(0, 3).map((w) => <li key={w}>{w}</li>)}{wrong.length > 3 && <li>And {wrong.length - 3} more.</li>}</ul>
@@ -232,6 +237,13 @@ export default function FitoutAdmin() {
           <span className="vp-row"><button type="button" className="vp-btn" onClick={() => setDraft(current)}>Discard changes</button>
             <button type="button" className="vp-btn primary" disabled={wrong.length > 0} onClick={() => { saveTemplate(draft); setSaved(true); }}>Save template</button></span></>)}
         {isTemplate && !changed && saved && <div className="vp-note ok">Template version {current.version} saved. The next PO will use it.</div>}</div>
+      {opened && <SiteDrawer key={opened.id} s={opened} onClose={() => setParams(at, { replace: true })} />}
+      {startOver && (
+        <Popup title="Start over?" onClose={() => setStartOver(false)}>
+          <p>Reset sample changes saved in this browser.</p>
+          <div className="fo-pop-foot"><button type="button" className="vp-btn big" onClick={() => setStartOver(false)}>Cancel</button>
+            <button type="button" className="vp-btn primary big" onClick={() => { reset(); setSaved(false); setStartOver(false); }}>Start over</button></div>
+        </Popup>)}
     </div></div>
   );
 }

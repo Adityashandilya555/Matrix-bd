@@ -33,21 +33,27 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
 
 Vendor fit-out in the business admin's portal opens on **Sites**. The business admin approves nothing there.
 
-- **Cost of all sites.** Paid to vendors against the budget of the approved POs, the budget left, how much went over stage limits, the budget still without an approved PO, and how many sites are late. Every site with an approved PO is one block, as wide as its budget and filled as far as it is paid, with a pointer for the work done. A site paid ahead of its work stands out. POs waiting for the supervisor are named below.
-- **One card per site**, latest first. On top: whether it is late, its stage, budget, paid and left. Under it, the status of each stage with its progress, what was paid and the most it may be paid. A site without an approved PO shows GFC, initiation date and PO instead.
-- The latest report's warnings, the handover and launch dates, the vendors, and unread notifications are on the same card.
+- **Four figures.** Paid to vendors against the budget of the approved POs, the budget left, how much went over stage limits, and how many of the sites at work are late. The last two filter the list.
+- **One card per site**, latest first: its status, how far each stage is, work done, paid, any amount over a limit, and the handover date. A site without an approved PO shows its budget and the steps GFC drawings, initiation date and PO instead. The same list is there as a table, with filters and a search.
+- **Site status** compares work done with what was paid, site by site.
+- **A site opens in a drawer** with its stages, dates and latest report. `&site=` in the address opens it directly.
 - **Template**, **Vendors** (with the total paid to each) and **Notifications** are the other tabs.
 
 Until a report says how many days late work needs, the dates shown count each overdue day, so a site's dates always agree with its "days late".
 
 Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js` hides the vendor login, and the join codes and owner invite on the admin's Vendors page. The portal code stays. Unlike the sample, this part applies to production once merged: Blue Tokai staff who only have a vendor portal account will need a Matrix account first.
 
-## Decisions needed
+## Decided, 30 December 2026
 
-| # | Question | What the sample does |
+| # | Rule | In the sample |
 | --- | --- | --- |
-| 1 | The template's own payments break the limit rule. It pays 30% at stage 1 (limit 5%) and 20% at stage 5 (limit 10%). Is the limit per stage, or on the running total? On the running total only stage 1 is over: 30, 40, 60, 70, 90 against 5, 45, 70, 90, 100. | Per stage, as asked. Every standard 30% advance goes over. |
-| 2 | The template pays 90% in total and names a retention release at step 5.5. Is the last 10% held back and tracked? | Not tracked. |
+| 1 | A stage's limit is a share of the entire allocated budget, checked per stage. Every standard 30% advance goes over the first stage's 5%. | Yes |
+| 2 | The last 10% is held back and released by the project supervisor at handover. | Next, with the site drawer |
+| 3 | Progress is recorded on each task of the open stage. Tasks count equally unless the template gives them other weights. | Next, with the site drawer |
+| 4 | A finished stage goes to the project supervisor, who approves it or sends it back. The next stage's work does not wait. | Next, with the site drawer |
+| 5 | Every payment is a request that the project supervisor approves or sends back with a reason. | Next, with the site drawer |
+| 6 | The supervisor allocates an executive to each site, who fills in its daily updates. The business admin reads them from the site. | Next, with the site drawer |
+| 7 | GFC and initiation dates come from the existing system and cannot be edited here. | For the business admin. The project page still has a form to change the initiation date; it goes with the site drawer |
 
 ## Building it for real
 

@@ -414,6 +414,9 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
   };
   const navItems = TABS.map((t) => (t.key in navCounts ? { ...t, count: navCounts[t.key] } : { ...t }));
 
+  // The fit-out sample brings its own title, so the portal's stays off that tab.
+  const ownHeader = tab === 'vendors' && Vendors !== VendorsTab;
+
   return (
     <div className="ac-root" data-theme={theme}
       style={{ height: '100vh', background: 'var(--zm-bg)', color: 'var(--zm-fg)', display: 'flex', boxSizing: 'border-box' }}>
@@ -429,7 +432,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
         <div style={{ maxWidth: 1080, margin: '0 auto', padding: '30px 34px 60px' }}>
 
           {/* ── Header ── */}
-          <header style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 22, flexWrap: 'wrap' }}>
+          {!ownHeader && <><header style={{ display: 'flex', alignItems: 'flex-start', gap: 16, marginBottom: 22, flexWrap: 'wrap' }}>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: 11, letterSpacing: '0.22em', textTransform: 'uppercase', color: T.textMuted }}>{PRODUCT_NAME} · Business admin</div>
               <h1 style={{ margin: '5px 0 0', fontSize: 28, fontWeight: 700, letterSpacing: '-0.02em', color: T.text, fontFamily: 'var(--zm-font-display)' }}>{company || 'Workspace'}</h1>
@@ -472,10 +475,10 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
               · <Icon.external size={14} style={{ color: T.warnText }} /> <span style={{ color: T.warnText }}>{execAccessCount} module access {execAccessCount === 1 ? 'request' : 'requests'}</span>
             </span>
           )}
-        </div>
+        </div></>}
 
         {/* ── Overview tiles (the Overview tab draws its own live ones) ── */}
-        {tab !== 'overview' && !(tab === 'vendors' && Vendors !== VendorsTab) && <div className="ac-stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(212px, 1fr))', gap: 14, marginBottom: 24 }}>
+        {tab !== 'overview' && !ownHeader && <div className="ac-stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(212px, 1fr))', gap: 14, marginBottom: 24 }}>
           <StatTile icon={Icon.pin} label="Total sites" count={sitesCount} tone="peach"
             loading={sites.status === 'loading'} caption="in the system" onClick={() => openSites('active')} />
           <StatTile icon={Icon.check} label="Awaiting approval" count={approvalSites.length} tone="slate"

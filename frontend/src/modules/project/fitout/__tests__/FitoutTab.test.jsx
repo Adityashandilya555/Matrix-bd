@@ -83,25 +83,30 @@ describe('fit-out tab', () => {
     expect(screen.getByRole('group', { name: 'Payment to Northline Fitouts' })).toBeInTheDocument();
   });
 
-  it('shows the business admin every site with its status and cost', async () => {
+  it('shows the business admin the figures of all sites, filters by them, and opens a site', async () => {
     const user = userEvent.setup();
     renderAdmin('sites');
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(12);
-    const card = (name) => within(screen.getByRole('heading', { level: 3, name: new RegExp(name) }).closest('li'));
-    const jubilee = card('Jubilee Hills'); // budget ₹31 L, ₹9.3 L paid for stage 1, whose limit is 5%
-    ['1 day late', '₹31 L', '₹21.7 L', '1 day past its end date', 'Waiting for stage 1'].forEach((t) => expect(jubilee.getByText(t)).toBeInTheDocument());
-    expect(jubilee.getByText('₹7.8 L over stage limit')).toBeInTheDocument();
-    expect(jubilee.getAllByRole('listitem')[0]).toHaveTextContent(/₹9.3 L paid, limit ₹1.\d L/);
+    const cards = () => screen.queryAllByRole('heading', { level: 3 });
+    const card = (name) => within(screen.getByRole('heading', { level: 3, name }).closest('li'));
+    expect(cards()).toHaveLength(12);
+    // 7 approved POs: ₹1,42,000 + 9,30,000 + 14,24,000 + 19,55,000 + 36,05,000 + 27,80,000 of ₹2.56 Cr
+    const all = within(screen.getByRole('region', { name: 'All sites' }));
+    ['₹1.08 Cr', 'of ₹2.56 Cr', '₹1.48 Cr', '7 approved POs', '3 of 5'].forEach((t) => expect(all.getByText(t)).toBeInTheDocument());
+    ['Late · 1 day', '3% done', '30% paid', '₹7.75 L over limit'].forEach((t) => expect(card('Jubilee Hills Road 36').getByText(t)).toBeInTheDocument());
+    expect(card('Jubilee Hills Road 36').getByRole('img', { name: 'Stage 1 of 5' })).toBeInTheDocument();
     expect(card('Park Street').getByText('PO waiting for approval')).toBeInTheDocument();
-    expect(card('Anna Nagar').getByText('In review with Design')).toBeInTheDocument();
-    // 7 approved POs: ₹1,42,000 + 9,30,000 + 14,24,000 + 19,55,000 + 36,05,000 + 27,80,000
-    const cost = within(screen.getByRole('region', { name: 'Cost of all sites' }));
-    expect(cost.getByText('₹1.08 Cr')).toBeInTheDocument();
-    expect(cost.getByText('42% of ₹2.56 Cr on 7 approved POs')).toBeInTheDocument();
-    expect(cost.getByText(/PO waiting for the project supervisor/)).toHaveTextContent('Park Street ₹29.2 L');
-    expect(cost.getByText('only 3% done')).toBeInTheDocument(); // Jubilee Hills, 30% paid
-    await user.click(screen.getByRole('button', { name: /^Late/ }));
-    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
+    await user.click(all.getByRole('button', { name: /^Over stage limits/ }));
+    expect(cards()).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Over stage limits, clear this filter' }));
+    expect(cards()).toHaveLength(12);
+    await user.click(screen.getByRole('button', { name: 'Late 3' }));
+    expect(cards()).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: 'Table' }));
+    expect(screen.getByRole('row', { name: /Saket Citywalk Late · 6 days 57% 32% / })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Jubilee Hills Road 36' }));
+    const drawer = within(screen.getByRole('dialog', { name: 'Jubilee Hills Road 36' }));
+    ['₹31 L', '₹21.7 L', '1 day past its end date', 'Waiting for stage 1'].forEach((t) => expect(drawer.getByText(t)).toBeInTheDocument());
+    expect(drawer.getByRole('link', { name: 'Open site' })).toHaveAttribute('href', expect.stringContaining('site=s4'));
   });
 
   it('asks for extra days when due work is not finished, moves every later date and tells the business admin', async () => {
@@ -121,10 +126,10 @@ describe('fit-out tab', () => {
     await user.type(reason, 'Tiles short by one box');
     await user.type(screen.getByLabelText('People on site'), '9');
     await user.click(screen.getByRole('button', { name: 'Save today’s report' }));
-    expect(screen.getByText('3 days late', { selector: '.vp-pill' })).toBeInTheDocument();
+    expect(screen.getByText('Late · 3 days', { selector: '.vp-pill' })).toBeInTheDocument();
     // Changing the same day's report replaces the days, it does not add them again.
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(screen.getByText('3 days late', { selector: '.vp-pill' })).toBeInTheDocument();
+    expect(screen.getByText('Late · 3 days', { selector: '.vp-pill' })).toBeInTheDocument();
     page.unmount();
     renderAdmin('notices');
     expect(screen.getAllByText(/Tiles short by one box\. The site is 3 days late/)).toHaveLength(1);
@@ -135,7 +140,7 @@ describe('fit-out tab', () => {
   it('fills in a missed day as things stood then, and pulls later work forward when it finished early', async () => {
     const user = userEvent.setup();
     renderAt('?site=s4'); // day 5: 1.2 was due yesterday, and yesterday has no report
-    expect(screen.getByText('1 day late', { selector: '.vp-pill' })).toBeInTheDocument();
+    expect(screen.getByText('Late · 1 day', { selector: '.vp-pill' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Fill in 1 missed day' }));
     await user.click(screen.getByLabelText('Finished'));
     await user.type(screen.getByLabelText('People on site'), '9');
@@ -206,7 +211,7 @@ describe('fit-out tab', () => {
     renderAt();
     const row = (name) => within(screen.getByRole('button', { name }).closest('li'));
     const states = { 'Banjara Hills Road 12': 'Starts in 3 days', 'Jubilee Hills Road 36': /^Stage 1,/, 'Indiranagar 12th Main': /^Stage 2,/,
-      'Saket Citywalk': /^Stage 3,/, 'Koramangala 5th Block': /^Stage 4,/, 'Lower Parel Arcade': /^Stage 5,/, 'Koregaon Park Lane 6': 'Complete, on time' };
+      'Saket Citywalk': /^Stage 3,/, 'Koramangala 5th Block': /^Stage 4,/, 'Lower Parel Arcade': /^Stage 5,/, 'Koregaon Park Lane 6': 'Finished' };
     expect(screen.getByRole('button', { name: 'Review the PO for Park Street' })).toBeInTheDocument();
     Object.entries(states).forEach(([name, text]) => expect(row(name).getByText(text)).toBeInTheDocument());
   });

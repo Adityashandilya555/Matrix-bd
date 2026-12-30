@@ -10,6 +10,8 @@ export const daysBetween = (from, to) => Math.round((utc(to) - utc(from)) / DAY)
 export const localToday = () => new Date().toLocaleDateString('en-CA');
 
 export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+// Three figures are enough to compare amounts: ₹1.08 Cr, ₹20.6 L, ₹7.75 L.
+export const money = (n) => { const [unit, name] = n >= 1e7 ? [1e7, 'Cr'] : [1e5, 'L']; return `₹${(n / unit).toLocaleString('en-IN', { maximumSignificantDigits: 3 })} ${name}`; };
 export const sum = (list, pick) => list.reduce((n, x) => n + (Number(pick(x)) || 0), 0);
 
 // What the daily reports say about each activity: { [id]: { doneOn, delays } }.
@@ -105,15 +107,14 @@ export function payment(amount, budget, limit) {
 
 // Late or not is decided by the baseline launch date alone.
 function statusOf(site, plan, actual, late, today) {
-  if (!site.gfcOn) return ['muted', 'Waiting for GFC'];
-  if (site.startStatus !== 'approved') return ['muted', site.startDate ? 'Initiation date not accepted' : 'No initiation date'];
+  if (!site.gfcOn) return ['warn', 'GFC pending'];
+  if (site.startStatus !== 'approved') return ['warn', site.startDate ? 'Date not accepted' : 'No initiation date'];
   if (!site.po) return ['info', 'Ready for a PO'];
   if (site.po.status === 'pending') return ['warn', 'PO waiting for approval'];
-  if (actual >= 100) return [late > 0 ? 'bad' : 'ok', `Complete, ${lateText(late)}`];
+  if (actual >= 100) return late > 0 ? ['bad', `Finished · ${lateText(late)}`] : ['ok', 'Finished'];
   const wait = daysBetween(today, plan.start);
-  if (wait > 0) return ['muted', `Starts in ${plural(wait, 'day')}`];
-  const text = lateText(late);
-  return [late > 0 ? 'bad' : 'ok', text[0].toUpperCase() + text.slice(1)];
+  if (wait > 0) return ['warn', `Starts in ${plural(wait, 'day')}`];
+  return late > 0 ? ['bad', `Late · ${plural(late, 'day')}`] : ['ok', late ? lateText(late) : 'On time'];
 }
 
 // Working days without a report, newest first, up to yesterday or the last finish.

@@ -1,58 +1,124 @@
 // skipcq: JS-0833
-// The business admin's view of every fit-out site: what all of them cost, then a
-// card per site with its status underneath, stage by stage, and the money of each
-// stage. A site without a PO shows the steps before it instead.
+// The business admin's view of every fit-out site: four figures across all of
+// them, then a card or a table row per site. Two figures are filters. A site's
+// own stages, dates and money are in its drawer.
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate, lakh } from '../../vendor-portal/format.js';
 import { stageState } from './FitoutSite.jsx';
-import { answersOf, matches, payment, plural, SITE_TYPE, sum } from './plan.js';
+import { answersOf, matches, money, payment, plural, SITE_TYPE, sum } from './plan.js';
+import { Drawer, Popup, StageBar, StatusPill } from './ui.jsx';
 
-const money = (n) => (n >= 1e7 ? `₹${(n / 1e7).toFixed(2)} Cr` : lakh(n));
 const share = (part, whole) => `${whole ? Math.min(100, (part / whole) * 100) : 0}%`;
+const approved = (s) => s.po?.status === 'active';
 
-const groupOf = (s) => (s.po?.status !== 'active' ? 'nopo' : s.actual >= 100 ? 'done' : !s.running ? 'soon' : s.late > 0 ? 'late' : 'ontime');
-const GROUPS = [['all', 'All'], ['late', 'Late'], ['ontime', 'On time'], ['soon', 'Not started'], ['nopo', 'No approved PO'], ['done', 'Finished']];
+const groupOf = (s) => (!approved(s) ? 'nopo' : s.actual >= 100 ? 'done' : !s.running ? 'soon' : s.late > 0 ? 'late' : 'ontime');
+const GROUPS = [['all', 'All', 'plain'], ['late', 'Late', 'bad'], ['ontime', 'On time', 'ok'], ['soon', 'Not started', 'warn'], ['nopo', 'No approved PO', 'info'], ['done', 'Finished', 'ok']];
+const inGroup = (s, k) => k === 'all' || (k === 'over' ? s.overBy > 0 : groupOf(s) === k);
 const order = (s) => [GROUPS.findIndex(([k]) => k === groupOf(s)), s.po ? 0 : s.canIssue ? 1 : 2, -s.late];
 const byOrder = (a, b) => { const [x, y] = [order(a), order(b)]; const i = x.findIndex((v, k) => v !== y[k]); return i < 0 ? 0 : x[i] - y[i]; };
 
-// Every site with an approved PO is one block, as wide as its budget and filled
-// as far as it is paid. The pointer is the work done, so a site paid ahead of its
-// work stands out.
-function Cost({ all, onPick }) {
-  const sites = all.filter((s) => s.po?.status === 'active').sort(byOrder);
-  const rest = all.filter((s) => !sites.includes(s));
-  const total = (pick) => sum(sites, pick);
-  const [budget, paid, over] = [total((s) => s.budget), total((s) => s.paid), total((s) => s.overBy)];
-  const count = (test) => sites.filter(test).length;
-  const asked = rest.filter((s) => s.po);
-  const facts = [
-    ['Budget left', money(budget - paid)],
-    ['Over stage limits', over ? money(over) : 'None', over > 0 && plural(count((s) => s.overBy > 0), 'site')],
-    ['No approved PO', money(sum(rest, (s) => s.budget || 0)), plural(rest.length, 'site')],
-    ['Running late', count((s) => s.running && s.late > 0) || 'None', `of ${plural(count((s) => s.running), 'site')} at work`],
-  ];
+function Figure({ tone, icon, label, value, note, pressed, onClick }) {
+  const Tag = onClick ? 'button' : 'div';
   return (
-    <section className="fo-purse" aria-label="Cost of all sites">
-      <div className="fo-purse-top">
-        <p><span>Paid to vendors</span><b>{money(paid)}</b><span>{Math.round((paid / budget) * 100) || 0}% of {money(budget)} on {plural(sites.length, 'approved PO')}</span></p>
-        <dl>{facts.map(([label, value, note]) => <div key={label}><dt>{label}</dt><dd>{value}</dd>{note && <dd>{note}</dd>}</div>)}</dl>
-      </div>
-      <ul className="fo-blocks">{sites.map((s) => {
-        const [part, done] = [Math.round((s.paid / s.budget) * 100), Math.round(s.actual)];
-        return (
-          <li key={s.id} style={{ flexGrow: s.budget }}>
-            <button type="button" onClick={() => onPick(s)} aria-label={`${s.name}: ${lakh(s.paid)} paid of ${lakh(s.budget)}${s.overBy ? `, ${lakh(s.overBy)} over stage limits` : ''}. ${part}% paid, ${done}% of the work done. Show the site.`}>
-              <span className="fo-block-bar"><i style={{ width: share(s.paid - s.overBy, s.budget) }} /><i className="over" style={{ width: share(s.overBy, s.budget) }} /></span>
-              {done > 0 && <em style={{ left: `${done}%` }} />}
-              <b className="vp-num">{part}% paid</b><span className={`vp-num${part > done ? ' ahead' : ''}`}>{part > done && 'only '}{done}% done</span><span className="fo-block-name">{s.name}</span>
-            </button></li>);
-      })}</ul>
-      <p className="fo-purse-key"><span><i /> Paid</span>{over > 0 && <span><i className="over" /> Paid over a stage limit</span>}<span><i className="left" /> Budget left</span><span><em /> Work done</span><span className="fo-purse-wide">A stage can be paid up to its share of the progress. A wider block is a bigger budget.</span></p>
-      {asked.length > 0 && <p className="fo-purse-asked">{asked.length > 1 ? 'POs' : 'PO'} waiting for the project supervisor: {asked.map((s, i) => <React.Fragment key={s.id}>{i > 0 && ', '}<button type="button" onClick={() => onPick(s)}>{s.name}</button> {lakh(s.budget)}</React.Fragment>)}</p>}
+    <Tag className={`fo-figure ${tone}`} {...(onClick && { type: 'button', 'aria-pressed': pressed, onClick })}>
+      <span className="fo-figure-label">{label}</span><span className="fo-figure-icon" aria-hidden="true"><Icon name={icon} size={18} /></span>
+      <b>{value}</b>
+      <span className="fo-figure-note"><span>{note}</span>{onClick && <Icon name={pressed ? 'x' : 'arrow'} size={18} />}</span>
+    </Tag>
+  );
+}
+
+// Only sites with an approved PO count: the others have spent nothing yet.
+function Figures({ all, group, setGroup }) {
+  const sites = all.filter(approved);
+  const [budget, paid, over] = [sum(sites, (s) => s.budget), sum(sites, (s) => s.paid), sum(sites, (s) => s.overBy)];
+  const [atWork, late] = [sites.filter((s) => s.running).length, sites.filter((s) => groupOf(s) === 'late').length];
+  const filter = (k, on) => (on ? { pressed: group === k, onClick: () => setGroup(group === k ? 'all' : k) } : {});
+  return (
+    <section className="fo-figures" aria-label="All sites">
+      <Figure tone="paid" icon="card" label="Paid to vendors" value={money(paid)} note={`of ${money(budget)}`} />
+      <Figure tone="left" icon="rupee" label="Budget left" value={money(budget - paid)} note={plural(sites.length, 'approved PO')} />
+      <Figure tone="over" icon="alertTriangle" label="Over stage limits" value={over ? money(over) : 'None'} note={plural(sites.filter((s) => s.overBy > 0).length, 'site')} {...filter('over', over > 0)} />
+      <Figure tone="late" icon="clock" label="Running late" value={late ? `${late} of ${atWork}` : 'None'} note={late ? 'Sites at work' : `${plural(atWork, 'site')} at work`} {...filter('late', late > 0)} />
     </section>
+  );
+}
+
+const Status = ({ s }) => <StatusPill dot tone={s.status[0]}>{s.status[1]}</StatusPill>;
+const Done = ({ s, word = ' done' }) => <StatusPill tone={s.actual > 0 ? 'ok' : 'muted'}>{Math.round(s.actual)}%{word}</StatusPill>;
+const paidPct = (s) => Math.round((s.paid / s.budget) * 100);
+const Paid = ({ s, word = ' paid' }) => <StatusPill tone={s.overBy > 0 ? 'bad' : s.paid > 0 ? 'paid' : 'muted'}>{paidPct(s)}%{word}</StatusPill>;
+const Over = ({ s }) => s.overBy > 0 && <StatusPill tone="bad">{money(s.overBy)} over limit</StatusPill>;
+// Before a PO there is nothing done or paid, only what the site may cost.
+const Budget = ({ s }) => !approved(s) && s.budget && <StatusPill tone="paid">{money(s.budget)} budget</StatusPill>;
+
+// What has to happen before the work, in order: GFC drawings, initiation date, PO.
+function Before({ s }) {
+  const steps = [['GFC drawings', Boolean(s.gfcOn)], ['Initiation date', s.startStatus === 'approved'], ['PO', false]];
+  const now = steps.findIndex(([, done]) => !done);
+  return (
+    <ol className="fo-before">{steps.map(([label, done], i) => (
+      <li key={label} className={done ? 'done' : undefined}>{done && <Icon name="check" size={16} stroke={2.4} />}
+        {i === now ? <StatusPill tone={s.status[0]}>{label}</StatusPill> : label}{done && <span className="fo-sr"> done</span>}</li>))}</ol>
+  );
+}
+
+function SiteCard({ s, onOpen }) {
+  return (
+    <li className="fo-card">
+      <div className="fo-card-top"><h3><button type="button" onClick={() => onOpen(s.id)}>{s.name}</button></h3><Status s={s} /><Icon name="chevron" size={16} /></div>
+      <div className="fo-card-foot"><p className="fo-place"><Icon name="pin" size={15} />{s.city} · {SITE_TYPE[s.siteType]}</p><Budget s={s} /></div>
+      {approved(s) ? (<>
+        <StageBar late={s.late > 0} parts={s.plan.stages.map((st) => s.progress[st.id] / st.limit)} />
+        <div className="fo-card-foot"><Done s={s} /><Paid s={s} /><Over s={s} />
+          <span className="fo-meta"><Icon name="calendar" size={15} />Handover {fmtDate(s.expected.handover)}</span></div>
+      </>) : <Before s={s} />}
+    </li>
+  );
+}
+
+const Cell = ({ label, children }) => <td role="cell"><span className="fo-label" aria-hidden="true">{label}</span>{children}</td>;
+
+// On a phone each row becomes a block, so the roles are spelled out: display
+// other than table takes them away.
+function SiteTable({ sites, onOpen }) {
+  return (
+    <table className="fo-list" role="table">
+      <thead role="rowgroup"><tr role="row">{['Site', 'Status', 'Done', 'Paid', 'Handover'].map((h) => <th key={h} role="columnheader" scope="col">{h}</th>)}</tr></thead>
+      <tbody role="rowgroup">{sites.map((s) => (
+        <tr key={s.id} role="row">
+          <th role="rowheader" scope="row"><button type="button" className="fo-open" onClick={() => onOpen(s.id)}>{s.name}</button></th>
+          <td role="cell"><Status s={s} /><Over s={s} /><Budget s={s} /></td>
+          {approved(s) ? <><Cell label="Done"><Done s={s} word="" /></Cell><Cell label="Paid"><Paid s={s} word="" /></Cell></> : <td role="cell" colSpan={2}>No work yet</td>}
+          <Cell label="Handover">{s.expected ? fmtDate(s.expected.handover) : 'No date yet'}</Cell>
+        </tr>))}</tbody>
+    </table>
+  );
+}
+
+const Bar = ({ tone, value }) => <span className="fo-meter"><i className={tone} style={{ width: `${Math.min(100, value)}%` }} /></span>;
+
+function StatusPopup({ all, onOpen, onClose }) {
+  const sites = all.filter(approved);
+  const rest = all.length - sites.length;
+  return (
+    <Popup wide title="Site status" onClose={onClose}>
+      <div className="fo-banner"><h3>Work done and payments</h3><p>Compare completion, payment and schedule status by site.</p>
+        <p className="fo-key"><span className="done">Work done</span><span className="paid">Paid</span><span className="over">Paid over a stage limit</span></p></div>
+      <div className="fo-compare-head" aria-hidden="true"><span>Site</span><span>Status</span><span>Progress · Paid</span></div>
+      <ul className="fo-compare">{sites.map((s) => (
+        <li key={s.id} className={s.late > 0 ? 'late' : undefined}>
+          <button type="button" className="fo-open" onClick={() => onOpen(s.id)}>{s.name}</button><Status s={s} />
+          <span className="fo-pair"><Bar tone="done" value={s.actual} /><span>{Math.round(s.actual)}% done</span>
+            <Bar tone={s.overBy > 0 ? 'over' : 'paid'} value={paidPct(s)} /><span className={s.overBy > 0 ? 'vp-late' : undefined}>{paidPct(s)}% paid</span>
+            {s.overBy > 0 && <span className="vp-late fo-pair-note">{money(s.overBy)} over limit</span>}</span>
+          <Icon name="chevron" size={16} />
+        </li>))}</ul>
+      {rest > 0 && <p className="vp-muted">{plural(rest, 'more site has', 'more sites have')} no approved PO, so there is no work or payment to compare yet.</p>}
+    </Popup>
   );
 }
 
@@ -77,7 +143,6 @@ function StageStep({ s, stage }) {
   );
 }
 
-// What has to happen before the work, in order.
 function BeforeSteps({ s }) {
   const accepted = s.startStatus === 'approved';
   return (<>
@@ -93,56 +158,55 @@ const whoDoes = (s) => (s.vendorNames.length < 2 ? s.vendorNames.join() : s.vend
   return `${v} for ${ids.length > 1 ? 'stages' : 'stage'} ${ids.join(', ')}`;
 }).join('; '));
 
-function SiteCard({ s, onNotices }) {
-  const active = s.po?.status === 'active';
-  const now = s.running && s.plan.stages.find((st) => !st.done);
+export function SiteDrawer({ s, onClose }) {
   const last = s.running && s.reports[0];
   const bad = last ? answersOf(s.template.fields, last).bad : [];
-  const unread = s.notices.filter((n) => !n.closedOn).length;
   const { handover, launch, base } = s.expected || {};
-  const days = [s.lost && `${plural(s.lost, 'day')} lost`, s.saved && `${plural(s.saved, 'day')} saved`].filter(Boolean).join(', ');
   return (
-    <li className="fo-site">
-      <div className="fo-site-top">
-        <div className="fo-row-id">
-          <h3 id={`fo-site-${s.id}`} tabIndex={-1}>{s.po ? <Link to={`${ROUTES.PROJECT_VENDOR_FITOUT}?site=${s.id}`}>{s.name}</Link> : s.name} <span className="vp-small vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span></h3>
-          <p className="vp-row"><span className={`vp-pill ${s.status[0]}`}>{s.status[1]}</span>
-            {now && <span className="vp-small vp-num">Stage {now.id} of {s.plan.stages.length}. <b>{Math.round(s.actual)}%</b> done{s.late > 0 && `, ${Math.round(s.planned)}% planned by today`}{days && `. ${days}`}</span>}
-            {unread > 0 && <button type="button" className="fo-link vp-small" onClick={onNotices}>{plural(unread, 'notification')} to read</button>}</p>
-        </div>
-        <dl className="fo-cost">
-          <div><dt>Budget</dt><dd>{s.budget ? lakh(s.budget) : 'Not set'}</dd></div>
-          {active && <><div><dt>Paid</dt><dd>{lakh(s.paid)}</dd>{s.overBy > 0 && <dd className="vp-late">{lakh(s.overBy)} over stage limit</dd>}</div><div><dt>Left</dt><dd>{lakh(s.budget - s.paid)}</dd></div></>}
-        </dl>
-      </div>
-      <ol className="fo-flow">{active ? s.plan.stages.map((st) => <StageStep key={st.id} s={s} stage={st} />) : <BeforeSteps s={s} />}</ol>
-      {active && (
+    <Drawer title={s.name} onClose={onClose}>
+      <p className="vp-row"><Status s={s} /><span className="vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span></p>
+      <dl className="fo-cost">
+        <div><dt>Budget</dt><dd>{s.budget ? lakh(s.budget) : 'Not set'}</dd></div>
+        {approved(s) && <><div><dt>Paid</dt><dd>{lakh(s.paid)}</dd>{s.overBy > 0 && <dd className="vp-late">{lakh(s.overBy)} over stage limit</dd>}</div><div><dt>Left</dt><dd>{lakh(s.budget - s.paid)}</dd></div></>}
+      </dl>
+      <ol className="fo-flow">{approved(s) ? s.plan.stages.map((st) => <StageStep key={st.id} s={s} stage={st} />) : <BeforeSteps s={s} />}</ol>
+      {approved(s) && (
         <div className="fo-site-foot vp-small">
-          {bad.length > 0 && <p className={s.late > 0 ? 'fo-alert late' : 'fo-alert'}><Icon name="warning" size={15} stroke={2} /><span><b>{fmtDate(last.on)} report.</b> {bad.join('. ')}</span></p>}
+          {bad.length > 0 && <p className={s.late > 0 ? 'fo-alert late' : 'fo-alert'}><Icon name="alertTriangle" size={15} stroke={2} /><span><b>{fmtDate(last.on)} report.</b> {bad.join('. ')}</span></p>}
           <p>Handover <b>{fmtDate(handover)}</b>{handover !== base.handover && ` (baseline ${fmtDate(base.handover)})`}, launch <b>{fmtDate(launch)}</b>. {whoDoes(s)}{s.missing.length > 0 && `. ${plural(s.missing.length, 'day')} without a report`}</p></div>)}
-    </li>
+      {s.po && <Link className="vp-btn primary big" to={`${ROUTES.PROJECT_VENDOR_FITOUT}?site=${s.id}`}>Open site<Icon name="arrow" size={18} /></Link>}
+    </Drawer>
   );
 }
 
-export default function FitoutSites({ derived, onNotices }) {
+const LAYOUTS = [['cards', 'Cards', 'grid'], ['table', 'Table', 'table']];
+
+export default function FitoutSites({ derived, onOpen }) {
   const [group, setGroup] = React.useState('all');
   const [q, setQ] = React.useState('');
+  const [layout, setLayout] = React.useState('cards');
+  const [comparing, setComparing] = React.useState(false);
   const found = derived.filter((s) => matches(s, q.trim().toLowerCase())).sort(byOrder);
-  const shown = found.filter((s) => group === 'all' || groupOf(s) === group);
-  const pick = (s) => {
-    setGroup('all'); setQ('');
-    requestAnimationFrame(() => { const el = document.getElementById(`fo-site-${s.id}`); el?.closest('li').scrollIntoView({ block: 'center' }); el?.focus({ preventScroll: true }); });
-  };
+  const shown = found.filter((s) => inGroup(s, group));
   return (
-    <div className="vp-stack">
-      <Cost all={derived} onPick={pick} />
-      <div className="vp-row vp-between fo-top">
-        <div className="vp-chips" role="group" aria-label="Which sites">{GROUPS.map(([k, l]) => (
-          <button key={k} type="button" className="vp-chip" aria-pressed={group === k} onClick={() => setGroup(k)}>{l} {k === 'all' ? found.length : found.filter((s) => groupOf(s) === k).length}</button>))}</div>
-        <input type="search" className="vp-input fo-find" aria-label="Find a site by name, code, city or vendor" placeholder="Find a site or vendor" value={q} onChange={(e) => setQ(e.target.value)} />
+    <div className="vp-stack fo-admin">
+      <Figures all={derived} group={group} setGroup={setGroup} />
+      <div className="fo-section">
+        <h2>Sites</h2><StatusPill>{plural(shown.length, 'site')}</StatusPill>
+        {group === 'over' && <button type="button" className="fo-clear" aria-label="Over stage limits, clear this filter" onClick={() => setGroup('all')}>Over stage limits<Icon name="x" size={15} stroke={2} /></button>}
+        <button type="button" className="vp-btn big" onClick={() => setComparing(true)}><Icon name="bars" size={18} />Site status</button>
       </div>
-      {shown.length ? <ul className="fo-sites">{shown.map((s) => <SiteCard key={s.id} s={s} onNotices={onNotices} />)}</ul>
-        : <p className="vp-muted">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setGroup('all'); }}>Show all sites</button></p>}
+      <div className="fo-filters">
+        <div className="fo-chips" role="group" aria-label="Which sites">{GROUPS.map(([k, l, tone]) => (
+          <button key={k} type="button" aria-pressed={group === k} onClick={() => setGroup(k)}>{l} <span className={`fo-pill ${tone}`}>{found.filter((s) => inGroup(s, k)).length}</span></button>))}</div>
+        <div className="fo-search"><Icon name="search" size={16} /><input type="search" aria-label="Search sites, cities or vendors" placeholder="Search sites, cities or vendors" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="fo-segment" role="group" aria-label="Show sites as">{LAYOUTS.map(([k, l, icon]) => (
+          <button key={k} type="button" aria-label={l} title={l} aria-pressed={layout === k} onClick={() => setLayout(k)}><Icon name={icon} size={18} /></button>))}</div>
+      </div>
+      {!shown.length ? <p className="fo-none">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setGroup('all'); }}>Show all sites</button></p>
+        : layout === 'table' ? <SiteTable sites={shown} onOpen={onOpen} />
+          : <ul className="fo-cards">{shown.map((s) => <SiteCard key={s.id} s={s} onOpen={onOpen} />)}</ul>}
+      {comparing && <StatusPopup all={[...derived].sort(byOrder)} onClose={() => setComparing(false)} onOpen={(id) => { setComparing(false); onOpen(id); }} />}
     </div>
   );
 }
