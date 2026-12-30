@@ -255,6 +255,15 @@ describe('fit-out tab', () => {
     expect(listed()).toHaveLength(2);
   });
 
+  it('starts over instead of failing on sample data saved by an older version', () => {
+    renderAdmin('sites').unmount();
+    const key = 'zm:fitout-sample';
+    const saved = JSON.parse(window.localStorage.getItem(key));
+    window.localStorage.setItem(key, JSON.stringify({ ...saved, v: saved.v - 1, sites: saved.sites.map(({ signoff, ...s }) => ({ ...s, was: signoff })) }));
+    renderAdmin('sites');
+    expect(screen.getByText('₹1.08 Cr')).toBeInTheDocument();
+  });
+
   it('shows NSO items in the checklist and lets Projects tick them', async () => {
     const user = userEvent.setup();
     renderAt('?site=s3&tab=checklist');

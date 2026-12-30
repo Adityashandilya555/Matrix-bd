@@ -7,7 +7,10 @@ import { HELD, heldShare, overText } from './approvals.js';
 import { addDays, daysBetween, localToday, payment, schedule, vendorsOf, workOf } from './plan.js';
 import { DEFAULTS, numbered } from './template.js';
 
-const KEY = 'zm:fitout-sample:v6';
+const KEY = 'zm:fitout-sample';
+// Raise this when the shape of the sample changes. It is kept inside the data, so a
+// tab that was open during the change cannot pass old data off as new.
+const VERSION = 7;
 const VENDORS = ['Sample Interiors', 'Northline Fitouts', 'Kaveri Contracts'];
 const BY = 'Neha Rao'; // project supervisor
 const ADMIN = 'Business admin';
@@ -150,13 +153,13 @@ function seed() {
       signed: 5, pay: { 1: [139000, 47], 2: [1112000, 20], 3: [695000, 16], 4: [417000, 11], 5: [139000, 5], held: [278000, 2] },
       ...past('non_mall', d(-50), { by: MEERA, early: { 2.4: 3 }, delays: { 2.2: [3, 'Rain kept the slab wet.'] } }) }),
   ];
-  return { sites, vendors: VENDORS, templates: [{ ...DEFAULTS, version: 1 }] };
+  return { v: VERSION, sites, vendors: VENDORS, templates: [{ ...DEFAULTS, version: 1 }] };
 }
 
 function read() {
   try {
     const saved = JSON.parse(window.localStorage.getItem(KEY));
-    return saved?.templates ? saved : seed();
+    return saved?.v === VERSION ? saved : seed();
   } catch { return seed(); }
 }
 
