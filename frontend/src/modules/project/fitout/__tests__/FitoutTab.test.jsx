@@ -3,18 +3,23 @@
 // business admin tells them and does not release the payment.
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
 vi.mock('../../../../state/SessionContext.jsx', () => ({ useSession: () => ({ role: 'supervisor', user: { name: 'Riya Sharma' } }) }));
 const { default: FitoutTab } = await import('../FitoutTab.jsx');
+const { default: FitoutAdmin } = await import('../FitoutAdmin.jsx');
 
 // jsdom has no modal dialogs.
 window.HTMLDialogElement.prototype.showModal = function showModal() { this.open = true; };
 window.HTMLDialogElement.prototype.close = function close() { this.open = false; this.dispatchEvent(new Event('close')); };
 const renderAt = (query = '') => render(<MemoryRouter initialEntries={[`/project/vendor-fitout${query}`]}><FitoutTab /></MemoryRouter>);
-beforeEach(() => window.localStorage?.clear());
+const renderAdmin = (view) => render(<MemoryRouter initialEntries={[`/business-admin-preview?tab=vendors&view=${view}`]}><FitoutAdmin /></MemoryRouter>);
+// Newer Node versions leave jsdom without storage; the two sides share edits through it.
+const store = new Map();
+Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } });
+beforeEach(() => store.clear());
 
 describe('fit-out tab', () => {
   it('informs the business admin of an over-limit payment without releasing it, then releases it', async () => {
@@ -52,7 +57,7 @@ describe('fit-out tab', () => {
 
   it('asks for extra days when due work is not finished, moves every later date and tells the business admin', async () => {
     const user = userEvent.setup();
-    renderAt('?site=s3'); // day 17: 1.2 saved a day, 2.2 lost one, 2.4 ends today
+    const page = renderAt('?site=s3'); // day 17: 1.2 saved a day, 2.2 lost one, 2.4 ends today
     expect(screen.getByText('On time')).toBeInTheDocument();
     const row = screen.getByRole('radiogroup', { name: /Flooring tile works/ }).closest('li');
     expect(within(row).getByText(/This is due today. Is it finished/)).toBeInTheDocument();
@@ -71,11 +76,11 @@ describe('fit-out tab', () => {
     // Changing the same day's report replaces the days, it does not add them again.
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
     expect(screen.getByText('3 days late', { selector: '.vp-pill' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'All sites' }));
-    await user.click(screen.getByText(/the business admin's notifications/));
+    page.unmount();
+    renderAdmin('notices');
     expect(screen.getAllByText(/Tiles short by one box\. The site is 3 days late/)).toHaveLength(1);
     await user.click(screen.getByRole('button', { name: 'Close the notification about Indiranagar 12th Main' }));
-    expect(screen.queryByText(/Tiles short by one box/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close the notification about Indiranagar 12th Main' })).toBeNull();
   });
 
   it('fills in a missed day as things stood then, and pulls later work forward when it finished early', async () => {
@@ -112,5 +117,47 @@ describe('fit-out tab', () => {
     await user.click(screen.getByRole('button', { name: 'NSO' }));
     await user.click(screen.getByRole('checkbox', { name: /Google Maps onboarding/ }));
     expect(screen.getByRole('checkbox', { name: /Google Maps onboarding.*by Riya Sharma/ })).toBeChecked();
+  });
+
+  it('uses a changed template for new POs, and leaves sites under way on theirs', async () => {
+    const user = userEvent.setup();
+    const admin = renderAdmin('stages');
+    const set = (field, value) => fireEvent.change(field, { target: { value } });
+    const limit = (i) => screen.getAllByLabelText('Progress limit %')[i];
+    set(limit(0), '10');
+    expect(screen.getByText('Progress limits total 105%. They must total 100%.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save template' })).toBeDisabled();
+    set(limit(1), '35');
+    await user.click(screen.getByRole('button', { name: 'Add activity to stage 1' }));
+    set(screen.getByLabelText('Activity 1.3'), 'Site survey');
+    await user.click(screen.getByRole('tab', { name: 'Daily report' }));
+    await user.click(screen.getByRole('button', { name: 'Add question' }));
+    set(screen.getByLabelText('Question 7'), 'Weather');
+    await user.click(screen.getByRole('button', { name: 'Save template' }));
+    expect(screen.getByText(/Template version 2 saved/)).toBeInTheDocument();
+    admin.unmount();
+
+    const old = renderAt('?site=s3');
+    expect(screen.queryByLabelText('Weather')).toBeNull();
+    expect(screen.getByText(/Template version 1/)).toBeInTheDocument();
+    old.unmount();
+
+    renderAt();
+    await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
+    expect(screen.getByRole('option', { name: 'Non-mall, 46 days' })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Issue PO' }));
+    await user.click(screen.getByRole('button', { name: 'Baner Road' }));
+    expect(screen.getByText(/Template version 2/)).toBeInTheDocument();
+    expect(screen.getByText('Site survey')).toBeInTheDocument();
+    expect(screen.getByText(/The limit is ₹2,65,000, 10%/)).toBeInTheDocument();
+  });
+
+  it('has a sample site at every stage', () => {
+    renderAt();
+    const row = (name) => within(screen.getByRole('button', { name }).closest('li'));
+    const states = { 'Park Street': 'Waiting for approval', 'Banjara Hills Road 12': 'Starts in 3 days', 'Jubilee Hills Road 36': /^Stage 1,/, 'Indiranagar 12th Main': /^Stage 2,/,
+      'Saket Citywalk': /^Stage 3,/, 'Koramangala 5th Block': /^Stage 4,/, 'Lower Parel Arcade': /^Stage 5,/, 'Koregaon Park Lane 6': 'Complete, on time' };
+    Object.entries(states).forEach(([name, text]) => expect(row(name).getByText(text)).toBeInTheDocument());
   });
 });

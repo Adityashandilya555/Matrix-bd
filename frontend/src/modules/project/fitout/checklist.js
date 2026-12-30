@@ -77,5 +77,3 @@ export const CHECKLIST = [
     [65, 'Roastery ordering', 'NSO Ops', N],
   ] },
 ].map((g) => ({ ...g, items: g.items.map(([id, label, withWhom, owners, stage]) => ({ id, label, withWhom, owners, stage })) }));
-
-export const CHECKLIST_ITEMS = CHECKLIST.flatMap((g) => g.items);

@@ -44,7 +44,7 @@ export function Comments({ s, id }) {
 function check(s, on, rows) {
   const before = s.reports.filter((r) => r.on < on);
   const after = s.reports.filter((r) => r.on > on);
-  const plan = (reports, tasks) => schedule(s.siteType, s.startDate, workOf([...reports, { on, by: s.me, tasks }]));
+  const plan = (reports, tasks) => schedule(s, workOf([...reports, { on, by: s.me, tasks }]));
   const [tasks, asSeen] = [[], []];
   let seen = plan(before, []);
   let now = plan([...before, ...after], []);
@@ -110,13 +110,24 @@ function ProgressField({ s, on, stage, value, onChange }) {
   );
 }
 
+// One of the template's own questions.
+function Question({ f, value, onChange }) {
+  const id = `fo-q-${f.id}`;
+  if (f.type === 'tick') return <label className="vp-check"><input type="checkbox" checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} /><span>{f.label}</span></label>;
+  const props = { id, className: 'vp-input', required: Boolean(f.required), value: value ?? '', onChange: (e) => onChange(e.target.value) };
+  return (
+    <label className="vp-field" htmlFor={id}>{f.label}
+      {f.type === 'long' ? <textarea maxLength={1000} {...props} /> : f.type === 'number' ? <input type="number" inputMode="numeric" min="0" {...props} /> : <input maxLength={500} {...props} />}</label>
+  );
+}
+
 function ReportForm({ s, on, saved, onSave }) {
   const [rows, setRows] = React.useState(() => check(s, on, []).seen.tasks.filter((t) => !t.doneOn).map(({ id }) => {
     const was = saved?.tasks.find((x) => x.id === id);
     return { id, added: Boolean(was), state: was ? (was.done ? 'done' : 'on') : '', extra: was?.extra && String(was.extra), comment: was?.comment || '' };
   }));
   const [progress, setProgress] = React.useState({});
-  const [site, setSite] = React.useState({ people: '', material: '', blocker: '', note: '', supervisor: true, ppe: true, ...saved });
+  const [answers, setAnswers] = React.useState(saved?.answers || {});
   const [ok, setOk] = React.useState(false);
   const { checked, tasks, seen, now } = check(s, on, rows);
   const others = seen.tasks.filter((t) => rows.some((r) => r.id === t.id) && !checked.some((r) => r.id === t.id));
@@ -124,12 +135,10 @@ function ReportForm({ s, on, saved, onSave }) {
   const entered = (st) => progress[st.id] ?? String(Math.min(reported(s.reports.filter((r) => r.on <= on), st.id), st.limit - 1));
   const edit = (fn) => (x) => { setOk(false); fn(x); };
   const setRow = (id) => edit((patch) => setRows((all) => all.map((r) => (r.id === id ? { ...r, ...patch } : r))));
-  const field = (k) => ({ value: site[k], onChange: edit((e) => setSite({ ...site, [k]: e.target.value })) });
-  const tick = (k) => ({ type: 'checkbox', checked: site[k], onChange: edit((e) => setSite({ ...site, [k]: e.target.checked })) });
+  const answer = (id) => edit((v) => setAnswers({ ...answers, [id]: v }));
   const save = (e) => {
     e.preventDefault();
-    const { people, material, blocker, note, supervisor, ppe } = site;
-    onSave({ on, filledOn: s.today, by: s.me, tasks, people: Number(people) || 0, material: material.trim(), blocker: blocker.trim(), note: note.trim(), supervisor, ppe,
+    onSave({ on, filledOn: s.today, by: s.me, tasks, answers: Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])),
       progress: Object.fromEntries(stages.map((st) => [st.id, Math.max(0, Math.min(st.limit, Math.round(Number(entered(st)) || 0)))])) },
     now, checked.filter((r) => r.why));
     setOk(true);
@@ -143,16 +152,8 @@ function ReportForm({ s, on, saved, onSave }) {
           <option value="">Update another activity</option>{others.map((t) => <option key={t.id} value={t.id}>{t.id} {t.name}</option>)}</select></div>}
       </div>
       {stages.map((st) => <ProgressField key={st.id} s={s} on={on} stage={st} value={entered(st)} onChange={edit((v) => setProgress((x) => ({ ...x, [st.id]: v })))} />)}
-      <fieldset className="fo-field"><legend>On site</legend>
-        <div className="fo-two">
-          <label className="vp-field" htmlFor="fo-people">People on site<input id="fo-people" type="number" inputMode="numeric" min="0" max="500" required className="vp-input" {...field('people')} /></label>
-          <label className="vp-field" htmlFor="fo-material">Material received<input id="fo-material" className="vp-input" maxLength={500} placeholder="For example, tiles lot 2" {...field('material')} /></label>
-          <label className="vp-field" htmlFor="fo-blocker">Anything blocking work<textarea id="fo-blocker" className="vp-input" maxLength={1000} placeholder="Leave empty if nothing" {...field('blocker')} /></label>
-          <label className="vp-field" htmlFor="fo-note">Other comments<textarea id="fo-note" className="vp-input" maxLength={1000} {...field('note')} /></label>
-          <label className="vp-check"><input {...tick('supervisor')} /><span>The vendor&#39;s supervisor was on site all day</span></label>
-          <label className="vp-check"><input {...tick('ppe')} /><span>Everyone wore safety gear</span></label>
-        </div>
-      </fieldset>
+      {s.template.fields.length > 0 && <fieldset className="fo-field"><legend>On site</legend>
+        <div className="fo-two">{s.template.fields.map((f) => <Question key={f.id} f={f} value={answers[f.id]} onChange={answer(f.id)} />)}</div></fieldset>}
       <div className="vp-row"><button type="submit" className="vp-btn primary">{saved ? 'Save changes' : `Save ${on === s.today ? 'today’s report' : `the report for ${fmtDate(on)}`}`}</button>
         <span role="status" className="vp-small">{ok && <span className="fo-ok">Saved.</span>}</span></div>
     </form>
@@ -161,13 +162,16 @@ function ReportForm({ s, on, saved, onSave }) {
 
 function ReportEntry({ s, r }) {
   const name = (id) => s.plan.tasks.find((t) => t.id === id)?.name;
+  const given = s.template.fields.map((f) => ({ ...f, value: r.answers[f.id] }));
+  const say = (f) => (f.type === 'tick' ? `${f.value ? '' : 'Not ticked: '}${f.label}` : `${f.label}: ${f.value}`);
+  const bad = given.filter((f) => f.warn && (f.type === 'tick' ? !f.value : f.value));
+  const rest = given.filter((f) => !bad.includes(f) && f.value);
   return (<>
     <ul>{r.tasks.map((t) => (
       <li key={t.id}><span className="vp-num vp-muted">{t.id}</span> {name(t.id)}{t.done ? <b className="fo-ok"> Finished</b> : t.extra ? <b className="vp-late"> {plural(t.extra, 'day')} added</b> : ''}
         {t.comment && <span className="vp-small vp-muted">{t.comment}</span>}</li>))}</ul>
-    {r.blocker && <span className="vp-small vp-late">Blocking work: {r.blocker}</span>}
-    {r.note && <span className="vp-small">{r.note}</span>}
-    <span className="vp-small vp-muted">{[`${r.people} on site`, r.material && `Received ${r.material}`, !r.supervisor && 'Supervisor away', !r.ppe && 'Safety gear missing', r.by, r.filledOn > r.on && `Filled in on ${fmtDate(r.filledOn)}`].filter(Boolean).join(' · ')}</span>
+    {bad.map((f) => <span key={f.id} className="vp-small vp-late">{say(f)}</span>)}
+    <span className="vp-small vp-muted">{[...rest.map(say), r.by, r.filledOn > r.on && `Filled in on ${fmtDate(r.filledOn)}`].filter(Boolean).join(' · ')}</span>
   </>);
 }
 

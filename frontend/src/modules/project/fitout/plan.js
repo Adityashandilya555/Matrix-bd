@@ -1,57 +1,7 @@
-// The Projects Tracker template as data, and the sums the fit-out tab shows.
-// Pure functions, no I/O. Dates are 'YYYY-MM-DD' strings.
-//
-// `limit` is the template's "Progress %": what the stage is worth in the whole
-// project. It is the most progress a stage can report, and the most of the
-// project budget its payment may take before the business admin is told.
-// `templatePayment` is the template's own "Payment %", kept for reference: at
-// stages 1 and 5 it is higher than the limit.
+// Dates, progress and payments of a fit-out, worked out from a site's template
+// (template.js). Pure functions, no I/O. Dates are 'YYYY-MM-DD' strings.
 
 export const SITE_TYPE = { non_mall: 'Non-mall', mall: 'Mall' };
-
-// [id, activity, BOQ category, non-mall days (the sheet's "High Street"), mall days]. The sheet leaves some
-// durations blank: that work runs on the same dates as the timed row above it.
-const STAGES = [
-  { id: 1, name: 'Site mobilisation and demolition', limit: 5, templatePayment: 30, tasks: [
-    ['1.1', 'Site mobilisation, setup and protection', 'Civil misc', 1, 1],
-    ['1.2', 'Demolition and malba removal', 'Demolition', 3, 6],
-  ] },
-  { id: 2, name: 'Civil and MEP first fix', limit: 40, templatePayment: 10, tasks: [
-    ['2.1', 'Civil masonry, plaster and partition base', 'Civil works', 3, 3],
-    ['2.2', 'Waterproofing', 'Civil works', 3, 7],
-    ['2.3', 'Electrical first fix, conduiting (electrical and plumbing) and tray laying', 'Civil and MEP', 3, 3],
-    ['2.4', 'Flooring tile works and sub-base prep', 'Civil works', 4, 4],
-    ['2.5', 'Wall and dado tile works (kitchen, counters)', 'Wall and dado tile', 3, 3],
-    ['2.6', 'MS structural framework and metal supports', 'MS works', 9, 15],
-    ['2.7', 'HVAC provisions and readiness (HVAC cost excluded)', 'HVAC'],
-    ['2.8', 'False ceiling framing and grid fixing', 'Ceiling works'],
-    ['2.9', 'Fire alarm and sprinkler system laying', 'Fire alarm'],
-  ] },
-  { id: 3, name: 'Interior finishes and carpentry', limit: 25, templatePayment: 20, tasks: [
-    ['3.1', 'Fixed furniture and panelling joinery', 'Fixed furniture', 4, 4],
-    ['3.2', 'Doors and window framing, fitments', 'Doors and windows'],
-    ['3.3', 'Painting and polishing (base and final coats)', 'Painting'],
-    ['3.4', 'Real plants, planters and terracotta pots', 'Plants and planters'],
-    ['3.5', 'Mid-stage quality audit (civil, finishes)', 'Quality audit'],
-  ] },
-  { id: 4, name: 'Equipment, fixtures and second fix', limit: 20, templatePayment: 10, tasks: [
-    ['4.1', 'Plumbing fixtures and sanitary second fix', 'Plumbing', 5, 7],
-    ['4.2', 'Electrical panel, switches and DB dressing', 'Electrical'],
-    ['4.3', 'Lighting fixture fitting (COB, profile, pendant)', 'Lighting'],
-    ['4.4', 'Signage, ACP bulkhead and peacock logo mounting', 'Signage'],
-    ['4.5', 'Loose furniture delivery and placement', 'Loose furniture'],
-    ['4.6', 'Kitchen and café equipment readiness and position layout', 'Kitchen café equipment'],
-    ['4.7', 'Final ceiling closure with HVAC high-side installation', 'HVAC'],
-  ] },
-  { id: 5, name: 'Quality audits, handover and launch', limit: 10, templatePayment: 20, tasks: [
-    ['5.1', 'Final pre-handover quality audit', 'Quality audit', 5, 5],
-    ['5.2', 'Audit points completion and snag rectification', 'Quality audit'],
-    ['5.3', 'Final quantity audit and joint measurement sign-off', 'Quantity audit'],
-    ['5.4', 'Final deep cleaning and site scrubbing', 'Housekeeping'],
-    ['5.5', 'Final handover docket signing and retention release', 'Management'],
-    ['5.6', 'Official launch, store opening', 'Milestone', 2, 2],
-  ] },
-];
 
 const DAY = 86400000;
 const utc = (iso) => Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`);
@@ -76,20 +26,21 @@ export function workOf(reports) {
   return work;
 }
 
-// Every date of a site, counted from its initiation date. `base` is the template
+// Every date of a site, counted from its initiation date. An activity without
+// days runs on the dates of the timed one above it. `base` is the template
 // as it stands: the baseline, which never moves. The other dates follow the work:
 // an activity lasts its baseline days plus the days added to it, or until the day
 // it was finished, and what comes after it moves later or earlier to match.
 // `lost` and `saved` are the days steps took over and under their baseline.
-// Handover is the day before launch.
-export function schedule(siteType, start, work = {}) {
+// The last activity is the launch; handover is the day before it.
+export function schedule({ template, siteType, startDate: start }, work = {}) {
   const date = (day) => addDays(start, day - 1);
   let [base, baseFrom, baseTo, from, to, lost, saved] = [0, 1, 0, 1, 0, 0, 0];
   const count = () => { const over = to - from + 1 - base; lost += Math.max(0, over); saved += Math.max(0, -over); };
-  const stages = STAGES.map((s) => {
+  const stages = template.stages.map((s) => {
     const [first, baseFirst] = [to + 1, baseTo + 1];
-    const tasks = s.tasks.map(([id, name, boq, nonMall, mall]) => {
-      const own = siteType === 'mall' ? mall : nonMall;
+    const tasks = s.tasks.map(({ id, name, boq, days }) => {
+      const own = days[siteType];
       if (own) { count(); base = own; baseFrom = baseTo + 1; baseTo += own; from = to + 1; }
       const { doneOn, delays = [] } = work[id] || {};
       const doneDay = doneOn && daysBetween(start, doneOn) + 1;
@@ -104,7 +55,7 @@ export function schedule(siteType, start, work = {}) {
       base: { startDay: baseFirst, days: baseTo - baseFirst + 1, start: date(baseFirst), end: date(baseTo) } };
   });
   count();
-  const last = stages[4].tasks[5];
+  const last = stages.at(-1).tasks.at(-1);
   return { stages, tasks: stages.flatMap((s) => s.tasks), days: to, start, handover: addDays(last.start, -1), launch: last.start, lost, saved,
     base: { days: baseTo, handover: addDays(last.base.start, -1), launch: last.base.start } };
 }
@@ -113,12 +64,12 @@ export const overdue = (plan, today) => plan.tasks.filter((t) => !t.doneOn && t.
 
 // The dates if overdue work finishes today, so a delay keeps growing until
 // someone reports on it. One at a time: what follows overdue work is not overdue.
-export function forecast(siteType, start, work, today) {
+export function forecast(site, work, today) {
   const now = { ...work };
-  let plan = schedule(siteType, start, now);
+  let plan = schedule(site, now);
   for (let [t] = overdue(plan, today); t; [t] = overdue(plan, today)) {
     now[t.id] = { ...now[t.id], doneOn: today };
-    plan = schedule(siteType, start, now);
+    plan = schedule(site, now);
   }
   return plan;
 }

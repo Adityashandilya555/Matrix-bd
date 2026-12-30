@@ -1,23 +1,22 @@
 // skipcq: JS-0833
 // One site with a vendor: its dates, where the money stands, the daily report,
-// the five stages with their activities and payment, the checklist (Projects'
+// the stages with their activities and payment, the checklist (Projects'
 // and NSO's items) and what changed. `s` is derived in FitoutTab; `update(patch, text)` saves a change.
 import React from 'react';
 import Icon from '../../shared/primitives/Icon.jsx';
 import MoneyInput, { isTooSmall } from '../../shared/primitives/MoneyInput.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
-import { CHECKLIST, CHECKLIST_ITEMS } from './checklist.js';
 import DailyReport, { ActivityCells, Comments } from './DailyReport.jsx';
 import { daysBetween, lateText, payment, plural, schedule, SITE_TYPE } from './plan.js';
-import { VENDORS } from './sample.js';
+import { overText } from './sample.js';
 
 const pct = (n) => `${Number(n).toFixed(1).replace(/\.0$/, '')}%`;
 const away = (n) => (n === 0 ? 'Today' : n > 0 ? `In ${plural(n, 'day')}` : `${plural(-n, 'day')} ago`);
 
 function ChangeStart({ s, onClose, onSave }) {
   const [date, setDate] = React.useState(s.startDate);
-  const next = date ? schedule(s.siteType, date) : null;
+  const next = date ? schedule({ ...s, startDate: date }) : null;
   return (
     <Dialog title="Change the initiation date" onClose={onClose}>
       <form className="vp-stack" onSubmit={(e) => { e.preventDefault(); onSave(date); }}>
@@ -78,7 +77,7 @@ function Standing({ s }) {
           return p ? [p.amount / p.limitAmount, p.over] : [0];
         }} /></div>
         <b className="vp-num fo-v2">{pct((s.paid / s.budget) * 100)}</b>
-        <span className="fo-scale-note vp-small vp-muted">Stages 1 to 5, each as wide as its share of the project. {s.day >= 1 ? `The upright line is the baseline for today, ${Math.round(s.planned)}%.` : 'Work has not started.'}
+        <span className="fo-scale-note vp-small vp-muted">Stages 1 to {stages.length}, each as wide as its share of the project. {s.day >= 1 ? `The upright line is the baseline for today, ${Math.round(s.planned)}%.` : 'Work has not started.'}
           {over.map((p) => <span key={p.stage.id} className="vp-late fo-block">Stage {p.stage.id} was paid {inr(p.overBy)} over its limit.</span>)}</span>
       </div>
       <dl className="fo-facts">
@@ -134,7 +133,7 @@ function PaymentForm({ s, stage, locked, update }) {
     save({ ...(saved?.releasedOn ? {} : { amount: n }), informed: { amount: editing ? n : saved.amount, on: s.today, by: s.me, note } },
       `Business admin informed: stage ${stage.id} payment is ${inr(pay.overBy)} over its limit`,
       (x) => { const of = editing ? n : saved.amount; const id = `pay-${stage.id}-${of}`; return { notices: [{ id, on: s.today, by: s.me,
-        text: `Stage ${stage.id} payment of ${inr(of)} to ${vendor} is ${inr(pay.overBy)} over its limit.${note && ` ${note}`}` }, ...x.notices.filter((y) => y.id !== id)] }; });
+        text: overText(stage.id, of, vendor, pay.overBy, note) }, ...x.notices.filter((y) => y.id !== id)] }; });
     setAsking(false);
   };
   // The dialog has its own form, so it stays outside this one: nested, its submit
@@ -151,7 +150,7 @@ function PaymentForm({ s, stage, locked, update }) {
           <b className="vp-num">{editing && `${inr(n)} is `}{pct(pay.pct)} of the project budget.</b>{' '}
           {pay.over ? <span className="vp-late">{inr(pay.overBy)} over this stage&#39;s limit of {inr(pay.limitAmount)} ({stage.limit}%).</span>
             : <span className="vp-muted">The limit is {stage.limit}%, {inr(pay.limitAmount)}.</span>}
-        </>) : <span className="vp-muted">Up to {inr(pay.limitAmount)}, {stage.limit}% of the project budget.</span>}
+        </>) : <span className="vp-muted">Planned {inr((s.budget * stage.planned) / 100)}, {stage.planned}% of the project budget. The limit is {inr(pay.limitAmount)}, {stage.limit}%.</span>}
       </div>
       {editing && pay.over && !told && <p className="vp-small vp-muted">You can still release it. Inform the business admin so they know why.</p>}
       {told && <div className="vp-note warn">Business admin informed on {fmtDate(told.on, true)}.{told.note && ` “${told.note}”`} {notice?.closedOn ? `They read and closed it on ${fmtDate(notice.closedOn, true)}.` : 'They have not closed it yet.'}</div>}
@@ -175,7 +174,7 @@ function stageState(s, stage) {
   return late > 0 ? ['vp-late', `${plural(late, 'day')} past its end date`] : ['vp-muted', finished];
 }
 
-function Stage({ s, stage, open, onToggle, locked, update, onReport }) {
+function Stage({ s, stage, vendors, open, onToggle, locked, update, onReport }) {
   const progress = s.progress[stage.id] || 0;
   const paid = s.payments[stage.id];
   const pay = paid?.releasedOn ? payment(paid.amount, s.budget, stage.limit) : null;
@@ -207,7 +206,7 @@ function Stage({ s, stage, open, onToggle, locked, update, onReport }) {
             <label className="vp-field" htmlFor={`fo-vendor-${stage.id}`}>Vendor for this stage
               <select id={`fo-vendor-${stage.id}`} className="vp-input" disabled={locked || stage.done || Boolean(paid?.releasedOn)} value={s.vendors[stage.id]}
                 onChange={(e) => { const v = e.target.value; update((x) => ({ vendors: { ...x.vendors, [stage.id]: v } }), `Stage ${stage.id} vendor changed from ${s.vendors[stage.id]} to ${v}`); }}>
-                {VENDORS.map((v) => <option key={v}>{v}</option>)}</select>
+                {[...new Set([s.vendors[stage.id], ...vendors])].map((v) => <option key={v}>{v}</option>)}</select>
               {paid?.releasedOn && <span className="vp-small vp-muted">It cannot change once the stage is paid.</span>}</label>
             <PaymentForm s={s} stage={stage} locked={locked} update={update} /></div>
         </div>)}
@@ -224,7 +223,7 @@ function Checklist({ s, canEdit, update, onStage }) {
   const mine = (i) => owner === 'all' || i.owners.includes(owner);
   const isDone = (i) => Boolean(s.checks[i.id]);
   const visible = (i) => mine(i) && (show === 'all' || (show === 'done' ? isDone(i) : !isDone(i) || recent.includes(i.id)));
-  const count = (fn) => CHECKLIST_ITEMS.filter(fn).length;
+  const count = (fn) => s.template.checklist.flatMap((g) => g.items).filter(fn).length;
   const pick = (set, v) => { set(v); setRecent([]); };
   const toggle = (i) => {
     const on = !isDone(i);
@@ -236,7 +235,7 @@ function Checklist({ s, canEdit, update, onStage }) {
     }, `Checklist ${i.id} ${on ? 'done' : 'reopened'}: ${i.label}`);
   };
   const Chip = ({ on, set, v, children }) => <button type="button" className="vp-chip" aria-pressed={on === v} onClick={() => pick(set, v)}>{children}</button>;
-  const groups = CHECKLIST.map((g) => ({ ...g, rows: g.items.filter(visible) })).filter((g) => g.rows.length);
+  const groups = s.template.checklist.map((g) => ({ ...g, rows: g.items.filter(visible) })).filter((g) => g.rows.length);
   return (
     <div className="vp-stack">
       <div className="vp-row vp-between">
@@ -253,7 +252,7 @@ function Checklist({ s, canEdit, update, onStage }) {
           <ul className="fo-checks">{g.rows.map((i) => (
             <li key={i.id} className={isDone(i) ? 'done' : undefined}>
               <label><input type="checkbox" checked={isDone(i)} disabled={!canEdit} onChange={() => toggle(i)} /><span className="vp-num vp-muted">{i.id}</span>
-                <span>{i.label}<span className="vp-small vp-muted">Coordinate with {i.withWhom}{isDone(i) && `. Done ${fmtDate(s.checks[i.id].on)} by ${s.checks[i.id].by}`}</span></span></label>
+                <span>{i.label}<span className="vp-small vp-muted">{[i.withWhom && `Coordinate with ${i.withWhom}`, isDone(i) && `Done ${fmtDate(s.checks[i.id].on)} by ${s.checks[i.id].by}`].filter(Boolean).join('. ')}</span></span></label>
               {i.stage && <button type="button" className="fo-link vp-small" onClick={() => onStage(i.stage)}>See stage {i.stage} payment</button>}
               <span className="fo-owner vp-small"><span className="fo-cell-label">Owner: </span>{i.owners.join(' and ')}</span>
             </li>))}</ul></section>))}
@@ -265,8 +264,8 @@ function Checklist({ s, canEdit, update, onStage }) {
 
 const TABS = [['report', 'Daily report'], ['stages', 'Stages and payments'], ['checklist', 'Checklist'], ['history', 'History']];
 
-export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
-  const current = (s.plan.stages.find((st) => !st.done) || s.plan.stages[4]).id;
+export default function FitoutSite({ s, vendors, canEdit, tab, onTab, onBack, update }) {
+  const current = (s.plan.stages.find((st) => !st.done) || s.plan.stages.at(-1)).id;
   const [open, setOpen] = React.useState([current]);
   const [moving, setMoving] = React.useState(false);
   const heading = React.useRef(null);
@@ -284,7 +283,7 @@ export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
         <button type="button" className="fo-link fo-back" onClick={onBack}><Icon name="arrow" size={14} stroke={2} style={{ transform: 'rotate(180deg)' }} /> All sites</button>
         <div className="vp-row"><h1 className="vp-h1" ref={heading} tabIndex={-1}>{s.name}</h1><span className={`vp-pill ${s.status[0]}`}>{s.status[1]}</span>
           {s.overBy > 0 && <span className="vp-pill bad">Paid {lakh(s.overBy)} over limit</span>}</div>
-        <p className="vp-muted fo-flush">{[s.caCode, s.city, SITE_TYPE[s.siteType], s.brand].join(' · ')} · {s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'} <b>{s.vendorNames.join(', ')}</b></p>
+        <p className="vp-muted fo-flush">{[s.caCode, s.city, SITE_TYPE[s.siteType], s.brand, `Template version ${s.template.version}`].join(' · ')} · {s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'} <b>{s.vendorNames.join(', ')}</b></p>
       </div>
       {pending && (
         <div className="vp-note warn vp-row vp-between"><span><b>Waiting for the business admin&#39;s approval.</b> Progress and payments open once the PO is approved.</span>
@@ -296,15 +295,16 @@ export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
       <Standing s={s} />
       <div className="vp-tabs" role="tablist" aria-label="Site details">{TABS.map(([k, l]) => (
         <button key={k} type="button" role="tab" id={`fo-tab-${k}`} aria-controls="fo-panel" aria-selected={tab === k} onClick={() => onTab(k)}>
-          {l}{k === 'checklist' && <span className="vp-muted vp-num"> {Object.keys(s.checks).length} of {CHECKLIST_ITEMS.length}</span>}</button>))}</div>
+          {l}{k === 'checklist' && <span className="vp-muted vp-num"> {Object.keys(s.checks).length} of {s.template.checklist.flatMap((g) => g.items).length}</span>}</button>))}</div>
       <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${tab}`}>
         {tab === 'report' && <DailyReport s={s} canEdit={canEdit} update={update} />}
-        {tab === 'stages' && s.lost + s.saved > 0 && (
-          <p className="fo-net">Steps have lost <b className="vp-late">{plural(s.lost, 'day')}</b> and saved <b className="fo-ok">{plural(s.saved, 'day')}</b> so far. Against the baseline launch of {fmtDate(s.plan.base.launch, true)}, the site is <b>{lateText(s.late)}</b>.</p>)}
+        {tab === 'stages' && <div className="vp-row vp-between fo-net">{s.lost + s.saved > 0 ? (
+          <p>Steps have lost <b className="vp-late">{plural(s.lost, 'day')}</b> and saved <b className="fo-ok">{plural(s.saved, 'day')}</b> so far. Against the baseline launch of {fmtDate(s.plan.base.launch, true)}, the site is <b>{lateText(s.late)}</b>.</p>) : <span />}
+          <button type="button" className="fo-link" onClick={() => setOpen(open.length ? [] : s.plan.stages.map((st) => st.id))}>{open.length ? 'Close all stages' : 'Open all stages'}</button></div>}
         {tab === 'stages' && (
           <div className="fo-table"><div className="fo-stage-head fo-head" aria-hidden="true"><span>Stage</span><span>Dates</span><span>Progress</span><span>Payment</span><span /></div>
             <ol>{s.plan.stages.map((st) => (
-              <Stage key={st.id} s={s} stage={st} open={open.includes(st.id)} locked={pending || !canEdit} update={update} onReport={() => onTab('report')}
+              <Stage key={st.id} s={s} stage={st} vendors={vendors} open={open.includes(st.id)} locked={pending || !canEdit} update={update} onReport={() => onTab('report')}
                 onToggle={() => setOpen((o) => (o.includes(st.id) ? o.filter((x) => x !== st.id) : [...o, st.id]))} />))}</ol></div>)}
         {tab === 'checklist' && <Checklist s={s} canEdit={canEdit} update={update} onStage={toStage} />}
         {tab === 'history' && (s.log.length

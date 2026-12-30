@@ -7,14 +7,14 @@
 // date accepted), nothing yet (work under way), or an earlier step. The open
 // site and its tab live in the URL, so both can be linked to and Back works.
 import React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../../state/SessionContext.jsx';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
 import { addDays, daysBetween, daysLate, forecast, lateText, localToday, overdue, payment, plannedPct, plural, reported, schedule, SITE_TYPE, sum, vendorsOf, workOf } from './plan.js';
-import { useSampleSites, VENDORS } from './sample.js';
+import { useSample } from './sample.js';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
@@ -37,10 +37,12 @@ function missingDays(site, plan, today) {
 }
 
 // Everything the screens show about a site, worked out from what was entered.
-function derive(site, me) {
+// A site follows the template version its PO was issued with; before that, the latest.
+function derive(saved, me, templates) {
+  const site = { ...saved, template: templates[(saved.po?.template || templates.length) - 1] };
   const today = localToday();
   const work = workOf(site.reports);
-  const plan = site.startDate ? schedule(site.siteType, site.startDate, work) : null;
+  const plan = site.startDate ? schedule(site, work) : null;
   // People report the progress; only a stage with every activity finished is full.
   const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(reported(site.reports, s.id), s.limit - 1)])) : {};
   const actual = sum(Object.values(progress), (x) => x);
@@ -49,7 +51,7 @@ function derive(site, me) {
   const day = plan ? daysBetween(plan.start, today) + 1 : 0;
   const begun = site.po?.status === 'active' && day >= 1;
   const running = begun && actual < 100;
-  const expected = begun ? forecast(site.siteType, site.startDate, work, today) : plan;
+  const expected = begun ? forecast(site, work, today) : plan;
   const late = begun ? daysLate(expected) : 0;
   return {
     ...site, me, today, plan, progress, actual, day, released, running, late,
@@ -112,10 +114,12 @@ function Group({ title, hint, rows, columns, children }) {
 }
 
 function RunningCells({ s }) {
+  const now = s.running && s.plan.stages.find((st) => !st.done);
   const late = s.released.filter((p) => p.over);
   return (<>
     <Cell label="Progress">
       <span className={`vp-pill ${s.status[0]}`}>{s.status[1]}</span>
+      {now && <span className="vp-small">Stage {now.id}, {now.name}</span>}
       <span className="vp-small vp-num"><b>{Math.round(s.actual)}%</b> <span className="vp-muted">done, baseline {Math.round(s.planned)}%</span></span>
       <span className="vp-bar" aria-hidden="true"><i style={{ width: `${s.actual}%` }} /><b style={{ left: `${s.planned}%` }} /></span>
       {s.overdue.length > 0 && <span className="vp-small vp-late">{plural(s.overdue.length, 'activity', 'activities')} past the end date</span>}
@@ -130,9 +134,10 @@ function RunningCells({ s }) {
   </>);
 }
 
-function IssuePo({ s, onClose, onIssue }) {
+function IssuePo({ s, vendors, onClose, onIssue }) {
   const [f, setF] = React.useState({ vendors: {}, siteType: s.siteType, brand: s.brand });
-  const plan = schedule(f.siteType, s.startDate);
+  const planFor = (siteType) => schedule({ ...s, siteType });
+  const plan = planFor(f.siteType);
   const names = vendorsOf(f.vendors);
   const everyStage = names.length === 1 && plan.stages.every((st) => f.vendors[st.id]) ? names[0] : '';
   const setAll = (v) => setF({ ...f, vendors: Object.fromEntries(plan.stages.map((st) => [st.id, v])) });
@@ -146,11 +151,11 @@ function IssuePo({ s, onClose, onIssue }) {
         </dl>
         <label className="vp-field" htmlFor="fo-vendor">Vendor for every stage
           <select id="fo-vendor" className="vp-input" value={everyStage} onChange={(e) => setAll(e.target.value)}>
-            <option value="">{names.length ? 'Different vendors, set below' : 'Choose a vendor'}</option>{VENDORS.map((v) => <option key={v}>{v}</option>)}</select></label>
+            <option value="">{names.length ? 'Different vendors, set below' : 'Choose a vendor'}</option>{vendors.map((v) => <option key={v}>{v}</option>)}</select></label>
         <div className="vp-grid vp-g4">
           <label className="vp-field" htmlFor="fo-type">Site type
             <select id="fo-type" className="vp-input" value={f.siteType} onChange={(e) => setF({ ...f, siteType: e.target.value })}>
-              <option value="non_mall">Non-mall, 45 days</option><option value="mall">Mall, 60 days</option></select></label>
+              {Object.entries(SITE_TYPE).map(([k, l]) => <option key={k} value={k}>{l}, {planFor(k).days} days</option>)}</select></label>
           <label className="vp-field" htmlFor="fo-brand">Brand
             <select id="fo-brand" className="vp-input" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
               <option>BTC</option><option>GOT</option></select></label>
@@ -163,30 +168,14 @@ function IssuePo({ s, onClose, onIssue }) {
               <tr key={st.id}><td>{st.id}. {st.name}<span className="vp-small vp-muted vp-num fo-block">{fmtDate(st.start)} to {fmtDate(st.end)}</span></td>
                 <td className="vp-num fo-right fo-nowrap">{inr(payment(0, s.budget, st.limit).limitAmount)}<span className="vp-small vp-muted fo-block">{st.limit}%</span></td>
                 <td><select className="vp-input" required aria-label={`Vendor for stage ${st.id}, ${st.name}`} value={f.vendors[st.id] || ''} onChange={(e) => setF({ ...f, vendors: { ...f.vendors, [st.id]: e.target.value } })}>
-                  <option value="">Choose</option>{VENDORS.map((v) => <option key={v}>{v}</option>)}</select></td></tr>))}</tbody>
+                  <option value="">Choose</option>{vendors.map((v) => <option key={v}>{v}</option>)}</select></td></tr>))}</tbody>
           </table></div>
-          <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with two days planned for the launch.</p>
+          <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with {plural(plan.tasks.at(-1).base.days, 'day')} planned for the launch.</p>
         </div>
-        <p className="vp-small vp-muted">The business admin keeps the vendor list and approves the PO. Daily reports and payments open after that.</p>
+        <p className="vp-small vp-muted">The business admin keeps the vendors and the template, and approves the PO. This site keeps template version {s.template.version}, even if the template changes later.</p>
         <div><button type="submit" className="vp-btn primary">Issue PO</button></div>
       </form>
     </Dialog>
-  );
-}
-
-// Stands in for the business admin's own screen: they are told, they approve
-// nothing here, and a notification stays until they close it.
-function AdminNotices({ sites, onOpen, onClose }) {
-  const open = sites.flatMap((s) => s.notices.filter((n) => !n.closedOn).map((n) => ({ ...n, s })));
-  return (
-    <details className="fo-details"><summary><span className="fo-h2">Sample: the business admin&#39;s notifications <span className="vp-muted vp-num">{open.length}</span></span></summary>
-      {open.length ? <ul className="fo-table">{open.map((n) => (
-        <li key={`${n.s.id}-${n.id}`} className="fo-wait">
-          <div className="fo-row-id"><b><button type="button" className="fo-link" onClick={() => onOpen(n.s)}>{n.s.name}</button></b><span className="vp-small vp-muted">{fmtDate(n.on, true)}, {n.by}</span></div>
-          <span>{n.text}</span>
-          <button type="button" className="vp-btn" aria-label={`Close the notification about ${n.s.name}`} onClick={() => onClose(n.s, n)}>Close</button>
-        </li>))}</ul> : <p className="vp-muted">Nothing to read.</p>}
-    </details>
   );
 }
 
@@ -195,17 +184,18 @@ const FILTERS = [['all', 'All'], ['non_mall', SITE_TYPE.non_mall], ['mall', SITE
 export default function FitoutTab() {
   const { user, role } = useSession();
   const me = user?.name || 'You';
-  const { sites, update, reset } = useSampleSites(me);
+  const { sites, templates, vendors, update, reset } = useSample(me);
   const [params, setParams] = useSearchParams();
   const [q, setQ] = React.useState('');
   const [type, setType] = React.useState('all');
   const [issuing, setIssuing] = React.useState(null);
   const [msg, setMsg] = React.useState('');
   const canEdit = role === 'supervisor';
-  const all = sites.map((s) => derive(s, me));
+  const all = sites.map((s) => derive(s, me, templates));
   const open = all.find((s) => s.id === params.get('site') && s.po);
   const go = (site, tab) => { setMsg(''); setParams(site ? { site, ...(tab ? { tab } : {}) } : {}); };
 
+  const unread = sum(sites, (s) => s.notices.filter((n) => !n.closedOn).length);
   const shown = all.filter((s) => (type === 'all' || s.siteType === type) && matches(s, q.trim().toLowerCase()));
   const ready = shown.filter((s) => s.canIssue);
   // The latest site comes first.
@@ -214,7 +204,7 @@ export default function FitoutTab() {
 
   const issue = (s, f) => {
     const to = vendorsOf(f.vendors).join(' and ');
-    update(s.id, () => ({ siteType: f.siteType, brand: f.brand, vendors: f.vendors, po: { issuedOn: s.today, issuedBy: me, status: 'pending' } }),
+    update(s.id, () => ({ siteType: f.siteType, brand: f.brand, vendors: f.vendors, po: { issuedOn: s.today, issuedBy: me, status: 'pending', template: s.template.version } }),
       `PO issued to ${to}, waiting for the business admin`);
     setIssuing(null); setMsg(`PO for ${s.name} issued to ${to}. It is with the business admin for approval.`);
   };
@@ -225,9 +215,10 @@ export default function FitoutTab() {
 
   return (
     <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page">
-      <p className="fo-sample vp-small">Sample data, kept in this browser only. <button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button></p>
+      <p className="fo-sample vp-small"><span>Sample data, kept in this browser only.</span><button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button>
+        <Link className="fo-link" to={`/business-admin-preview?tab=vendors&view=${unread ? 'notices' : 'stages'}`}>Open the business admin&#39;s side{unread > 0 && `, ${unread} to read`}</Link></p>
       {open ? (
-        <FitoutSite key={open.id} s={open} canEdit={canEdit} tab={params.get('tab') || (open.running ? 'report' : 'stages')} onTab={(t) => go(open.id, t)} onBack={() => go(null)}
+        <FitoutSite key={open.id} s={open} vendors={vendors} canEdit={canEdit} tab={params.get('tab') || (open.running ? 'report' : 'stages')} onTab={(t) => go(open.id, t)} onBack={() => go(null)}
           update={(patch, text) => update(open.id, patch, text)} />
       ) : (<>
         <header className="vp-row vp-between fo-top">
@@ -257,10 +248,9 @@ export default function FitoutTab() {
                     : 'GFC approved. The initiation date is not set.'}</span>
                 {canEdit && s.gfcOn && s.startStatus === 'proposed' && <button type="button" className="vp-btn" aria-label={`Accept the initiation date for ${s.name}`} onClick={() => accept(s)}>Accept date</button>}
               </li>))}</ul></details>)}
-        <AdminNotices sites={all} onOpen={(s) => go(s.id)} onClose={(s, n) => update(s.id, (x) => ({ notices: x.notices.map((y) => (y.id === n.id ? { ...y, closedOn: s.today } : y)) }), 'Business admin read and closed a notification')} />
         {!shown.length && <div className="vp-card"><p className="fo-flush">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setType('all'); }}>Clear the search</button></p></div>}
       </>)}
-      {issuing && <IssuePo s={issuing} onClose={() => setIssuing(null)} onIssue={(f) => issue(issuing, f)} />}
+      {issuing && <IssuePo s={issuing} vendors={vendors} onClose={() => setIssuing(null)} onIssue={(f) => issue(issuing, f)} />}
     </div></div>
   );
 }

@@ -1,26 +1,53 @@
 import { describe, expect, it } from 'vitest';
-import { CHECKLIST_ITEMS } from '../checklist.js';
 import { daysLate, forecast, overdue, payment, plannedPct, schedule, sum, workOf } from '../plan.js';
+import { DEFAULTS, numbered, problems, totalDays } from '../template.js';
 
 const START = '2026-12-01';
+const site = (siteType, template = DEFAULTS) => ({ template, siteType, startDate: START });
 
 describe('the Projects Tracker template', () => {
   it.each([['non_mall', 45, [4, 25, 4, 5, 7]], ['mall', 60, [7, 35, 4, 7, 7]]])('%s runs %i days', (type, days, perStage) => {
-    const plan = schedule(type, START);
+    const plan = schedule(site(type));
     expect(plan.days).toBe(days);
     expect(plan.stages.map((s) => s.days)).toEqual(perStage);
     expect(sum(plan.stages, (s) => s.limit)).toBe(100);
-    expect(sum(plan.stages, (s) => s.templatePayment)).toBe(90);
+    expect(sum(plan.stages, (s) => s.planned)).toBe(90);
   });
   it('dates every stage from the initiation date', () => {
-    const plan = schedule('non_mall', START);
+    const plan = schedule(site('non_mall'));
     expect(plan.stages.map((s) => [s.start, s.end])).toEqual([
       ['2026-12-01', '2026-12-04'], ['2026-12-05', '2026-12-29'], ['2026-12-30', '2027-01-02'],
       ['2027-01-03', '2027-01-07'], ['2027-01-08', '2027-01-14']]);
     expect([plan.handover, plan.launch]).toEqual(['2027-01-12', '2027-01-13']);
   });
   it('has all 65 checklist items, numbered without gaps', () => {
-    expect(CHECKLIST_ITEMS.map((i) => i.id)).toEqual(Array.from({ length: 65 }, (_, i) => i + 1));
+    expect(DEFAULTS.checklist.flatMap((g) => g.items).map((i) => i.id)).toEqual(Array.from({ length: 65 }, (_, i) => i + 1));
+  });
+});
+
+describe('a template the business admin changed', () => {
+  const edit = (fn) => { const t = structuredClone(DEFAULTS); fn(t); return t; };
+  it('can be saved as it comes from the sheet, and says what is wrong when it cannot', () => {
+    expect(problems(DEFAULTS)).toEqual([]);
+    expect(problems(edit((t) => { t.stages[0].limit = 4; }))).toEqual(['Progress limits total 99%. They must total 100%.']);
+    expect(problems(edit((t) => { t.stages[1].tasks[0].days.mall = null; }))).toEqual(['Stage 2’s first activity needs days for both site types.']);
+    expect(problems(edit((t) => { t.stages[4].tasks.at(-1).days.mall = null; }))).toEqual(['The last activity is the launch, so it needs its own days.']);
+    expect(problems(edit((t) => { t.stages[2].tasks[0].days.mall = 1.5; t.fields[0].label = ' '; }))).toHaveLength(2);
+    expect(problems(edit((t) => { t.stages = []; }))).toEqual(['Add at least one stage.']);
+    expect(problems(edit((t) => { t.stages[3].tasks = []; }))).toEqual(['Stage 4 needs at least one activity.']);
+  });
+  it('dates a site from its own stages, days and launch', () => {
+    const t = numbered(edit((x) => {
+      x.stages = [x.stages[0], x.stages[4]];
+      x.stages[0].tasks.push({ id: 'new', name: 'Site survey', boq: '', days: { non_mall: 2, mall: 2 } });
+      x.stages[1].tasks.at(-1).days.non_mall = 1;
+    }));
+    const plan = schedule(site('non_mall', t));
+    expect(plan.tasks.map((x) => x.id)).toEqual(['1.1', '1.2', '1.3', '2.1', '2.2', '2.3', '2.4', '2.5', '2.6']);
+    expect([plan.days, totalDays(t, 'non_mall'), plan.handover, plan.launch]).toEqual([12, 12, '2026-12-11', '2026-12-12']);
+    // The checklist's payment links follow their stage, and go when it goes.
+    const links = t.checklist.flatMap((g) => g.items).filter((i) => i.stage);
+    expect(links.map((i) => [i.id, i.stage])).toEqual([[22, 1]]);
   });
 });
 
@@ -37,7 +64,7 @@ describe('stage payment against the project budget', () => {
 });
 
 describe('baseline and moved dates', () => {
-  const plan = (work) => schedule('non_mall', START, work);
+  const plan = (work) => schedule(site('non_mall'), work);
   const find = (p, id) => p.tasks.find((t) => t.id === id);
   const dates = (t) => [t.start, t.end];
   it('gives all 29 activities real dates, blank durations sharing the timed row above', () => {
@@ -87,7 +114,7 @@ describe('baseline and moved dates', () => {
   });
   it('counts overdue work as late until it is reported, but not on its last day', () => {
     const work = { 1.1: { doneOn: '2026-12-01' } }; // 1.2 ends on 4 Dec, 2.1 on 7 Dec
-    const late = (today) => daysLate(forecast('non_mall', START, work, today));
+    const late = (today) => daysLate(forecast(site('non_mall'), work, today));
     expect(overdue(plan(work), '2026-12-04')).toHaveLength(0);
     expect([late('2026-12-04'), late('2026-12-07'), late('2026-12-20')]).toEqual([0, 3, 16]);
   });

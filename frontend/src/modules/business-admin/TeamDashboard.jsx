@@ -118,7 +118,8 @@ const QUIET_DASHBOARD = {
   getDashboardVersion: () => new Promise(() => {}),
 };
 
-export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, workspaceName }) {
+// `initialTab` and `vendorsTab` are for the dev-only preview.
+export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, workspaceName, initialTab = 'overview', vendorsTab: Vendors = VendorsTab }) {
   const dashboardDeps = fetchers === REAL_FETCHERS
     ? undefined
     : (fetchers.getDashboardSummary ? { getDashboardSummary: fetchers.getDashboardSummary, getDashboardVersion: fetchers.getDashboardVersion } : QUIET_DASHBOARD);
@@ -127,7 +128,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
     return p.workspace_name || p.tenant_name || p.company || '';
   })();
 
-  const [tab, setTab] = React.useState('overview');
+  const [tab, setTab] = React.useState(initialTab);
   // A backend without the dashboard endpoints: open the Approval Center instead.
   const showApprovals = React.useCallback(() => setTab('approvals'), []);
   // Which Sites sub-tab to show; lets the KPI tiles deep-link (e.g. the
@@ -509,7 +510,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
                 filter={sitesFilter} onFilterChange={setSitesFilter} />
             )}
             {tab === 'workspace' && <WorkspaceSwitcherPanel />}
-            {tab === 'vendors' && <VendorsTab onDecided={() => loadVendorWaiting(true)} />}
+            {tab === 'vendors' && <Vendors onDecided={() => loadVendorWaiting(true)} />}
             {tab === 'integrations' && <IntegrationsTab />}
           </div>
         </div>
