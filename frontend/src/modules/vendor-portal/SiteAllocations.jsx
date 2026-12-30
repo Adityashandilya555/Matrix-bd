@@ -96,7 +96,6 @@ export default function SiteAllocations({ isAdmin = false, siteId }) {
     .sort((a, b) => Number(empty(b)) - Number(empty(a))) })).filter((g) => g.sites.length || (!siteId && !onlyEmpty));
   return (
     <div className="vp-stack" style={{ gap: 16 }}>
-      <p className="vp-small vp-muted">These Blue Tokai people file the daily update and keep the initiation details current. They choose Vendor login on the sign-in page and use their usual email and password; all their sites are on one page there.</p>
       {msg && <div className={`vp-note ${msg.tone}`} role="status">{msg.text}</div>}
       {state.status === 'loading' && <p className="vp-muted">Loading…</p>}
       {state.status === 'error' && <><p className="vp-error">{state.message}</p><div><button type="button" className="vp-btn" onClick={load}>Try again</button></div></>}
