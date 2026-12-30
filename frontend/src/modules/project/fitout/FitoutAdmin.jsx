@@ -1,5 +1,5 @@
 // skipcq: JS-0833
-// The business admin's side of the fit-out: the template (stages and activities,
+// The business admin's side of the fit-out: every site with its status and cost, the template (stages and activities,
 // checklist, daily report), the vendor list and the notifications. LOCALHOST
 // SAMPLE, shown in the dev-only admin preview; the real build puts it in
 // Business admin, Vendors (fitout-v3-plan.md).
@@ -7,8 +7,9 @@ import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
-import { fmtDate } from '../../vendor-portal/format.js';
-import { plural, SITE_TYPE, sum } from './plan.js';
+import { fmtDate, lakh } from '../../vendor-portal/format.js';
+import FitoutSites from './FitoutSites.jsx';
+import { derive, plural, SITE_TYPE, sum } from './plan.js';
 import { useSample } from './sample.js';
 import { DEFAULTS, FIELD_TYPE, problems, totalDays } from './template.js';
 import '../../vendor-portal/vendor-portal.css';
@@ -149,11 +150,12 @@ function Vendors({ vendors, setVendors, sites }) {
     setName('');
   };
   const count = (v) => sites.filter((s) => Object.values(s.vendors).includes(v)).length;
+  const paid = (v) => sum(sites, (s) => sum(Object.entries(s.payments), ([id, p]) => (p.releasedOn && s.vendors[id] === v ? p.amount : 0)));
   return (
     <div className="vp-stack">
       <p>The project team picks from this list for each stage. Removing a vendor does not change the sites they are on.</p>
       <ul className="fo-table">{vendors.map((v) => (
-        <li key={v} className="fo-wait"><b>{v}</b><span className="vp-muted">{count(v) ? `On ${plural(count(v), 'site')}` : 'On no site'}</span>
+        <li key={v} className="fo-wait"><b>{v}</b><span className="vp-muted">{count(v) ? `On ${plural(count(v), 'site')}, paid ${lakh(paid(v))}` : 'On no site'}</span>
           <button type="button" className="vp-btn" aria-label={`Remove ${v}`} onClick={() => setVendors(vendors.filter((x) => x !== v))}>Remove</button></li>))}</ul>
       <form className="vp-row" onSubmit={add}><input className="vp-input fo-find" aria-label="New vendor" placeholder="Vendor name" required pattern=".*\S.*" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
         <button type="submit" className="vp-btn primary">Add vendor</button></form>
@@ -184,21 +186,24 @@ function Notices({ sites, update }) {
   );
 }
 
-const VIEWS = [['stages', 'Stages and activities', Stages], ['checklist', 'Checklist', Checklist], ['report', 'Daily report', Fields], ['vendors', 'Vendors', Vendors], ['notices', 'Notifications', Notices]];
+const TEMPLATE = [['stages', 'Stages and activities', Stages], ['checklist', 'Checklist', Checklist], ['report', 'Daily report', Fields]];
+const VIEWS = [['sites', 'Sites', FitoutSites], ['stages', 'Template'], ['vendors', 'Vendors', Vendors], ['notices', 'Notifications', Notices]];
 const body = ({ stages, checklist, fields }) => JSON.stringify({ stages, checklist, fields });
 
 export default function FitoutAdmin() {
   const sample = useSample('Business admin');
   const { sites, templates, saveTemplate, reset } = sample;
   const [params, setParams] = useSearchParams();
-  const view = VIEWS.find(([k]) => k === params.get('view')) || VIEWS[0];
-  const View = view[2];
+  const part = TEMPLATE.find(([k]) => k === params.get('view'));
+  const view = part ? VIEWS[1] : VIEWS.find(([k]) => k === params.get('view')) || VIEWS[0];
+  const View = (part || view)[2];
+  const show = (k) => setParams({ tab: 'vendors', view: k });
   const current = templates.at(-1);
   const [draft, setDraft] = React.useState(current);
   const [saved, setSaved] = React.useState(false);
   React.useEffect(() => setDraft(current), [current]);
   const edit = (patch) => { setSaved(false); setDraft((d) => ({ ...d, ...patch })); };
-  const isTemplate = VIEWS.indexOf(view) < 3;
+  const isTemplate = Boolean(part);
   const changed = body(draft) !== body(current);
   const wrong = changed ? problems(draft) : [];
   const withPo = sites.filter((s) => s.po);
@@ -206,19 +211,20 @@ export default function FitoutAdmin() {
   const unread = sum(sites, (s) => s.notices.filter((n) => !n.closedOn).length);
   return (
     <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page">
-      <p className="fo-sample vp-small"><span>Sample data, kept in this browser only.</span><button type="button" className="fo-link" onClick={() => { reset(); setSaved(false); }}>Start over</button>
-        <Link className="fo-link" to={ROUTES.PROJECT_VENDOR_FITOUT}>Open the project team&#39;s side</Link></p>
-      <h1 className="vp-h1">Vendor fit-out</h1>
+      <div className="vp-row vp-between fo-top"><h1 className="vp-h1">Vendor fit-out</h1>
+        <p className="fo-sample vp-small"><span>Sample data, kept in this browser only.</span><button type="button" className="fo-link" onClick={() => { reset(); setSaved(false); }}>Start over</button>
+          <Link className="fo-link" to={ROUTES.PROJECT_VENDOR_FITOUT}>Open the project team&#39;s side</Link></p></div>
       <div className="vp-tabs" role="tablist" aria-label="Vendor fit-out settings">{VIEWS.map(([k, l]) => (
-        <button key={k} type="button" role="tab" id={`fo-tab-${k}`} aria-controls="fo-panel" aria-selected={k === view[0]} onClick={() => setParams({ tab: 'vendors', view: k })}>
+        <button key={k} type="button" role="tab" id={`fo-tab-${k}`} aria-controls="fo-panel" aria-selected={k === view[0]} onClick={() => show(k)}>
           {l}{k === 'notices' && unread > 0 && <span className="vp-muted vp-num"> {unread}</span>}</button>))}</div>
-      {isTemplate && (
+      {isTemplate && (<>
+        <div className="vp-chips" role="group" aria-label="Part of the template">{TEMPLATE.map(([k, l]) => <button key={k} type="button" className="vp-chip" aria-pressed={k === part[0]} onClick={() => show(k)}>{l}</button>)}</div>
         <div className="vp-row vp-between fo-top"><div>
           <p><b>Template version {current.version}</b>, {current.savedOn ? `saved ${fmtDate(current.savedOn, true)}` : 'from the Projects Tracker sheet'}. {using ? `${plural(using, 'site')} with a PO ${using === 1 ? 'uses' : 'use'} it.` : 'No PO uses it yet.'}
             {withPo.length > using && ` ${withPo.length - using} keep an earlier version.`}</p>
           <p className="vp-small vp-muted">A site keeps the version its PO was issued with. What you save here applies to new POs.</p></div>
-          {body(draft) !== body(DEFAULTS) && <button type="button" className="vp-btn" onClick={() => edit(DEFAULTS)}>Go back to the defaults</button>}</div>)}
-      <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${view[0]}`}><View draft={draft} set={edit} {...sample} /></div>
+          {body(draft) !== body(DEFAULTS) && <button type="button" className="vp-btn" onClick={() => edit(DEFAULTS)}>Go back to the defaults</button>}</div></>)}
+      <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${view[0]}`}><View draft={draft} set={edit} {...sample} derived={sites.map((s) => derive(s, 'Business admin', templates))} onNotices={() => show('notices')} /></div>
       <div role="status" className={isTemplate && changed ? 'fo-save' : undefined}>
         {isTemplate && changed && (<>
           <div>{wrong.length ? <ul className="vp-late">{wrong.slice(0, 3).map((w) => <li key={w}>{w}</li>)}{wrong.length > 3 && <li>And {wrong.length - 3} more.</li>}</ul>

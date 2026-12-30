@@ -31,17 +31,18 @@ function ChangeStart({ s, onClose, onSave }) {
 
 function Milestones({ s, onChangeStart }) {
   const left = (d) => daysBetween(s.today, d);
-  const note = (k) => (s.plan[k] === s.plan.base[k] ? away(left(s.plan[k])) : `Baseline ${fmtDate(s.plan.base[k])}, ${plural(Math.abs(daysBetween(s.plan.base[k], s.plan[k])), 'day')} ${s.plan[k] > s.plan.base[k] ? 'later' : 'earlier'}`);
+  const at = s.expected;
+  const note = (k) => (at[k] === at.base[k] ? away(left(at[k])) : `Baseline ${fmtDate(at.base[k])}, ${plural(Math.abs(daysBetween(at.base[k], at[k])), 'day')} ${at[k] > at.base[k] ? 'later' : 'earlier'}`);
   const items = [
     ['GFC approved', s.gfcOn, away(left(s.gfcOn))],
-    ['PO issued', s.po.issuedOn, s.po.status === 'pending' ? 'Waiting for approval' : `By ${s.po.issuedBy}`],
+    [s.po.status === 'pending' ? 'PO sent' : 'PO issued', s.po.issuedOn, s.po.status === 'pending' ? 'Waiting for approval' : `Approved by ${s.po.approvedBy}`],
     ['Initiation', s.startDate, s.day >= 1 ? `Day ${Math.min(s.day, s.plan.days)} of ${s.plan.days}` : away(left(s.startDate))],
-    ['Handover', s.plan.handover, note('handover')],
-    ['Launch', s.plan.launch, note('launch')],
+    ['Handover', at.handover, note('handover')],
+    ['Launch', at.launch, note('launch')],
   ];
   return (
     <ol className="fo-miles">{items.map(([label, date, note]) => {
-      const done = left(date) <= 0 && !(label === 'PO issued' && s.po.status === 'pending');
+      const done = left(date) <= 0;
       return (
         <li key={label} className={done ? 'done' : undefined}>
           <span className="fo-dot" aria-hidden="true">{done && <Icon name="check" size={11} stroke={3} />}</span>
@@ -89,6 +90,25 @@ function Standing({ s }) {
   );
 }
 
+// What the supervisor is asked to approve: the budget, who does which stage, when, and up to how much.
+function PoSummary({ s }) {
+  const { end } = s.plan.stages.at(-1);
+  return (
+    <section className="vp-card" aria-label="What this PO covers">
+      <dl className="fo-facts">
+        <div><dt>Project budget</dt><dd>{inr(s.budget)}</dd></div>
+        <div><dt>{s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'}</dt><dd>{s.vendorNames.join(', ')}</dd></div>
+        <div><dt>Time for the work</dt><dd>{plural(s.plan.days, 'day')}, {SITE_TYPE[s.siteType].toLowerCase()}</dd></div>
+      </dl>
+      <ol className="fo-flow">{s.plan.stages.map((st) => (
+        <li key={st.id} className="fo-step"><b>{st.id}. {st.name}</b><span className="fo-step-status">{fmtDate(st.start)} to {fmtDate(st.end)}</span>
+          <span className="fo-step-cost vp-num">Pays up to <b>{lakh((s.budget * st.limit) / 100)}</b></span>
+          {s.vendorNames.length > 1 && <span className="vp-muted">{s.vendors[st.id]}</span>}</li>))}</ol>
+      <p className="vp-small vp-muted">Daily reports and payments open once the PO is approved. Each stage can be paid up to its share of the progress.{end > s.plan.launch && ` The launch takes ${plural(daysBetween(s.plan.launch, end) + 1, 'day')}, so the last stage ends on ${fmtDate(end)}.`}</p>
+    </section>
+  );
+}
+
 function Inform({ s, stage, vendor, amount, pay, onClose, onSend }) {
   const [note, setNote] = React.useState('');
   return (
@@ -105,6 +125,20 @@ function Inform({ s, stage, vendor, amount, pay, onClose, onSend }) {
         <label className="vp-field" htmlFor="fo-why">Reason (optional)
           <textarea id="fo-why" className="vp-input" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div><button type="submit" className="vp-btn primary">Inform business admin</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+function SendBack({ s, onClose, onSend }) {
+  const [reason, setReason] = React.useState('');
+  return (
+    <Dialog title="Send the PO back" onClose={onClose}>
+      <form className="vp-stack" onSubmit={(e) => { e.preventDefault(); onSend(reason.trim()); }}>
+        <p>{s.name} goes back to the sites ready for a PO, with your reason beside it.</p>
+        <label className="vp-field" htmlFor="fo-back">Reason
+          <textarea id="fo-back" className="vp-input" required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
+        <div><button type="submit" className="vp-btn primary" disabled={!reason.trim()}>Send back</button></div>
       </form>
     </Dialog>
   );
@@ -165,7 +199,7 @@ function PaymentForm({ s, stage, locked, update }) {
   </>);
 }
 
-function stageState(s, stage) {
+export function stageState(s, stage) {
   if (stage.done) return ['fo-ok', 'Complete'];
   const finished = `${stage.tasks.filter((t) => t.doneOn).length} of ${stage.tasks.length} activities finished`;
   const wait = daysBetween(s.today, stage.start);
@@ -192,7 +226,7 @@ function Stage({ s, stage, vendors, open, onToggle, locked, update, onReport }) 
         <div className="fo-cell"><span className="fo-cell-label">Payment</span>{pay
           ? <><span className="vp-num"><b>{inr(paid.amount)}</b> <span className="vp-muted">{pct(pay.pct)}</span></span>
             <span className={`vp-small ${pay.over ? 'vp-late' : 'vp-muted'}`}>{pay.over ? `Over the ${stage.limit}% limit` : `Within the ${stage.limit}% limit`}</span></>
-          : <><span className="vp-muted">Not released</span><span className="vp-small vp-muted">Limit {lakh((s.budget * stage.limit) / 100)}</span></>}</div>
+          : <><span className="vp-muted">Not paid</span><span className="vp-small vp-muted">Limit {lakh((s.budget * stage.limit) / 100)}</span></>}</div>
         <span className="fo-chev" aria-hidden="true"><Icon name="chevronDown" size={16} stroke={2} /></span>
       </div>
       {open && (
@@ -266,11 +300,12 @@ const TABS = [['report', 'Daily report'], ['stages', 'Stages and payments'], ['c
 
 export default function FitoutSite({ s, vendors, canEdit, tab, onTab, onBack, update }) {
   const current = (s.plan.stages.find((st) => !st.done) || s.plan.stages.at(-1)).id;
-  const [open, setOpen] = React.useState([current]);
+  const pending = s.po.status === 'pending';
+  const [open, setOpen] = React.useState(pending ? [] : [current]);
   const [moving, setMoving] = React.useState(false);
+  const [returning, setReturning] = React.useState(false);
   const heading = React.useRef(null);
   React.useEffect(() => { heading.current?.focus({ preventScroll: true }); heading.current?.scrollIntoView?.({ block: 'center' }); }, []);
-  const pending = s.po.status === 'pending';
   const toStage = (id) => {
     setOpen([id]); onTab('stages');
     requestAnimationFrame(() => document.getElementById(`fo-stage-${id}`)?.scrollIntoView({ block: 'center' }));
@@ -286,13 +321,14 @@ export default function FitoutSite({ s, vendors, canEdit, tab, onTab, onBack, up
         <p className="vp-muted fo-flush">{[s.caCode, s.city, SITE_TYPE[s.siteType], s.brand, `Template version ${s.template.version}`].join(' · ')} · {s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'} <b>{s.vendorNames.join(', ')}</b></p>
       </div>
       {pending && (
-        <div className="vp-note warn vp-row vp-between"><span><b>Waiting for the business admin&#39;s approval.</b> Progress and payments open once the PO is approved.</span>
-          <button type="button" className="vp-btn sm" onClick={() => update((x) => ({ po: { ...x.po, status: 'active' } }), 'PO approved by the business admin')}>Sample: approve as business admin</button></div>)}
+        <div className="vp-note warn vp-row vp-between"><span><b>This PO is waiting for {canEdit ? 'your approval' : 'the project supervisor'}:</b> {lakh(s.budget)} for {s.vendorNames.join(' and ')}. {s.po.issuedBy} sent it on {fmtDate(s.po.issuedOn, true)}.</span>
+          {canEdit && <span className="vp-row"><button type="button" className="vp-btn" onClick={() => setReturning(true)}>Send back</button>
+            <button type="button" className="vp-btn primary" onClick={() => { setOpen([current]); update((x) => ({ po: { ...x.po, status: 'active', approvedOn: s.today, approvedBy: s.me } }), 'PO approved'); }}>Approve PO</button></span>}</div>)}
       {s.overdue.length > 0 && tab !== 'report' && (
         <div className="vp-note bad vp-row vp-between"><span><b>{plural(s.overdue.length, 'activity is', 'activities are')} past the end date.</b> Report the work finished, or add the days it needs.</span>
           <button type="button" className="vp-btn sm" onClick={() => onTab('report')}>Open the daily report</button></div>)}
       <Milestones s={s} onChangeStart={canEdit && !started ? () => setMoving(true) : undefined} />
-      <Standing s={s} />
+      {pending ? <PoSummary s={s} /> : <Standing s={s} />}
       <div className="vp-tabs" role="tablist" aria-label="Site details">{TABS.map(([k, l]) => (
         <button key={k} type="button" role="tab" id={`fo-tab-${k}`} aria-controls="fo-panel" aria-selected={tab === k} onClick={() => onTab(k)}>
           {l}{k === 'checklist' && <span className="vp-muted vp-num"> {Object.keys(s.checks).length} of {s.template.checklist.flatMap((g) => g.items).length}</span>}</button>))}</div>
@@ -311,6 +347,7 @@ export default function FitoutSite({ s, vendors, canEdit, tab, onTab, onBack, up
           ? <ul className="fo-log">{s.log.map((l, i) => <li key={`${l.on}-${s.log.length - i}`}><span className="vp-num vp-muted">{fmtDate(l.on, true)}</span><span>{l.text}<span className="vp-small vp-muted">{l.by}</span></span></li>)}</ul>
           : <p className="vp-muted">Nothing recorded yet.</p>)}
       </div>
+      {returning && <SendBack s={s} onClose={() => setReturning(false)} onSend={(reason) => { onBack(); update(() => ({ po: null, sentBack: { by: s.me, on: s.today, reason } }), `PO sent back: ${reason}`); }} />}
       {moving && <ChangeStart s={s} onClose={() => setMoving(false)} onSave={(date) => { update(() => ({ startDate: date }), `Initiation date moved from ${fmtDate(s.startDate, true)} to ${fmtDate(date, true)}`); setMoving(false); }} />}
     </div>
   );

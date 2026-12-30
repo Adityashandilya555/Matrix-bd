@@ -13,60 +13,10 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
-import { addDays, daysBetween, daysLate, forecast, lateText, localToday, overdue, payment, plannedPct, plural, reported, schedule, SITE_TYPE, sum, vendorsOf, workOf } from './plan.js';
+import { derive, matches, payment, plural, schedule, SITE_TYPE, sum, vendorsOf } from './plan.js';
 import { useSample } from './sample.js';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
-
-// Late or not is decided by the baseline launch date alone.
-function statusOf(site, plan, actual, late, today) {
-  if (site.po.status === 'pending') return ['warn', 'Waiting for approval'];
-  if (actual >= 100) return [late > 0 ? 'warn' : 'ok', `Complete, ${lateText(late)}`];
-  const wait = daysBetween(today, plan.start);
-  if (wait > 0) return ['muted', `Starts in ${plural(wait, 'day')}`];
-  const text = lateText(late);
-  return [late > 3 ? 'bad' : late > 0 ? 'warn' : 'ok', text[0].toUpperCase() + text.slice(1)];
-}
-
-// Working days without a report, newest first, up to yesterday or the last finish.
-function missingDays(site, plan, today) {
-  const end = plan.tasks.every((t) => t.doneOn) ? plan.tasks.map((t) => t.doneOn).sort().at(-1) : addDays(today, -1);
-  const out = [];
-  for (let on = end; on >= site.startDate; on = addDays(on, -1)) if (!site.reports.some((r) => r.on === on)) out.push(on);
-  return out;
-}
-
-// Everything the screens show about a site, worked out from what was entered.
-// A site follows the template version its PO was issued with; before that, the latest.
-function derive(saved, me, templates) {
-  const site = { ...saved, template: templates[(saved.po?.template || templates.length) - 1] };
-  const today = localToday();
-  const work = workOf(site.reports);
-  const plan = site.startDate ? schedule(site, work) : null;
-  // People report the progress; only a stage with every activity finished is full.
-  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(reported(site.reports, s.id), s.limit - 1)])) : {};
-  const actual = sum(Object.values(progress), (x) => x);
-  const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
-    .map((s) => ({ stage: s, ...site.payments[s.id], ...payment(site.payments[s.id].amount, site.budget, s.limit) })) : [];
-  const day = plan ? daysBetween(plan.start, today) + 1 : 0;
-  const begun = site.po?.status === 'active' && day >= 1;
-  const running = begun && actual < 100;
-  const expected = begun ? forecast(site, work, today) : plan;
-  const late = begun ? daysLate(expected) : 0;
-  return {
-    ...site, me, today, plan, progress, actual, day, released, running, late,
-    lost: expected?.lost || 0, saved: expected?.saved || 0, vendorNames: vendorsOf(site.vendors),
-    overdue: running ? overdue(plan, today) : [],
-    missing: begun ? missingDays(site, plan, today) : [],
-    paid: sum(released, (p) => p.amount),
-    overBy: sum(released, (p) => p.overBy),
-    planned: plan ? plannedPct(plan, day) : 0,
-    status: plan && site.po ? statusOf(site, plan, actual, late, today) : null,
-    canIssue: !site.po && Boolean(site.gfcOn) && site.startStatus === 'approved',
-  };
-}
-
-const matches = (s, q) => [s.caCode, s.name, s.city, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
 
 function Cell({ label, children }) {
   return <div className="fo-cell"><span className="fo-cell-label">{label}</span>{children}</div>;
@@ -84,6 +34,8 @@ function Row({ s, onOpen, children }) {
         <b>{onOpen ? <button type="button" className="vp-srow-open" onClick={onOpen}>{s.name}</button> : s.name}</b>
         <span className="vp-small vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span>
         {s.po && <span className="vp-small">{s.vendorNames.join(', ')}</span>}
+        {s.po?.status === 'pending' && <span className="vp-small vp-muted">Sent by {s.po.issuedBy}</span>}
+        {!s.po && s.sentBack && <span className="vp-small vp-late">Sent back by {s.sentBack.by}: {s.sentBack.reason}</span>}
       </div>
       {children}
       <span className="fo-chev" aria-hidden="true">{onOpen && <Icon name="chevron" size={16} stroke={2} />}</span>
@@ -95,7 +47,7 @@ const Dates = ({ s }) => (<>
   <DateCell label="GFC approved" date={s.gfcOn} />
   <DateCell label="Initiation" date={s.startDate} />
   {['handover', 'launch'].map((k) => (
-    <DateCell key={k} label={k === 'handover' ? 'Handover' : 'Launch'} date={s.plan?.[k]} note={s.plan && s.plan[k] !== s.plan.base[k] && `Baseline ${fmtDate(s.plan.base[k])}`} />))}
+    <DateCell key={k} label={k === 'handover' ? 'Handover' : 'Launch'} date={s.expected?.[k]} note={s.expected && s.expected[k] !== s.expected.base[k] && `Baseline ${fmtDate(s.expected.base[k])}`} />))}
 </>);
 
 function Group({ title, hint, rows, columns, children }) {
@@ -134,7 +86,8 @@ function RunningCells({ s }) {
   </>);
 }
 
-function IssuePo({ s, vendors, onClose, onIssue }) {
+// The project supervisor's own PO is approved as it is issued. Anyone else's waits for them.
+function IssuePo({ s, vendors, approves, onClose, onIssue }) {
   const [f, setF] = React.useState({ vendors: {}, siteType: s.siteType, brand: s.brand });
   const planFor = (siteType) => schedule({ ...s, siteType });
   const plan = planFor(f.siteType);
@@ -172,8 +125,8 @@ function IssuePo({ s, vendors, onClose, onIssue }) {
           </table></div>
           <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with {plural(plan.tasks.at(-1).base.days, 'day')} planned for the launch.</p>
         </div>
-        <p className="vp-small vp-muted">The business admin keeps the vendors and the template, and approves the PO. This site keeps template version {s.template.version}, even if the template changes later.</p>
-        <div><button type="submit" className="vp-btn primary">Issue PO</button></div>
+        <p className="vp-small vp-muted">{approves ? 'Issuing the PO approves it.' : 'The project supervisor approves the PO. Daily reports and payments open after that.'} This site keeps template version {s.template.version}, even if the template changes later.</p>
+        <div><button type="submit" className="vp-btn primary">{approves ? 'Issue PO' : 'Send for approval'}</button></div>
       </form>
     </Dialog>
   );
@@ -199,14 +152,16 @@ export default function FitoutTab() {
   const shown = all.filter((s) => (type === 'all' || s.siteType === type) && matches(s, q.trim().toLowerCase()));
   const ready = shown.filter((s) => s.canIssue);
   // The latest site comes first.
-  const running = shown.filter((s) => s.po).sort((a, b) => b.late - a.late);
+  const pending = shown.filter((s) => s.po?.status === 'pending');
+  const running = shown.filter((s) => s.po?.status === 'active').sort((a, b) => b.late - a.late);
   const waiting = shown.filter((s) => !s.po && !s.canIssue);
 
   const issue = (s, f) => {
     const to = vendorsOf(f.vendors).join(' and ');
-    update(s.id, () => ({ siteType: f.siteType, brand: f.brand, vendors: f.vendors, po: { issuedOn: s.today, issuedBy: me, status: 'pending', template: s.template.version } }),
-      `PO issued to ${to}, waiting for the business admin`);
-    setIssuing(null); setMsg(`PO for ${s.name} issued to ${to}. It is with the business admin for approval.`);
+    update(s.id, () => ({ siteType: f.siteType, brand: f.brand, vendors: f.vendors, sentBack: null,
+      po: { issuedOn: s.today, issuedBy: me, template: s.template.version, ...(canEdit ? { status: 'active', approvedOn: s.today, approvedBy: me } : { status: 'pending' }) } }),
+    canEdit ? `PO issued to ${to} and approved` : `PO for ${to} sent for approval`);
+    setIssuing(null); setMsg(canEdit ? `PO for ${s.name} issued to ${to}.` : `PO for ${s.name} sent to the project supervisor for approval.`);
   };
   const accept = (s) => {
     update(s.id, () => ({ startStatus: 'approved' }), `Initiation date ${fmtDate(s.startDate, true)} accepted`);
@@ -216,7 +171,7 @@ export default function FitoutTab() {
   return (
     <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page">
       <p className="fo-sample vp-small"><span>Sample data, kept in this browser only.</span><button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button>
-        <Link className="fo-link" to={`/business-admin-preview?tab=vendors&view=${unread ? 'notices' : 'stages'}`}>Open the business admin&#39;s side{unread > 0 && `, ${unread} to read`}</Link></p>
+        <Link className="fo-link" to={`/business-admin-preview?tab=vendors`}>Open the business admin&#39;s side{unread > 0 && `, ${unread} to read`}</Link></p>
       {open ? (
         <FitoutSite key={open.id} s={open} vendors={vendors} canEdit={canEdit} tab={params.get('tab') || (open.running ? 'report' : 'stages')} onTab={(t) => go(open.id, t)} onBack={() => go(null)}
           update={(patch, text) => update(open.id, patch, text)} />
@@ -230,10 +185,15 @@ export default function FitoutTab() {
           </div>
         </header>
         <div role="status">{msg && <div className="vp-note ok">{msg}</div>}</div>
+        <Group title="PO waiting for approval" hint={canEdit ? 'Check the vendors and approve, or send it back.' : 'With the project supervisor.'} rows={pending} columns={['Project budget', '']}>
+          {(s) => (
+            <Row key={s.id} s={s}><Dates s={s} /><Cell label="Project budget"><span className="vp-num">{lakh(s.budget)}</span></Cell>
+              <div className="fo-cell fo-act"><button type="button" className={`vp-btn${canEdit ? ' primary' : ''}`} aria-label={`${canEdit ? 'Review' : 'Open'} the PO for ${s.name}`} onClick={() => go(s.id)}>{canEdit ? 'Review PO' : 'Open PO'}</button></div></Row>)}
+        </Group>
         <Group title="Ready for a PO" hint="GFC is approved and the initiation date is accepted." rows={ready} columns={['Project budget', '']}>
           {(s) => (
-            <Row key={s.id} s={s}><Dates s={s} /><Cell label="Project budget"><span className="vp-num">{inr(s.budget)}</span></Cell>
-              <div className="fo-cell fo-act">{canEdit && <button type="button" className="vp-btn primary" aria-label={`Issue PO for ${s.name}`} onClick={() => setIssuing(s)}>Issue PO</button>}</div></Row>)}
+            <Row key={s.id} s={s}><Dates s={s} /><Cell label="Project budget"><span className="vp-num">{lakh(s.budget)}</span></Cell>
+              <div className="fo-cell fo-act"><button type="button" className="vp-btn primary" aria-label={`Issue PO for ${s.name}`} onClick={() => setIssuing(s)}>Issue PO</button></div></Row>)}
         </Group>
         <Group title="With a vendor" rows={running} columns={['Progress', 'Paid to vendor']}>
           {(s) => <Row key={s.id} s={s} onOpen={() => go(s.id)}><Dates s={s} /><RunningCells s={s} /></Row>}
@@ -250,7 +210,7 @@ export default function FitoutTab() {
               </li>))}</ul></details>)}
         {!shown.length && <div className="vp-card"><p className="fo-flush">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setType('all'); }}>Clear the search</button></p></div>}
       </>)}
-      {issuing && <IssuePo s={issuing} vendors={vendors} onClose={() => setIssuing(null)} onIssue={(f) => issue(issuing, f)} />}
+      {issuing && <IssuePo s={issuing} vendors={vendors} approves={canEdit} onClose={() => setIssuing(null)} onIssue={(f) => issue(issuing, f)} />}
     </div></div>
   );
 }

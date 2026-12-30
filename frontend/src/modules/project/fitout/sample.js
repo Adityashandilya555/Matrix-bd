@@ -6,9 +6,10 @@ import { inr } from '../../vendor-portal/format.js';
 import { addDays, localToday, payment, schedule, vendorsOf, workOf } from './plan.js';
 import { DEFAULTS, numbered } from './template.js';
 
-const KEY = 'zm:fitout-sample:v4';
+const KEY = 'zm:fitout-sample:v5';
 const VENDORS = ['Sample Interiors', 'Northline Fitouts', 'Kaveri Contracts'];
-const BY = 'Neha Rao';
+const BY = 'Neha Rao'; // project supervisor
+const RAISED_BY = 'Kabir Sethi'; // project executive
 
 const ticks = (upTo, on) => Object.fromEntries(Array.from({ length: upTo }, (_, i) => [i + 1, { by: BY, on }]));
 const assign = (vendor, others = {}) => ({ ...Object.fromEntries(DEFAULTS.stages.map((s) => [s.id, vendor])), ...others });
@@ -72,7 +73,9 @@ function seed() {
   // { note, closed }] }; the third part is there when the payment was over its limit.
   const site = ({ po, status = 'active', pay = {}, ...s }) => {
     const [payments, notices, log] = [{}, [], []];
-    if (po) log.unshift({ on: d(-po), by: BY, text: `PO issued to ${vendorsOf(s.vendors).join(' and ')}${status === 'pending' ? ', waiting for the business admin' : ''}` });
+    const approved = po && status === 'active' && { approvedOn: d(-po), approvedBy: BY };
+    if (po) log.unshift({ on: d(-po), by: RAISED_BY, text: `PO for ${vendorsOf(s.vendors).join(' and ')} sent for approval` });
+    if (approved) log.unshift({ on: d(-po), by: BY, text: 'PO approved' });
     Object.entries(pay).forEach(([id, [amount, ago, told]]) => {
       payments[id] = { amount, releasedOn: d(-ago), by: BY };
       if (told) {
@@ -85,7 +88,7 @@ function seed() {
       log.unshift({ on: d(-ago), by: BY, text: `Stage ${id} payment of ${inr(amount)} released` });
     });
     return { brand: 'BTC', startStatus: 'approved', vendors: {}, checks: {}, reports: [], ...s, payments, notices, log,
-      po: po ? { issuedOn: d(-po), issuedBy: BY, status, template: 1 } : null };
+      po: po ? { issuedOn: d(-po), issuedBy: RAISED_BY, status, template: 1, ...(approved || {}) } : null };
   };
   const sites = [
     // Before a PO

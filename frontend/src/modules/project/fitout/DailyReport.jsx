@@ -6,7 +6,7 @@
 // missed can be filled in later, as things stood on that day.
 import React from 'react';
 import { fmtDate } from '../../vendor-portal/format.js';
-import { addDays, daysBetween, daysLate, lateText, plannedOf, plural, reported, schedule, vendorsOf, workOf } from './plan.js';
+import { addDays, answersOf, daysBetween, daysLate, lateText, plannedOf, plural, reported, schedule, vendorsOf, workOf } from './plan.js';
 
 const span = (a, b) => (a === b ? fmtDate(a) : `${fmtDate(a)} to ${fmtDate(b)}`);
 
@@ -162,16 +162,13 @@ function ReportForm({ s, on, saved, onSave }) {
 
 function ReportEntry({ s, r }) {
   const name = (id) => s.plan.tasks.find((t) => t.id === id)?.name;
-  const given = s.template.fields.map((f) => ({ ...f, value: r.answers[f.id] }));
-  const say = (f) => (f.type === 'tick' ? `${f.value ? '' : 'Not ticked: '}${f.label}` : `${f.label}: ${f.value}`);
-  const bad = given.filter((f) => f.warn && (f.type === 'tick' ? !f.value : f.value));
-  const rest = given.filter((f) => !bad.includes(f) && f.value);
+  const { bad, rest } = answersOf(s.template.fields, r);
   return (<>
     <ul>{r.tasks.map((t) => (
       <li key={t.id}><span className="vp-num vp-muted">{t.id}</span> {name(t.id)}{t.done ? <b className="fo-ok"> Finished</b> : t.extra ? <b className="vp-late"> {plural(t.extra, 'day')} added</b> : ''}
         {t.comment && <span className="vp-small vp-muted">{t.comment}</span>}</li>))}</ul>
-    {bad.map((f) => <span key={f.id} className="vp-small vp-late">{say(f)}</span>)}
-    <span className="vp-small vp-muted">{[...rest.map(say), r.by, r.filledOn > r.on && `Filled in on ${fmtDate(r.filledOn)}`].filter(Boolean).join(' · ')}</span>
+    {bad.map((x) => <span key={x} className="vp-small vp-late">{x}</span>)}
+    <span className="vp-small vp-muted">{[...rest, r.by, r.filledOn > r.on && `Filled in on ${fmtDate(r.filledOn)}`].filter(Boolean).join(' · ')}</span>
   </>);
 }
 

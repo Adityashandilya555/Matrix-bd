@@ -7,7 +7,10 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 
-vi.mock('../../../../state/SessionContext.jsx', () => ({ useSession: () => ({ role: 'supervisor', user: { name: 'Riya Sharma' } }) }));
+const RIYA = { role: 'supervisor', user: { name: 'Riya Sharma' } };
+const KABIR = { role: 'exec', user: { name: 'Kabir Sethi' } };
+let session;
+vi.mock('../../../../state/SessionContext.jsx', () => ({ useSession: () => session }));
 const { default: FitoutTab } = await import('../FitoutTab.jsx');
 const { default: FitoutAdmin } = await import('../FitoutAdmin.jsx');
 
@@ -19,7 +22,7 @@ const renderAdmin = (view) => render(<MemoryRouter initialEntries={[`/business-a
 // Newer Node versions leave jsdom without storage; the two sides share edits through it.
 const store = new Map();
 Object.defineProperty(window, 'localStorage', { configurable: true, value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v), removeItem: (k) => store.delete(k) } });
-beforeEach(() => store.clear());
+beforeEach(() => { store.clear(); session = RIYA; });
 
 describe('fit-out tab', () => {
   it('informs the business admin of an over-limit payment without releasing it, then releases it', async () => {
@@ -39,20 +42,66 @@ describe('fit-out tab', () => {
     expect(screen.getByText('Over the 40% limit')).toBeInTheDocument();
   });
 
-  it('issues a PO, which opens progress and payments only once it is approved', async () => {
-    const user = userEvent.setup();
-    renderAt();
+  const issuePo = async (user) => {
     await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
     await user.selectOptions(screen.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
     await user.selectOptions(screen.getByLabelText(/Vendor for stage 4/), 'Northline Fitouts');
-    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Issue PO' }));
-    await user.click(screen.getByRole('button', { name: 'Baner Road' }));
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^(Issue PO|Send for approval)$/ }));
+  };
+
+  it('sends an executive’s PO to the project supervisor, who can send it back or approve it', async () => {
+    const user = userEvent.setup();
+    session = KABIR;
+    let page = renderAt();
+    await issuePo(user);
+    expect(screen.getByText(/sent to the project supervisor for approval/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Open the PO for Baner Road' }));
+    expect(screen.queryByRole('button', { name: 'Approve PO' })).toBeNull();
+    page.unmount();
+
+    session = RIYA;
+    page = renderAt();
+    await user.click(screen.getByRole('button', { name: 'Review the PO for Baner Road' }));
+    await user.click(screen.getByRole('button', { name: /^1\. Site mobilisation/ }));
     expect(screen.getByLabelText(/Payment for Site mobilisation/)).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: /approve as business admin/ }));
-    expect(screen.getByLabelText(/Payment for Site mobilisation/)).toBeEnabled();
-    expect(screen.getByRole('group', { name: 'Payment to Kaveri Contracts' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send back' }));
+    await user.type(screen.getByLabelText('Reason'), 'Use one vendor');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send back' }));
+    expect(screen.getByText('Sent back by Riya Sharma: Use one vendor')).toBeInTheDocument();
+    page.unmount();
+
+    session = KABIR;
+    page = renderAt();
+    await issuePo(user);
+    page.unmount();
+    session = RIYA;
+    renderAt('?site=s1');
+    await user.click(screen.getByRole('button', { name: 'Approve PO' }));
+    expect(screen.getByText('Approved by Riya Sharma')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Payment to Kaveri Contracts' })).toBeEnabled();
     await user.click(screen.getByRole('button', { name: /^4\. Equipment/ }));
     expect(screen.getByRole('group', { name: 'Payment to Northline Fitouts' })).toBeInTheDocument();
+  });
+
+  it('shows the business admin every site with its status and cost', async () => {
+    const user = userEvent.setup();
+    renderAdmin('sites');
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(12);
+    const card = (name) => within(screen.getByRole('heading', { level: 3, name: new RegExp(name) }).closest('li'));
+    const jubilee = card('Jubilee Hills'); // budget ₹31 L, ₹9.3 L paid for stage 1, whose limit is 5%
+    ['1 day late', '₹31 L', '₹21.7 L', '1 day past its end date', 'Waiting for stage 1'].forEach((t) => expect(jubilee.getByText(t)).toBeInTheDocument());
+    expect(jubilee.getByText('₹7.8 L over stage limit')).toBeInTheDocument();
+    expect(jubilee.getAllByRole('listitem')[0]).toHaveTextContent(/₹9.3 L paid, limit ₹1.\d L/);
+    expect(card('Park Street').getByText('PO waiting for approval')).toBeInTheDocument();
+    expect(card('Anna Nagar').getByText('In review with Design')).toBeInTheDocument();
+    // 7 approved POs: ₹1,42,000 + 9,30,000 + 14,24,000 + 19,55,000 + 36,05,000 + 27,80,000
+    const cost = within(screen.getByRole('region', { name: 'Cost of all sites' }));
+    expect(cost.getByText('₹1.08 Cr')).toBeInTheDocument();
+    expect(cost.getByText('42% of ₹2.56 Cr on 7 approved POs')).toBeInTheDocument();
+    expect(cost.getByText(/PO waiting for the project supervisor/)).toHaveTextContent('Park Street ₹29.2 L');
+    expect(cost.getByText('only 3% done')).toBeInTheDocument(); // Jubilee Hills, 30% paid
+    await user.click(screen.getByRole('button', { name: /^Late/ }));
+    expect(screen.getAllByRole('heading', { level: 3 })).toHaveLength(3);
   });
 
   it('asks for extra days when due work is not finished, moves every later date and tells the business admin', async () => {
@@ -130,7 +179,7 @@ describe('fit-out tab', () => {
     set(limit(1), '35');
     await user.click(screen.getByRole('button', { name: 'Add activity to stage 1' }));
     set(screen.getByLabelText('Activity 1.3'), 'Site survey');
-    await user.click(screen.getByRole('tab', { name: 'Daily report' }));
+    await user.click(screen.getByRole('button', { name: 'Daily report' }));
     await user.click(screen.getByRole('button', { name: 'Add question' }));
     set(screen.getByLabelText('Question 7'), 'Weather');
     await user.click(screen.getByRole('button', { name: 'Save template' }));
@@ -156,8 +205,9 @@ describe('fit-out tab', () => {
   it('has a sample site at every stage', () => {
     renderAt();
     const row = (name) => within(screen.getByRole('button', { name }).closest('li'));
-    const states = { 'Park Street': 'Waiting for approval', 'Banjara Hills Road 12': 'Starts in 3 days', 'Jubilee Hills Road 36': /^Stage 1,/, 'Indiranagar 12th Main': /^Stage 2,/,
+    const states = { 'Banjara Hills Road 12': 'Starts in 3 days', 'Jubilee Hills Road 36': /^Stage 1,/, 'Indiranagar 12th Main': /^Stage 2,/,
       'Saket Citywalk': /^Stage 3,/, 'Koramangala 5th Block': /^Stage 4,/, 'Lower Parel Arcade': /^Stage 5,/, 'Koregaon Park Lane 6': 'Complete, on time' };
+    expect(screen.getByRole('button', { name: 'Review the PO for Park Street' })).toBeInTheDocument();
     Object.entries(states).forEach(([name, text]) => expect(row(name).getByText(text)).toBeInTheDocument());
   });
 });

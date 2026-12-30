@@ -102,3 +102,64 @@ export function payment(amount, budget, limit) {
     overBy: Math.max(0, excess) / 10000,
   };
 }
+
+// Late or not is decided by the baseline launch date alone.
+function statusOf(site, plan, actual, late, today) {
+  if (!site.gfcOn) return ['muted', 'Waiting for GFC'];
+  if (site.startStatus !== 'approved') return ['muted', site.startDate ? 'Initiation date not accepted' : 'No initiation date'];
+  if (!site.po) return ['info', 'Ready for a PO'];
+  if (site.po.status === 'pending') return ['warn', 'PO waiting for approval'];
+  if (actual >= 100) return [late > 0 ? 'bad' : 'ok', `Complete, ${lateText(late)}`];
+  const wait = daysBetween(today, plan.start);
+  if (wait > 0) return ['muted', `Starts in ${plural(wait, 'day')}`];
+  const text = lateText(late);
+  return [late > 0 ? 'bad' : 'ok', text[0].toUpperCase() + text.slice(1)];
+}
+
+// Working days without a report, newest first, up to yesterday or the last finish.
+function missingDays(site, plan, today) {
+  const end = plan.tasks.every((t) => t.doneOn) ? plan.tasks.map((t) => t.doneOn).sort().at(-1) : addDays(today, -1);
+  const out = [];
+  for (let on = end; on >= site.startDate; on = addDays(on, -1)) if (!site.reports.some((r) => r.on === on)) out.push(on);
+  return out;
+}
+
+// Everything the screens show about a site, worked out from what was entered.
+// A site follows the template version its PO was issued with; before that, the latest.
+export function derive(saved, me, templates) {
+  const site = { ...saved, template: templates[(saved.po?.template || templates.length) - 1] };
+  const today = localToday();
+  const work = workOf(site.reports);
+  const plan = site.startDate ? schedule(site, work) : null;
+  // People report the progress; only a stage with every activity finished is full.
+  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(reported(site.reports, s.id), s.limit - 1)])) : {};
+  const actual = sum(Object.values(progress), (x) => x);
+  const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
+    .map((s) => ({ stage: s, ...site.payments[s.id], ...payment(site.payments[s.id].amount, site.budget, s.limit) })) : [];
+  const day = plan ? daysBetween(plan.start, today) + 1 : 0;
+  const begun = site.po?.status === 'active' && day >= 1;
+  const running = begun && actual < 100;
+  const expected = begun ? forecast(site, work, today) : plan;
+  const late = begun ? daysLate(expected) : 0;
+  return {
+    ...site, me, today, plan, expected, progress, actual, day, released, running, late,
+    lost: expected?.lost || 0, saved: expected?.saved || 0, vendorNames: vendorsOf(site.vendors),
+    overdue: running ? overdue(plan, today) : [],
+    missing: begun ? missingDays(site, plan, today) : [],
+    paid: sum(released, (p) => p.amount),
+    overBy: sum(released, (p) => p.overBy),
+    planned: plan ? plannedPct(plan, day) : 0,
+    status: statusOf(site, plan, actual, late, today),
+    canIssue: !site.po && Boolean(site.gfcOn) && site.startStatus === 'approved',
+  };
+}
+
+export const matches = (s, q) => [s.caCode, s.name, s.city, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
+
+// A report's answers in words, the ones the template marks as warnings apart.
+export function answersOf(fields, report) {
+  const given = fields.map((f) => ({ ...f, value: report.answers[f.id] }));
+  const bad = given.filter((f) => f.warn && (f.type === 'tick' ? !f.value : f.value));
+  const say = (f) => `${f.label}: ${f.type === 'tick' ? (f.value ? 'yes' : 'no') : f.value}`;
+  return { bad: bad.map(say), rest: given.filter((f) => !bad.includes(f) && f.value).map(say) };
+}

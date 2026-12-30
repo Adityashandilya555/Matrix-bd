@@ -11,6 +11,9 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
    - It cannot be saved unless the progress limits total 100% and every stage has dates for both site types.
 2. **Ready for a PO.** A site appears once its GFC is approved and its initiation date is accepted. GFC approved, initiation, handover and launch dates show on the list before anything is opened.
 3. **Issue PO.** The project team picks the site type, the brand and a vendor for each stage; one choice can fill all five. Vendors come from the list the business admin keeps. Dates and budget are filled in from the Project module.
+   - The **project supervisor** approves every PO. A project executive can prepare one and send it for approval. A PO the supervisor issues is approved as it is issued.
+   - The supervisor can send a PO back with a reason. The site returns to the ones ready for a PO, with the reason beside it.
+   - Daily reports and payments open once the PO is approved.
 4. **Dates.** Every stage and activity has real dates, counted from the project initiation date. By default non-mall (the sheet calls it High Street) is 45 days and mall is 60. These are the baseline and never move. Activities without days share the dates of the timed row above them.
 5. **Daily report.** Filled once a day, built on the sheet's activities.
    - It lists the work that should be under way, with baseline dates, current dates and a comment for each activity.
@@ -26,6 +29,17 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
    - A notification stays open until the business admin closes it. The project team can see whether an over-limit one was closed.
 8. **Checklist.** All items, Projects' and NSO's (65 by default), are ticked inside the Project module. Each tick keeps who and when.
 
+## What the business admin sees
+
+Vendor fit-out in the business admin's portal opens on **Sites**. The business admin approves nothing there.
+
+- **Cost of all sites.** Paid to vendors against the budget of the approved POs, the budget left, how much went over stage limits, the budget still without an approved PO, and how many sites are late. Every site with an approved PO is one block, as wide as its budget and filled as far as it is paid, with a pointer for the work done. A site paid ahead of its work stands out. POs waiting for the supervisor are named below.
+- **One card per site**, latest first. On top: whether it is late, its stage, budget, paid and left. Under it, the status of each stage with its progress, what was paid and the most it may be paid. A site without an approved PO shows GFC, initiation date and PO instead.
+- The latest report's warnings, the handover and launch dates, the vendors, and unread notifications are on the same card.
+- **Template**, **Vendors** (with the total paid to each) and **Notifications** are the other tabs.
+
+Until a report says how many days late work needs, the dates shown count each overdue day, so a site's dates always agree with its "days late".
+
 Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js` hides the vendor login, and the join codes and owner invite on the admin's Vendors page. The portal code stays. Unlike the sample, this part applies to production once merged: Blue Tokai staff who only have a vendor portal account will need a Matrix account first.
 
 ## Decisions needed
@@ -34,7 +48,6 @@ Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js
 | --- | --- | --- |
 | 1 | The template's own payments break the limit rule. It pays 30% at stage 1 (limit 5%) and 20% at stage 5 (limit 10%). Is the limit per stage, or on the running total? On the running total only stage 1 is over: 30, 40, 60, 70, 90 against 5, 45, 70, 90, 100. | Per stage, as asked. Every standard 30% advance goes over. |
 | 2 | The template pays 90% in total and names a retention release at step 5.5. Is the last 10% held back and tracked? | Not tracked. |
-| 3 | Does the business admin still approve each PO? The rule was added so vendors saw only approved sites. | Yes, as today. Progress and payments open after approval. |
 
 ## Building it for real
 
@@ -54,28 +67,30 @@ Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js
 | `vendor_notices` (project, kind, text, sent by and on, closed by and on) | The business admin's notifications. They show in Business admin → Vendors until closed. |
 | `vendor_stage_payments` (project, stage, amount, released by and on, informed by, on, amount and note) | One payment per stage. The server works out the percentage and the limit from its own budget, never from the browser. |
 | `vendor_fitout_checks` (project, item, ticked by and on) | The ticks. Item texts and owners come from the template version. |
+| PO approval moves to the project supervisor: `vendor_projects.sent_back_by`, `sent_back_on`, `sent_back_reason`, and the approve call checks for a project supervisor | Today the business admin approves (`vendor_projects` approval). Executives get the right to create a PO that waits. The Vendors queue in the business admin's portal goes away. |
+| `GET /vendor-admin/fitout-sites` | One read for the business admin's page: every site with its stages, payments, latest report and open notices. Totals are worked out on the server. |
 | GFC approval date in the site list response | It is already stored (`design_reviews.gfc_decided_at`); the list just does not return it. |
 
-**Endpoints.** `GET /vendor-admin/fitout-template`, and `POST` to save a new version (business admin only; the server runs the same checks as `problems` in the sample's `template.js`). The rest are under the existing `/vendor-admin/projects/{id}`: `PUT daily-report/{date}` (today or a missed day; activities, progress and site details in one save), `PUT payments/{stage}`, `POST payments/{stage}/inform`, `PUT stages/{stage}/vendor`, `POST notices/{id}/close` (business admin only), `PUT checklist/{item}`. Project supervisors write, executives read. Every write leaves an audit row.
+**Endpoints.** `GET /vendor-admin/fitout-template`, and `POST` to save a new version (business admin only; the server runs the same checks as `problems` in the sample's `template.js`). The rest are under the existing `/vendor-admin/projects/{id}`: `POST approve` and `POST send-back` (project supervisor only), `PUT daily-report/{date}` (today or a missed day; activities, progress and site details in one save), `PUT payments/{stage}`, `POST payments/{stage}/inform`, `PUT stages/{stage}/vendor`, `POST notices/{id}/close` (business admin only), `PUT checklist/{item}`. Project supervisors write; executives read, and can create a PO that waits for approval. Every write leaves an audit row.
 
 **Order of work.** Each step can ship alone.
 
-1. Migration and the template editor, with the version kept on new POs.
+1. Migration, the template editor with the version kept on new POs, and PO approval by the project supervisor.
 2. Payments with the limit check and the notice, tested at exactly the limit, one paisa over, and with no budget.
 3. Daily report with baseline and moved dates, then the checklist endpoint.
 4. Replace `sample.js` with the API calls, serve the new tab in production, and carry over the Allocation button and the closed POs from the current page.
-5. The business admin's side: the notifications list, each opening its site.
+5. The business admin's side: the Sites page with costs, and the notifications list.
 
 ## In the sample but not real yet
 
 - The business admin's side opens at `#/business-admin-preview?tab=vendors`, without signing in and in development only. No email is sent.
-- Changing a stage's vendor after the PO is approved takes effect at once. In the real build the new vendor's PO goes for approval, if question 3 keeps approvals.
+- Changing a stage's vendor after the PO is approved takes effect at once. Only the project supervisor can change it, so it needs no second approval.
 - A finished activity cannot be reopened after its day has ended.
-- "Sample: approve as business admin" stands in for the business admin's own screen.
+- The sample signs in as the same person for both roles. "View as" at the bottom left switches between supervisor and executive.
 - Wording of the checklist is lightly cleaned up from the sheet. "Rostary ordering" is read as "Roastery ordering".
 - Items 62 to 65 name NSO Ops but no owner in the sheet; the sample gives them to NSO.
 - Multiple payments per stage are not supported.
 
 ## Run it
 
-`cd frontend && VITE_USE_MOCK=true npm run dev`, then open `http://localhost:5173/#/project/vendor-fitout`. A production build still serves the current page.
+`cd frontend && VITE_USE_MOCK=true npm run dev`, then open `http://localhost:5173/#/project/vendor-fitout` and `http://localhost:5173/#/business-admin-preview?tab=vendors`. A production build still serves the current page.

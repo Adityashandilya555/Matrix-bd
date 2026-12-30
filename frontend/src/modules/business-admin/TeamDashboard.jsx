@@ -475,7 +475,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
         </div>
 
         {/* ── Overview tiles (the Overview tab draws its own live ones) ── */}
-        {tab !== 'overview' && <div className="ac-stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(212px, 1fr))', gap: 14, marginBottom: 24 }}>
+        {tab !== 'overview' && !(tab === 'vendors' && Vendors !== VendorsTab) && <div className="ac-stagger" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(212px, 1fr))', gap: 14, marginBottom: 24 }}>
           <StatTile icon={Icon.pin} label="Total sites" count={sitesCount} tone="peach"
             loading={sites.status === 'loading'} caption="in the system" onClick={() => openSites('active')} />
           <StatTile icon={Icon.check} label="Awaiting approval" count={approvalSites.length} tone="slate"
