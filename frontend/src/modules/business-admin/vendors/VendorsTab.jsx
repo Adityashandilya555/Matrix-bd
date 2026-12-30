@@ -20,6 +20,7 @@ import FitoutBoard from '../../vendor-portal/FitoutBoard.jsx';
 import PoActions from '../../vendor-portal/PoActions.jsx';
 import { Dialog, SITE_TYPE_LABEL, VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, fmtDateTime, inr, waitingOnAdmin } from '../../vendor-portal/format.js';
+import { VENDOR_LOGIN_VISIBLE } from '../../../router/routes.js';
 
 const SUB_TABS = [
   { key: 'vendors', label: 'Vendors', icon: Icon.box },
@@ -138,7 +139,7 @@ function VendorsPanel() {
   const create = (e) => {
     e.preventDefault();
     if (!form.name.trim()) { setMsg({ tone: 'bad', text: 'Enter the vendor company name.' }); return; }
-    run('create', () => createVendor(form), `${form.name} added with its two join codes. Invite its owner next.`)
+    run('create', () => createVendor(form), VENDOR_LOGIN_VISIBLE ? `${form.name} added with its two join codes. Invite its owner next.` : `${form.name} added. Project can now issue it a PO.`)
       .then((ok) => { if (ok) setForm(NEW_VENDOR); });
   };
 
@@ -147,9 +148,9 @@ function VendorsPanel() {
       <Notice msg={msg} />
       <Card style={{ padding: 18 }}>
         <SectionHeader icon={Icon.box} title="Add a vendor company"
-          description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)." />
+          description={!VENDOR_LOGIN_VISIBLE ? 'Project picks from these companies when it issues a PO. Vendors do not sign in.' : "Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)."} />
         <form onSubmit={create} style={grid(200)}>
-          {VENDOR_FIELDS.map(([k, label, max, type]) => (
+          {VENDOR_FIELDS.filter(([k]) => VENDOR_LOGIN_VISIBLE || k !== 'ownerEmail').map(([k, label, max, type]) => (
             <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={k === 'name'} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
           ))}
           <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
@@ -175,7 +176,7 @@ function VendorsPanel() {
                     {v.status === 'active' ? 'Suspend' : 'Reactivate'}</Button></div>
                 </div>
                 {v.status !== 'active' && <div style={{ fontSize: 12.5, color: T.dangerText }}>Suspended: sign-in and joining are blocked.</div>}
-                <div style={grid(220)}>
+                {VENDOR_LOGIN_VISIBLE && <div style={grid(220)}>
                   <CodeCell label="Vendor team code" code={v.staffCode} busy={busy === `t-${v.id}`}
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
                   <CodeCell label="Blue Tokai team code" code={v.clientCode} busy={busy === `c-${v.id}`}
@@ -185,7 +186,7 @@ function VendorsPanel() {
                     <div style={{ display: 'flex', gap: 6 }}><input id={`va-inv-${v.id}`} type="email" placeholder="owner@vendor.com" style={inputStyle} value={invite[v.id] || ''} onChange={(e) => setInvite({ ...invite, [v.id]: e.target.value })} />
                       <Button type="submit" size="sm" loading={busy === `i-${v.id}`}>Invite</Button></div>
                   </form>
-                </div>
+                </div>}
               </div>
             ))}
           </div>

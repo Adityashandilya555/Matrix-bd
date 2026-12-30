@@ -312,8 +312,8 @@ describe('the bell in the Matrix header', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'My vendor sites' }));
     expect(screen.getByText('No update for 2 days')).toBeInTheDocument();
     expect(screen.queryByText(/file/i)).toBeNull();
-    const link = screen.getByRole('link', { name: 'Open the vendor portal' });
-    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
+    // The vendor login is hidden (VENDOR_LOGIN_VISIBLE), so nothing leads there.
+    expect(screen.queryByRole('link')).toBeNull();
     api.listMyVendorSites.mockResolvedValue({ items: mine.map((s) => ({ ...s, missed: 0, updateDue: false, updatedToday: true })) });
     fireEvent.focus(window);
     await waitFor(() => expect(screen.getAllByText("Today's update is in")).toHaveLength(2));

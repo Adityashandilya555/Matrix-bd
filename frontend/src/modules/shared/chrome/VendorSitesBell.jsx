@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Icon from '../primitives/Icon.jsx';
 import { listMyVendorSites } from '../../../services/api/vendorAdminApi.js';
 import { getLastWorkspaceCode } from '../../../utils/workspaceStorage.js';
+import { VENDOR_LOGIN_VISIBLE } from '../../../router/routes.js';
 
 const statusOf = (s) => {
   if (s.waitingForVendor) return 'Waiting for the vendor to accept the site';
@@ -67,9 +68,9 @@ export default function VendorSitesBell() {
             ))}
           </ul>
           {/* noopener gives the portal tab its own session, so this one stays signed in to Matrix. */}
-          <a href={code ? `#/login/${encodeURIComponent(code)}/vendor` : '#/welcome'} target="_blank" rel="noopener noreferrer"
+          {VENDOR_LOGIN_VISIBLE && (<><a href={code ? `#/login/${encodeURIComponent(code)}/vendor` : '#/welcome'} target="_blank" rel="noopener noreferrer"
             style={{ color: 'var(--zm-accent)', fontWeight: 600 }}>Open the vendor portal</a>
-          <div style={{ color: 'var(--zm-fg-2)', marginTop: 4 }}>Sign in there with your usual email and password.</div>
+          <div style={{ color: 'var(--zm-fg-2)', marginTop: 4 }}>Sign in there with your usual email and password.</div></>)}
         </div>
       )}
     </div>

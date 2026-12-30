@@ -1,5 +1,7 @@
 # Vendor platform
 
+> Since 30 Dec 2026 the vendor login is hidden (`VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js`): vendors do not sign in, and Blue Tokai staff work from Project → Vendor fit-out. The portal described here is kept, not removed. What comes next is in `fitout-v3-plan.md`.
+
 Outside fit-out vendor companies get real accounts inside the brand's tenant. They use the same welcome page and the same workspace code as Matrix users, then choose **Vendor login** and work in their own portal at `#/vendor`. The brand's Project team follows their sites from **Project → Vendor fit-out**, and the business admin configures the whole platform from **Business admin → Vendors**.
 
 ## Sign-in flow: the login fork

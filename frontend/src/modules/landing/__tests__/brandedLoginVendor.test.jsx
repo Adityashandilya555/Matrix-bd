@@ -1,7 +1,9 @@
 // skipcq: JS-0833
 // The login fork after the workspace code: /login/:code offers Retail login
 // and Vendor login; Retail is today's Matrix page unchanged, Vendor signs a
-// vendor-platform account in with the SAME workspace code.
+// vendor-platform account in with the SAME workspace code. The Vendor side is
+// hidden today (vendorLoginHidden.test.jsx); these keep it working for the day
+// VENDOR_LOGIN_VISIBLE is turned back on.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -21,6 +23,8 @@ vi.mock('../../../services/api/supabaseAuth.js', () => ({
   setupPassword: vi.fn(), requestPasswordReset: vi.fn(), completePasswordReset: vi.fn(),
   PendingApprovalError: class extends Error {}, InvalidCredentialsError: class extends Error {},
 }));
+
+vi.mock('../../../router/routes.js', async (original) => ({ ...(await original()), VENDOR_LOGIN_VISIBLE: true }));
 
 const { default: BrandedLoginPage } = await import('../BrandedLoginPage.jsx');
 
