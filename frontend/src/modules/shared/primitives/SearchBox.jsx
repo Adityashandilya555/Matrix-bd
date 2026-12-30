@@ -9,11 +9,11 @@ export default function SearchBox({ value, onChange, placeholder = 'Search code,
       <Icon name="search" size={14} style={{ color: 'var(--zm-fg-3)' }}/>
       <input
         value={value} onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
+        placeholder={placeholder} aria-label={placeholder.replace('…', '')}
         style={{ flex: 1, minWidth: 0, border: 'none', outline: 'none', background: 'transparent', fontFamily: 'var(--zm-font-body)', fontSize: 13, color: 'var(--zm-fg)' }}
       />
       {value && (
-        <button onClick={() => onChange('')} style={{ background: 'transparent', border: 'none', color: 'var(--zm-fg-3)', padding: 0, cursor: 'pointer', display: 'inline-flex' }}><Icon name="x" size={12}/></button>
+        <button type="button" aria-label="Clear search" onClick={() => onChange('')} style={{ background: 'transparent', border: 'none', color: 'var(--zm-fg-3)', padding: 0, cursor: 'pointer', display: 'inline-flex' }}><Icon name="x" size={12}/></button>
       )}
     </div>
   );

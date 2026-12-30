@@ -2,12 +2,13 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useSession } from '../../state/SessionContext.jsx';
 import { getDesignQueue } from '../../services/api/designApi.js';
 import { designSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { keyActivate } from '../../lib/a11y.js';
 
@@ -70,8 +71,11 @@ export default function DesignQueuePage() {
   const isSupervisor = role === 'supervisor';
   // "View more" batch pager — `total` is the server COUNT(*) of the whole queue;
   // `items` are the rows loaded so far (client filters operate over these).
+  // Searching loads the remaining batches, so it covers the whole queue.
+  const [search, setSearch] = React.useState('');
+  const needle = search.trim().toLowerCase();
   const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getDesignQueue({ limit, offset }));
+    usePagedList(({ limit, offset }) => getDesignQueue({ limit, offset }), { loadAll: Boolean(needle) });
   // Deep links from the overview page: ?stage= preselects a stage chip,
   // ?filter= narrows by designStatus, ?focus= scrolls to a specific row.
   const params = new URLSearchParams(location.search);
@@ -96,9 +100,14 @@ export default function DesignQueuePage() {
 
   const open = (row) => navigate(designSiteRoute(row.siteId));
 
-  const visibleItems = statusFilter
-    ? items.filter((r) => statusFilter.includes(r.designStatus))
-    : items;
+  // Search runs before the stage chips, so their counts show where the matches are.
+  const visibleItems = items
+    .filter((r) => !statusFilter || statusFilter.includes(r.designStatus))
+    .filter((r) => !needle || [r.siteCode, r.siteName, r.city, r.allocatedToName]
+      .filter(Boolean).join(' ').toLowerCase().includes(needle));
+  const rows = visibleItems.filter((r) => matchesStageFilter(r, stageFilter));
+  let emptyText = 'No sites match this filter.';
+  if (needle) emptyText = emptySearchText(`No sites match “${search.trim()}”.`, { hasMore, error });
 
   const COLS = '120px minmax(200px, 1fr) 120px 170px 110px 120px';
 
@@ -136,7 +145,12 @@ export default function DesignQueuePage() {
         )}
 
         {status === 'ready' && items.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+            <SearchBox
+              value={search}
+              onChange={setSearch}
+              placeholder={isSupervisor ? 'Search code, site, city, executive…' : undefined}
+            />
             {/* Stage filter chips */}
             {STAGE_FILTERS.map((f) => {
               const active = stageFilter === f.id;
@@ -187,7 +201,12 @@ export default function DesignQueuePage() {
           </div>
 
           <div style={{ overflowY: 'auto', flex: 1, minHeight: 0 }}>
-            {visibleItems.filter((r) => matchesStageFilter(r, stageFilter)).map((row) => (
+            {rows.length === 0 && (
+              <p role="status" style={{ margin: 0, padding: 32, textAlign: 'center', fontFamily: 'var(--zm-font-body)', fontSize: 13, color: 'var(--zm-fg-3)' }}>
+                {emptyText}
+              </p>
+            )}
+            {rows.map((row) => (
               <div
                 key={row.siteId}
               data-site-id={row.siteId}

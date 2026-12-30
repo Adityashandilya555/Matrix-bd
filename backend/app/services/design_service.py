@@ -399,6 +399,7 @@ async def svc_design_history(
             desc(models.DesignReview.updated_at).nulls_last(),
             desc(models.Site.design_approved_at).nulls_last(),
             desc(models.Site.updated_at),
+            models.Site.id,  # deterministic tie-breaker for stable offset paging
         ).limit(limit).offset(offset)
     )).all()
 

@@ -514,6 +514,7 @@ async def svc_legal_history(
         desc(models.Site.legal_approved_at).nulls_last(),
         desc(models.Site.legal_review_at).nulls_last(),
         desc(models.Site.updated_at),
+        models.Site.id,  # deterministic tie-breaker for stable offset paging
     )
     total = await count_rows(session, stmt)
     sites = (await session.execute(stmt.limit(limit).offset(offset))).scalars().all()

@@ -179,4 +179,17 @@ describe('Business Admin — Financial Closure tab', () => {
     await renderTab();
     expect(await screen.findByText('No sites are in financial closure.')).toBeTruthy();
   });
+
+  it('searches the whole bucket, not just the first 50', async () => {
+    const all = [
+      ...Array.from({ length: 60 }, (_, i) => row({ siteId: `x${i}` })),
+      row({ siteId: 'far', siteName: 'Far Closure' }),
+    ];
+    getFCQueue.mockImplementation(async ({ limit, offset }) => ({
+      items: all.slice(offset, offset + limit), total: all.length, pendingTotal: all.length, closedTotal: 0,
+    }));
+    await renderTab();
+    await userEvent.setup().type(await screen.findByLabelText(/^Search/), 'far closure');
+    expect(await screen.findByText('Far Closure')).toBeTruthy();
+  });
 });

@@ -17,7 +17,7 @@ import {
 } from '../../router/routes.js';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 
 const FILTERS = [
@@ -292,7 +292,7 @@ export default function ModuleHistoryPage({ moduleKey, defaultFilter = 'all' }) 
 
   // History list — "View more" batch pager. `total` is the server COUNT(*) of
   // the filtered history set; `items` are the rows loaded so far (the search box
-  // narrows over the accumulated rows). Reloads whenever the status filter
+  // narrows over them, so searching loads the remaining batches). Reloads whenever the status filter
   // changes (config is stable per module).
   const {
     items: listItems,
@@ -305,7 +305,7 @@ export default function ModuleHistoryPage({ moduleKey, defaultFilter = 'all' }) 
     reload: loadList,
   } = usePagedList(
     ({ limit, offset }) => config.list(filter, { limit, offset }),
-    { deps: [config, filter] },
+    { deps: [config, filter], loadAll: Boolean(query.trim()) },
   );
 
   useSiteDataRefresh(loadList);
@@ -368,6 +368,7 @@ export default function ModuleHistoryPage({ moduleKey, defaultFilter = 'all' }) 
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search site, code, city, or owner..."
+              aria-label="Search site, code, city, or owner"
               style={{
                 width: '100%',
                 boxSizing: 'border-box', // no global reset — without this the 48px padding overflows the flex wrapper onto the pills
@@ -407,10 +408,13 @@ export default function ModuleHistoryPage({ moduleKey, defaultFilter = 'all' }) 
               <button type="button" onClick={loadList} style={{ marginLeft: 12 }}>Retry</button>
             </div>
           )}
-          {!listError && filtered.length === 0 && (
-            <div style={{ padding: 24, color: 'var(--zm-fg-3)' }}>No history items found.</div>
+          {listStatus === 'ready' && filtered.length === 0 && (
+            <div style={{ padding: 24, color: 'var(--zm-fg-3)' }}>
+              {emptySearchText('No history items found.', { hasMore: listHasMore, error: listError })}
+            </div>
           )}
-          {!listError && filtered.map((item) => {
+          {/* A failed later batch leaves the loaded rows and "View more" in place. */}
+          {listStatus !== 'error' && filtered.map((item) => {
             const active = item.siteId === siteId;
             return (
               <button
@@ -442,7 +446,7 @@ export default function ModuleHistoryPage({ moduleKey, defaultFilter = 'all' }) 
               </button>
             );
           })}
-          {!listError && listStatus === 'ready' && (
+          {listStatus === 'ready' && (
             <div style={{ padding: '12px 16px' }}>
               <ViewMoreButton
                 hasMore={listHasMore}

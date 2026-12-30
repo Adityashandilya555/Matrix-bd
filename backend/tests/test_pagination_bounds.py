@@ -18,6 +18,7 @@ against the class returning.
 """
 from __future__ import annotations
 
+import re
 from uuid import uuid4
 
 import pytest
@@ -37,6 +38,8 @@ from app.services import (
 _PAGINATED = [
     ("nso_history",
      lambda s, t, fr: nso_service.svc_nso_history(s, tenant_id=t, limit=25, offset=5)),
+    ("nso_queue",
+     lambda s, t, fr: nso_service.svc_nso_queue(s, tenant_id=t, limit=25, offset=5)),
     ("project_queue",
      lambda s, t, fr: project_service.svc_project_queue(s, tenant_id=t, limit=25, offset=5)),
     ("project_history",
@@ -74,6 +77,16 @@ async def test_list_query_is_bounded(label, call, make_session, fake_result):
     # total must be a real COUNT(*) of the filtered set, not len(items) — so KPI
     # tiles stay accurate past the safety ceiling (#230 follow-up requirement).
     assert "COUNT(" in sql, f"{label}: total is not a real COUNT(*) (KPIs would cap at the page)"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("label,call", _PAGINATED, ids=[p[0] for p in _PAGINATED])
+async def test_paged_order_ends_on_a_unique_id(label, call, make_session, fake_result):
+    """Rows that tie on a timestamp may otherwise swap between pages, so one is
+    skipped and another repeated — and the search boxes page through everything."""
+    session = make_session(*[fake_result() for _ in range(6)])
+    await call(session, uuid4(), fake_result)
+    assert re.search(r"ORDER BY [^()]*\bid\s+LIMIT", session.sql.replace("\n", " "), re.I), label
 
 
 @pytest.mark.asyncio
