@@ -90,6 +90,8 @@ export const doneOf = ({ tasks }) => sum(tasks, (t) => t.pct * t.weight) / (100 
 export const whole = (n) => (n >= 100 ? 100 : Math.min(99, Math.round(n)));
 // The vendors of a site, each once, in stage order.
 export const vendorsOf = (vendors) => [...new Set(Object.values(vendors || {}))].filter(Boolean);
+// What a vendor was paid on a site. The amount held back goes to whoever does the last stage.
+export const paidTo = ({ vendors, payments }, vendor) => sum(Object.entries(payments), ([id, p]) => (p.releasedOn && (vendors[id] || Object.values(vendors).at(-1)) === vendor ? p.amount : 0));
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 // How much of the project the baseline expects done by the end of `day`.

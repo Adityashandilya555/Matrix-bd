@@ -10,8 +10,15 @@ import { DEFAULTS, numbered } from './template.js';
 const KEY = 'zm:fitout-sample';
 // Raise this when the shape of the sample changes. It is kept inside the data, so a
 // tab that was open during the change cannot pass old data off as new.
-const VERSION = 7;
-const VENDORS = ['Sample Interiors', 'Northline Fitouts', 'Kaveri Contracts'];
+const VERSION = 8;
+// Made up, like everything here: never put a real vendor's phone, email, GST number or PAN in this file.
+const vendor = (name, vendorCode, zone, contactName, n, address) => ({ name, vendorCode, zone, contactName, contactPhone: `00000 0000${n}`, contactEmail: `vendor${n}@example.com`,
+  gstin: `${zone === 'North' ? '07' : '29'}AAAAA000${n}A1Z${n}`, pan: `AAAAA000${n}A`, address });
+const VENDORS = [
+  vendor('Sample Interiors', 'Vend/0001', 'North', 'Rohan Mehta', 1, '1 Sample Street, New Delhi 110001'),
+  vendor('Northline Fitouts', 'Vend/0002', 'PAN India', 'Anita Desai', 2, '2 Sample Street, Bengaluru 560001'),
+  vendor('Kaveri Contracts', 'Vend/0003', 'South', 'Suresh Kumar', 3, '3 Sample Street, Bengaluru 560001'),
+];
 const BY = 'Neha Rao'; // project supervisor
 const ADMIN = 'Business admin';
 // The supervisor puts one of them on each site. Signed in as an executive, you are the first.
@@ -177,7 +184,11 @@ export function useSample(by) {
     : { ...s, ...patch(s), log: text ? [{ on: localToday(), by, text }, ...s.log] : s.log })) })), [by]);
   return {
     ...state, update, reset: () => setState(seed()),
-    setVendors: (vendors) => setState((all) => ({ ...all, vendors })),
+    // `was` is the vendor's name until now, empty for a new one. A new name goes to their sites too.
+    saveVendor: (v, was) => setState((all) => ({ ...all, vendors: was ? all.vendors.map((x) => (x.name === was ? v : x)) : [...all.vendors, v],
+      sites: all.sites.map((s) => ({ ...s, vendors: Object.fromEntries(Object.entries(s.vendors).map(([id, x]) => [id, x === was ? v.name : x])) })) })),
+    // A removed vendor keeps their details, and can be added back.
+    removeVendor: (name, removed = true) => setState((all) => ({ ...all, vendors: all.vendors.map((v) => (v.name === name ? { ...v, removed } : v)) })),
     saveTemplate: (t) => setState((all) => ({ ...all, templates: [...all.templates, { ...numbered(t), version: all.templates.length + 1, savedOn: localToday(), by }] })),
   };
 }

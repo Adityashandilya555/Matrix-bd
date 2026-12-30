@@ -42,7 +42,8 @@ Vendor fit-out in the business admin's portal opens on **Sites**. Payments the p
 - **Site status** compares work done with what was paid, site by site.
 - **A site opens in a drawer** with its money, dates, stages and latest update. `&site=` in the address opens it directly. **Open site** leads to its page (`view=site`), with work done over time against the plan, the daily updates, checklist and history, all to read.
 - **Template** has three parts: stages, checklist and daily report. Rows are changed in a popup and moved by dragging or from their "..." menu. Nothing applies until it is saved as a new version. A new stage goes before the last one, which ends with the launch.
-- **Vendors** (with the total paid to each) and **Notifications** are the other tabs.
+- **Vendors.** A card for each vendor with their sites and the total paid. A card opens the vendor's sites, with the stages and amount on each, and their details. Adding a vendor asks for every column of Blue Tokai's Active Vendor List: name, vendor code, zone, contact person, phone, email, GST number, PAN and registered address. The PAN is filled in from the GST number. A name, code or GST number already in the list is refused. Removing a vendor keeps their details and sites and only stops new work; they can be added back (`vendors.status`, `suspended`). These are the fields `vendors` and `/vendor-admin/vendors` already have, under the same names, so the real build needs no new columns; it only has to require them and check the formats on the server.
+- **Notifications** is the other tab.
 
 Until a report says how many days late work needs, the dates shown count each overdue day, so a site's dates always agree with its "days late".
 

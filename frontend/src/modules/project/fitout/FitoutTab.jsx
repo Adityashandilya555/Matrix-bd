@@ -143,7 +143,8 @@ export default function FitoutTab() {
   const canEdit = role === 'supervisor';
   // The sample signs both roles in as one person, so an executive is played by the first one.
   const me = canEdit ? user?.name || 'You' : EXECUTIVES[0];
-  const { sites, templates, vendors, update, reset } = useSample(me);
+  const { sites, templates, update, reset, ...sample } = useSample(me);
+  const vendors = sample.vendors.filter((v) => !v.removed).map((v) => v.name);
   const [params, setParams] = useSearchParams();
   const [q, setQ] = React.useState('');
   const [type, setType] = React.useState('all');

@@ -272,6 +272,64 @@ describe('fit-out tab', () => {
     expect(screen.getByRole('checkbox', { name: /Google Maps onboarding.*by Riya Sharma/ })).toBeChecked();
   });
 
+  it('asks for every detail of a vendor, and lets the project team choose them', async () => {
+    const user = userEvent.setup();
+    const admin = renderAdmin('vendors');
+    await user.click(screen.getByRole('button', { name: 'Add vendor' }));
+    const add = within(screen.getByRole('dialog'));
+    const type = async (label, text) => { await user.clear(add.getByLabelText(label)); await user.type(add.getByLabelText(label), text); };
+    const save = add.getByRole('button', { name: 'Add vendor' });
+    await type('Vendor name', 'sample interiors');
+    expect(add.getByText('Sample Interiors is already in the list.')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await type('Vendor name', ' Test Fitouts ');
+    await user.click(save);
+    expect(screen.getByRole('dialog')).toBeInTheDocument(); // the other details are missing
+    await type('Vendor code', 'Vend/0009');
+    await user.selectOptions(add.getByLabelText('Zone'), 'West');
+    await type('Contact person', 'Test Person');
+    await type('Contact phone', '00000 00009');
+    await type('Email', 'test@example.com');
+    await type('GST number', '27bbbbb0009b1z9');
+    expect(add.getByLabelText('PAN')).toHaveValue('BBBBB0009B');
+    await type('PAN', 'CCCCC0009C');
+    expect(add.getByLabelText(/PAN/, { selector: 'input' })).toHaveAccessibleDescription('The GST number contains BBBBB0009B.');
+    await type('PAN', 'BBBBB0009B');
+    await type('Registered address', '9 Sample Street');
+    await user.click(save);
+    expect(screen.getByText('Test Fitouts added. The project team can now choose them.')).toBeInTheDocument();
+    await user.click(within(screen.getByRole('button', { name: 'Options for Northline Fitouts' }).nextElementSibling).getByText('Remove'));
+    await user.click(screen.getByRole('button', { name: 'Remove vendor' }));
+    expect(screen.queryByRole('button', { name: 'Northline Fitouts' })).toBeNull();
+    await user.click(within(screen.getByRole('button', { name: 'Options for Sample Interiors' }).nextElementSibling).getByText('Remove'));
+    await user.click(screen.getByRole('button', { name: 'Remove vendor' }));
+    await user.click(screen.getByRole('button', { name: 'Add back Sample Interiors' }));
+    admin.unmount();
+
+    renderAt();
+    await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
+    expect(within(screen.getByLabelText('Vendor for every stage')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Choose a vendor', 'Sample Interiors', 'Kaveri Contracts', 'Test Fitouts']);
+  });
+
+  it('keeps a vendor’s sites and payments when their name changes', async () => {
+    const user = userEvent.setup();
+    renderAdmin('vendors');
+    await user.click(screen.getByRole('button', { name: 'Kaveri Contracts' }));
+    const drawer = within(screen.getByRole('dialog', { name: 'Kaveri Contracts' }));
+    const [before] = drawer.getAllByRole('list').map((x) => x.textContent);
+    await user.click(drawer.getByRole('button', { name: 'Edit details' }));
+    const name = screen.getByLabelText('Vendor name');
+    await user.clear(name);
+    await user.type(name, 'Kaveri Works');
+    await user.click(screen.getByRole('button', { name: 'Save details' }));
+    const after = within(screen.getByRole('dialog', { name: 'Kaveri Works' }));
+    expect(after.getAllByRole('list')[0].textContent).toBe(before);
+    // A site opens over the vendor, with a way back.
+    await user.click(after.getByRole('button', { name: /Koregaon Park Lane 6/ }));
+    await user.click(screen.getByRole('button', { name: 'Back to Kaveri Works' }));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  });
+
   it('uses a changed template for new POs, and leaves sites under way on theirs', async () => {
     const user = userEvent.setup();
     const admin = renderAdmin('stages');

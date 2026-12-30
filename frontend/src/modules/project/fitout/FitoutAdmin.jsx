@@ -7,37 +7,16 @@ import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
-import { fmtDate, lakh } from '../../vendor-portal/format.js';
+import { fmtDate } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
 import FitoutSites, { SiteDrawer } from './FitoutSites.jsx';
 import Template, { PARTS, unsaved } from './FitoutTemplate.jsx';
-import { derive, plural, sum } from './plan.js';
+import FitoutVendors from './FitoutVendors.jsx';
+import { derive, sum } from './plan.js';
 import { useSample } from './sample.js';
 import { Confirm, Menu, StatusPill } from './ui.jsx';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
-
-function Vendors({ vendors, setVendors, sites }) {
-  const [name, setName] = React.useState('');
-  const add = (e) => {
-    e.preventDefault();
-    const v = name.trim();
-    if (!vendors.some((x) => x.toLowerCase() === v.toLowerCase())) setVendors([...vendors, v]);
-    setName('');
-  };
-  const count = (v) => sites.filter((s) => Object.values(s.vendors).includes(v)).length;
-  const paid = (v) => sum(sites, (s) => sum(Object.entries(s.payments), ([id, p]) => (p.releasedOn && (s.vendors[id] || Object.values(s.vendors).at(-1)) === v ? p.amount : 0)));
-  return (
-    <div className="vp-stack">
-      <p>The project team picks from this list for each stage. Removing a vendor does not change the sites they are on.</p>
-      <ul className="fo-table">{vendors.map((v) => (
-        <li key={v} className="fo-wait"><b>{v}</b><span className="vp-muted">{count(v) ? `On ${plural(count(v), 'site')}, paid ${lakh(paid(v))}` : 'On no site'}</span>
-          <button type="button" className="vp-btn" aria-label={`Remove ${v}`} onClick={() => setVendors(vendors.filter((x) => x !== v))}>Remove</button></li>))}</ul>
-      <form className="vp-row" onSubmit={add}><input className="vp-input fo-find" aria-label="New vendor" placeholder="Vendor name" required pattern=".*\S.*" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
-        <button type="submit" className="vp-btn primary">Add vendor</button></form>
-    </div>
-  );
-}
 
 // The business admin is told, approves nothing here, and a notification stays
 // until they close it.
@@ -62,7 +41,7 @@ function Notices({ sites, update }) {
   );
 }
 
-const VIEWS = [['sites', 'Sites', FitoutSites], ['stages', 'Template'], ['vendors', 'Vendors', Vendors], ['notices', 'Notifications', Notices]];
+const VIEWS = [['sites', 'Sites', FitoutSites], ['stages', 'Template'], ['vendors', 'Vendors', FitoutVendors], ['notices', 'Notifications', Notices]];
 
 export default function FitoutAdmin() {
   const sample = useSample('Business admin');
@@ -72,7 +51,8 @@ export default function FitoutAdmin() {
   const view = part ? VIEWS[1] : VIEWS.find(([k]) => k === params.get('view')) || VIEWS[0];
   const View = view[2];
   const show = (k) => setParams({ tab: 'vendors', view: k });
-  const at = { tab: 'vendors', view: part ? part[0] : view[0] };
+  const vendor = params.get('vendor');
+  const at = { tab: 'vendors', view: part ? part[0] : view[0], ...(vendor && { vendor }) };
   const [startOver, setStartOver] = React.useState(false);
   const current = templates.at(-1);
   const [draft, setDraft] = React.useState(current);
@@ -94,8 +74,8 @@ export default function FitoutAdmin() {
         <FitoutSite key={page.id} s={page} panel={params.get('open')} onPanel={(open) => setParams({ tab: 'vendors', view: 'site', site: page.id, ...(open && { open }) }, { replace: !open })} onBack={() => show('sites')}
           update={(...x) => update(page.id, ...x)} />)
         : part ? <Template part={part} onPart={show} draft={draft} setDraft={setDraft} current={current} sites={sites} onSave={saveTemplate} />
-          : <View {...sample} derived={derived} onOpen={(site, stage) => setParams({ ...at, site, ...(stage && { stage }) })} />}</div>
-      {opened && !page && <SiteDrawer key={opened.id} s={opened} update={(...x) => update(opened.id, ...x)} onClose={() => setParams(at, { replace: true })} />}
+          : <View {...sample} derived={derived} vendor={vendor} onVendor={(v) => setParams({ tab: 'vendors', view: 'vendors', ...(v && { vendor: v }) }, { replace: !v })} onOpen={(site, stage) => setParams({ ...at, site, ...(stage && { stage }) })} />}</div>
+      {opened && !page && <SiteDrawer key={opened.id} s={opened} from={vendor} update={(...x) => update(opened.id, ...x)} onClose={() => setParams(at, { replace: true })} />}
       {startOver && <Confirm title="Start over?" text="Reset sample changes saved in this browser." yes="Start over" onYes={reset} onClose={() => setStartOver(false)} />}
     </div></div>
   );

@@ -47,6 +47,42 @@ export const Confirm = ({ title, text, yes, onYes, onClose }) => (
   </Popup>
 );
 
+// Adding or changing one thing. `fields` is [{ key, label, type, half, ... }]: `half`
+// puts two on a line, 'wide' not on a phone; `clean` tidies what is typed and `fills`
+// gives other fields to fill in with it. `hint` and `wrong` get what is typed so far;
+// `wrong` answers [field, why], and until it is put right nothing can be saved.
+export function FormPopup({ title, yes, fields, value, hint, wrong, onSave, onClose }) {
+  const [v, setV] = React.useState(value);
+  const set = (key, x) => setV((was) => ({ ...was, [key]: x, ...fields.find((f) => f.key === key).fills?.(x) }));
+  const trimmed = () => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x]));
+  const said = hint?.(v);
+  const [bad, why] = wrong?.(v) || [];
+  const ticks = fields.filter((f) => f.type === 'tick');
+  // Adding something starts in its first field.
+  const first = !value[fields[0].key] && `fo-f-${fields[0].key}`;
+  React.useEffect(() => { if (first) document.getElementById(first)?.focus(); }, [first]);
+  return (
+    <Popup title={title} onClose={onClose}>
+      <form className="fo-form" onSubmit={(e) => { e.preventDefault(); onSave(trimmed()); onClose(); }}>
+        {fields.filter((f) => f.type !== 'tick').map(({ key, label, type, half, options, clean = (x) => x, fills: _fills, ...rest }) => {
+          const props = { id: `fo-f-${key}`, className: 'vp-input', ...rest, ...(bad === key && { 'aria-invalid': true, 'aria-describedby': `fo-f-${key}-why` }) };
+          return (
+            <div key={key} className={half ? `half ${half}` : undefined}><label className="vp-field" htmlFor={props.id}>{label}
+              {type === 'select' ? <select {...props} value={v[key]} onChange={(e) => set(key, e.target.value)}>{options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                : type === 'number' ? <input type="number" inputMode="numeric" step="1" {...props} value={v[key] ?? ''} onChange={(e) => set(key, e.target.value === '' ? null : Number(e.target.value))} />
+                  : type === 'area' ? <textarea rows={2} {...props} value={v[key]} onChange={(e) => set(key, e.target.value)} />
+                    : <input type={type || 'text'} maxLength={300} pattern=".*\S.*" title="Write a few words" {...props} value={v[key]} onChange={(e) => set(key, clean(e.target.value))} />}</label>
+              <p id={`fo-f-${key}-why`} role="alert" className="vp-late">{bad === key && why}</p></div>);
+        })}
+        {ticks.length > 0 && <div className="fo-ticks">{ticks.map(({ key, label, off }) => (
+          <label key={key} className="vp-check"><input type="checkbox" checked={Boolean(v[key]) && !off?.(v)} disabled={off?.(v)} onChange={(e) => set(key, e.target.checked)} /><span>{label}</span></label>))}</div>}
+        {said && <p className="vp-muted">{said}</p>}
+        <div className="fo-pop-foot"><button type="button" className="vp-btn big" onClick={onClose}>Cancel</button><button type="submit" className="vp-btn primary big" disabled={Boolean(bad)}>{yes || title}</button></div>
+      </form>
+    </Popup>
+  );
+}
+
 const SPACE = 8; // the least room between a menu and the edge of the window
 
 // Shows something under the button before it, or above it when there is no room

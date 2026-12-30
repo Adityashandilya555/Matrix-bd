@@ -7,40 +7,13 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
 import { plural, SITE_TYPE, sum } from './plan.js';
 import { DEFAULTS, FIELD_TYPE, problems, totalDays } from './template.js';
-import { Confirm, Menu, Popup, StatusPill, Tip } from './ui.jsx';
+import { Confirm, FormPopup, Menu, StatusPill, Tip } from './ui.jsx';
 
 const fresh = () => `n${Date.now().toString(36)}`;
 const change = (list, i, patch) => list.map((x, j) => (j === i ? { ...x, ...patch } : x));
 const move = (list, from, to) => { const out = [...list]; out.splice(to, 0, ...out.splice(from, 1)); return out; };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export const unsaved = (draft, saved) => PARTS.some(([, , key]) => !same(draft[key], saved[key]));
-
-// Adding or changing one thing. `fields` is [{ key, label, type, half, ... }].
-function Form({ title, yes, fields, value, hint, onSave, onClose }) {
-  const [v, setV] = React.useState(value);
-  const set = (key, x) => setV((was) => ({ ...was, [key]: x }));
-  const trimmed = () => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x]));
-  const said = hint?.(v);
-  const ticks = fields.filter((f) => f.type === 'tick');
-  return (
-    <Popup title={title} onClose={onClose}>
-      <form className="fo-form" onSubmit={(e) => { e.preventDefault(); onSave(trimmed()); onClose(); }}>
-        {fields.filter((f) => f.type !== 'tick').map(({ key, label, type, half, options, ...rest }) => {
-          const props = { id: `fo-f-${key}`, className: 'vp-input', ...rest };
-          return (
-            <label key={key} className={`vp-field${half ? ' half' : ''}`} htmlFor={props.id}>{label}
-              {type === 'select' ? <select {...props} value={v[key]} onChange={(e) => set(key, e.target.value)}>{options.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-                : type === 'number' ? <input type="number" inputMode="numeric" step="1" {...props} value={v[key] ?? ''} onChange={(e) => set(key, e.target.value === '' ? null : Number(e.target.value))} />
-                  : <input maxLength={300} pattern=".*\S.*" title="Write a few words" {...props} value={v[key]} onChange={(e) => set(key, e.target.value)} />}</label>);
-        })}
-        {ticks.length > 0 && <div className="fo-ticks">{ticks.map(({ key, label, off }) => (
-          <label key={key} className="vp-check"><input type="checkbox" checked={Boolean(v[key]) && !off?.(v)} disabled={off?.(v)} onChange={(e) => set(key, e.target.checked)} /><span>{label}</span></label>))}</div>}
-        {said && <p className="vp-muted">{said}</p>}
-        <div className="fo-pop-foot"><button type="button" className="vp-btn big" onClick={onClose}>Cancel</button><button type="submit" className="vp-btn primary big">{yes || title}</button></div>
-      </form>
-    </Popup>
-  );
-}
 
 // Rows that can be put in another order: dragged by the handle, or moved from the
 // "..." menu, which also works by keyboard and on a phone.
@@ -284,7 +257,7 @@ export default function Template({ part, onPart, draft, setDraft, current, sites
           <button type="button" className="vp-btn big" onClick={() => setDraft(current)}>Discard</button>
           <button type="button" className="vp-btn primary big" disabled={wrong.length > 0} onClick={() => { onSave(draft); setSavedAs(current.version + 1); }}>Save</button>
         </div>)}
-      {form && <Form {...form} onClose={() => ask(null)} />}
+      {form && <FormPopup {...form} onClose={() => ask(null)} />}
       {confirm && <Confirm {...confirm} onClose={() => sure(null)} />}
     </div>
   );

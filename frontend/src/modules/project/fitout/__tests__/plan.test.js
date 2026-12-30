@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvePayment, askPayment, mostFor, payables, returnPayment, stageState, todo } from '../approvals.js';
-import { answersOf, daysLate, derive, doneOf, forecast, history, overdue, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
+import { answersOf, daysLate, derive, doneOf, forecast, history, overdue, paidTo, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
 import { DEFAULTS, numbered, problems, totalDays } from '../template.js';
 
 const START = '2026-12-01';
@@ -125,6 +125,10 @@ describe('baseline and moved dates', () => {
 
 describe('progress of a stage', () => {
   const tasks = (...pcts) => pcts.map((pct) => ({ pct, weight: 1 }));
+  it('adds up what each vendor was paid, the amount held back going to the last stage’s', () => {
+    const s = { vendors: { 1: 'A', 2: 'B' }, payments: { 1: { amount: 5, releasedOn: START }, 2: { amount: 7 }, held: { amount: 3, releasedOn: START } } };
+    expect([paidTo(s, 'A'), paidTo(s, 'B'), paidTo(s, 'C')]).toEqual([5, 3, 0]);
+  });
   it('sets apart the answers the template warns about', () => {
     const f = (id, type) => ({ id, type, label: id, warn: true });
     const fields = [f('accidents', 'number'), f('blocker', 'long'), f('gear', 'tick')];

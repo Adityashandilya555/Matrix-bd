@@ -133,10 +133,12 @@ function Before({ s }) {
   );
 }
 
-export function SiteDrawer({ s, update, onClose }) {
+// `from` is the vendor it was opened from.
+export function SiteDrawer({ s, from, update, onClose }) {
   const [open, setOpen, toStage] = useOpenStage();
   return (
     <Drawer title={s.name} onClose={onClose}>
+      {from && <div><button type="button" className="fo-link fo-back" onClick={onClose}><Icon name="arrow" size={16} />Back to {from}</button></div>}
       {s.po && <div><Link className={`vp-btn big${todo(s).length ? '' : ' primary'}`} to={`?tab=vendors&view=site&site=${s.id}`}>Open site<Icon name="arrow" size={18} /></Link></div>}
       <p className="vp-row"><Status s={s} /><span className="vp-muted">{place(s)}</span></p>
       <ToDo s={s} update={update} onStage={toStage} />
