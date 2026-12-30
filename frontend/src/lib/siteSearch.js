@@ -1,4 +1,3 @@
-// skipcq: JS-0833
 const NOT_A_LETTER_OR_DIGIT = /[^\p{L}\p{M}\p{N}]+/gu;
 
 // Case, punctuation, spacing and doubled letters don't count, so "ca9001" finds
@@ -21,6 +20,7 @@ function oneSlip(typed, word) {
 // True when every typed word appears somewhere in the fields, in any order.
 // Longer words may be one letter off, because people mistype and some saved
 // names are misspelt. Anything with a digit must match, or CA-9001 finds CA-9002.
+// skipcq: JS-0833
 export function matchesSearch(query, fields) {
   const typed = query.trim().split(/\s+/).map(clean).filter(Boolean);
   if (!typed.length) return true;
