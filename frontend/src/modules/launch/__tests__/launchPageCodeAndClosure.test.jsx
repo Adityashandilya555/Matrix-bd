@@ -297,4 +297,23 @@ describe('Launch Sites — Launched tab search', () => {
     await waitFor(() => expect(screen.queryByText('Sainikpuri')).toBeNull());
     expect(screen.getByText('Big Chill')).toBeTruthy();
   });
+
+  it('searches every closure and every launched site, not just the first 50', async () => {
+    const slice = (all) => async ({ limit, offset }) => ({
+      items: all.slice(offset, offset + limit), total: all.length, pendingTotal: all.length, closedTotal: 0,
+    });
+    const fill = (make, id) => Array.from({ length: 60 }, (_, i) => make({ [id]: `x${i}` }));
+    getFCQueue.mockImplementation(slice([...fill(closure, 'siteId'), closure({ siteId: 'far', siteName: 'Far Closure' })]));
+    getLaunchQueue.mockImplementation(slice([...fill(launched, 'site_id'), launched({ site_id: 'far', site_name: 'Far Launch' })]));
+    const user = userEvent.setup();
+    await renderPage();
+
+    await openTab(user, 'Financial Closure');
+    await user.type(screen.getByPlaceholderText(/^Search/), 'far closure');
+    expect(await screen.findByText('Far Closure')).toBeTruthy();
+
+    await openTab(user, 'Launched');
+    await user.type(screen.getByPlaceholderText(/^Search/), 'far launch');
+    expect(await screen.findByText('Far Launch')).toBeTruthy();
+  });
 });

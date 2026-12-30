@@ -8,7 +8,7 @@ import { useSession } from '../../state/SessionContext.jsx';
 import { getDesignQueue } from '../../services/api/designApi.js';
 import { designSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { keyActivate } from '../../lib/a11y.js';
 
@@ -107,12 +107,7 @@ export default function DesignQueuePage() {
       .filter(Boolean).join(' ').toLowerCase().includes(needle));
   const rows = visibleItems.filter((r) => matchesStageFilter(r, stageFilter));
   let emptyText = 'No sites match this filter.';
-  if (needle) emptyText = `No sites match “${search.trim()}”.`;
-  if (needle && hasMore) {
-    emptyText = error
-      ? 'Some sites could not be loaded, so this search is incomplete. Use “View more” to try again.'
-      : 'Searching the remaining sites…';
-  }
+  if (needle) emptyText = emptySearchText(`No sites match “${search.trim()}”.`, { hasMore, error });
 
   const COLS = '120px minmax(200px, 1fr) 120px 170px 110px 120px';
 

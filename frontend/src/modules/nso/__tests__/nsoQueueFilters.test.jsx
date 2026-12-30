@@ -97,4 +97,20 @@ describe('NSO sites table — search and filters', () => {
 
     await waitFor(() => expect(siteNames()).toEqual(['Powai', 'Koramangala', 'Bandra']));
   });
+
+  it('searches and filters the whole queue, not just the first 50 rows', async () => {
+    const all = [
+      ...Array.from({ length: 60 }, (_, i) => row({ siteId: `f${i}`, siteCode: `F-${i}`, siteName: `Filler ${i}` })),
+      ...rows,
+    ];
+    getNsoQueue.mockImplementation(async ({ limit, offset }) => ({ items: all.slice(offset, offset + limit), total: all.length }));
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText('Filler 1');
+    expect(siteNames()).toEqual([]);
+
+    await user.selectOptions(screen.getByLabelText('Filter by NSO stage'), 'complete');
+    await waitFor(() => expect(siteNames()).toEqual(['Bandra']));
+    expect(getNsoQueue).toHaveBeenCalledTimes(2);
+  });
 });

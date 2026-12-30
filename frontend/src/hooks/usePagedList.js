@@ -96,4 +96,12 @@ export function usePagedList(fetchPage, { pageSize = 50, deps = [], loadAll = fa
   return { items, total, status, error, hasMore, loadingMore, loadMore, reload };
 }
 
+// Empty text for a search. Until every batch is in, "no match" isn't established.
+export function emptySearchText(noMatch, { hasMore, error }) {
+  if (!hasMore) return noMatch;
+  return error
+    ? 'Some sites could not be loaded, so this search is incomplete. Use “View more” to try again.'
+    : 'Searching the remaining sites…';
+}
+
 export default usePagedList;

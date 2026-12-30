@@ -484,7 +484,7 @@ async def svc_nso_queue(
                 models.Site.finance_status == "approved",
                 models.Site.ca_code.is_not(None),
             )
-            .order_by(models.Site.updated_at.asc())
+            .order_by(models.Site.updated_at.asc(), models.Site.id)  # id = stable-paging tie-breaker
         )
         total = await count_rows(session, stmt)
         sites = (await session.execute(stmt.limit(limit).offset(offset))).scalars().all()
