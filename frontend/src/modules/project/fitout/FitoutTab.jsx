@@ -13,42 +13,49 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
-import { addDays, daysBetween, daysLate, localToday, overdue, payment, plannedPct, plural, schedule, SITE_TYPE, sum } from './plan.js';
+import { addDays, daysBetween, daysLate, forecast, lateText, localToday, overdue, payment, plannedPct, plural, reported, schedule, SITE_TYPE, sum, vendorsOf, workOf } from './plan.js';
 import { useSampleSites, VENDORS } from './sample.js';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
+// Late or not is decided by the baseline launch date alone.
 function statusOf(site, plan, actual, late, today) {
   if (site.po.status === 'pending') return ['warn', 'Waiting for approval'];
-  if (actual >= 100) return ['ok', 'Complete'];
+  if (actual >= 100) return [late > 0 ? 'warn' : 'ok', `Complete, ${lateText(late)}`];
   const wait = daysBetween(today, plan.start);
   if (wait > 0) return ['muted', `Starts in ${plural(wait, 'day')}`];
-  return late > 0 ? [late > 3 ? 'bad' : 'warn', `${plural(late, 'day')} late`] : ['ok', 'Work on time'];
+  const text = lateText(late);
+  return [late > 3 ? 'bad' : late > 0 ? 'warn' : 'ok', text[0].toUpperCase() + text.slice(1)];
 }
 
-// Days in a row without a report, back from yesterday.
-function missedDays(site, today) {
-  let n = 0;
-  for (let on = addDays(today, -1); on >= site.startDate && !site.reports.some((r) => r.on === on); on = addDays(on, -1)) n += 1;
-  return n;
+// Working days without a report, newest first, up to yesterday or the last finish.
+function missingDays(site, plan, today) {
+  const end = plan.tasks.every((t) => t.doneOn) ? plan.tasks.map((t) => t.doneOn).sort().at(-1) : addDays(today, -1);
+  const out = [];
+  for (let on = end; on >= site.startDate; on = addDays(on, -1)) if (!site.reports.some((r) => r.on === on)) out.push(on);
+  return out;
 }
 
 // Everything the screens show about a site, worked out from what was entered.
 function derive(site, me) {
   const today = localToday();
-  const plan = site.startDate ? schedule(site.siteType, site.startDate, site.work) : null;
+  const work = workOf(site.reports);
+  const plan = site.startDate ? schedule(site.siteType, site.startDate, work) : null;
   // People report the progress; only a stage with every activity finished is full.
-  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(site.progress[s.id] || 0, s.limit - 1)])) : {};
+  const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.done ? s.limit : Math.min(reported(site.reports, s.id), s.limit - 1)])) : {};
   const actual = sum(Object.values(progress), (x) => x);
   const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
     .map((s) => ({ stage: s, ...site.payments[s.id], ...payment(site.payments[s.id].amount, site.budget, s.limit) })) : [];
   const day = plan ? daysBetween(plan.start, today) + 1 : 0;
-  const running = site.po?.status === 'active' && day >= 1 && actual < 100;
-  const late = running ? daysLate(site.siteType, site.startDate, site.work, today) : 0;
+  const begun = site.po?.status === 'active' && day >= 1;
+  const running = begun && actual < 100;
+  const expected = begun ? forecast(site.siteType, site.startDate, work, today) : plan;
+  const late = begun ? daysLate(expected) : 0;
   return {
     ...site, me, today, plan, progress, actual, day, released, running, late,
+    lost: expected?.lost || 0, saved: expected?.saved || 0, vendorNames: vendorsOf(site.vendors),
     overdue: running ? overdue(plan, today) : [],
-    missed: running ? missedDays(site, today) : 0,
+    missing: begun ? missingDays(site, plan, today) : [],
     paid: sum(released, (p) => p.amount),
     overBy: sum(released, (p) => p.overBy),
     planned: plan ? plannedPct(plan, day) : 0,
@@ -57,7 +64,7 @@ function derive(site, me) {
   };
 }
 
-const matches = (s, q) => [s.caCode, s.name, s.city, s.po?.vendor].some((v) => (v || '').toLowerCase().includes(q));
+const matches = (s, q) => [s.caCode, s.name, s.city, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
 
 function Cell({ label, children }) {
   return <div className="fo-cell"><span className="fo-cell-label">{label}</span>{children}</div>;
@@ -74,7 +81,7 @@ function Row({ s, onOpen, children }) {
       <div className="fo-row-id">
         <b>{onOpen ? <button type="button" className="vp-srow-open" onClick={onOpen}>{s.name}</button> : s.name}</b>
         <span className="vp-small vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span>
-        {s.po && <span className="vp-small">{s.po.vendor}</span>}
+        {s.po && <span className="vp-small">{s.vendorNames.join(', ')}</span>}
       </div>
       {children}
       <span className="fo-chev" aria-hidden="true">{onOpen && <Icon name="chevron" size={16} stroke={2} />}</span>
@@ -112,7 +119,8 @@ function RunningCells({ s }) {
       <span className="vp-small vp-num"><b>{Math.round(s.actual)}%</b> <span className="vp-muted">done, baseline {Math.round(s.planned)}%</span></span>
       <span className="vp-bar" aria-hidden="true"><i style={{ width: `${s.actual}%` }} /><b style={{ left: `${s.planned}%` }} /></span>
       {s.overdue.length > 0 && <span className="vp-small vp-late">{plural(s.overdue.length, 'activity', 'activities')} past the end date</span>}
-      {s.missed > 0 && <span className="vp-small vp-muted">No report for {plural(s.missed, 'day')}</span>}
+      {s.lost + s.saved > 0 && <span className="vp-small vp-muted">{[s.lost && `${plural(s.lost, 'day')} lost`, s.saved && `${plural(s.saved, 'day')} saved`].filter(Boolean).join(', ')}</span>}
+      {s.missing.length > 0 && <span className="vp-small vp-muted">{plural(s.missing.length, 'day')} without a report</span>}
     </Cell>
     <Cell label="Paid to vendor">
       <span className="vp-num"><b>{s.paid ? lakh(s.paid) : 'Nothing yet'}</b></span>
@@ -123,8 +131,11 @@ function RunningCells({ s }) {
 }
 
 function IssuePo({ s, onClose, onIssue }) {
-  const [f, setF] = React.useState({ vendor: '', siteType: s.siteType, brand: s.brand });
+  const [f, setF] = React.useState({ vendors: {}, siteType: s.siteType, brand: s.brand });
   const plan = schedule(f.siteType, s.startDate);
+  const names = vendorsOf(f.vendors);
+  const everyStage = names.length === 1 && plan.stages.every((st) => f.vendors[st.id]) ? names[0] : '';
+  const setAll = (v) => setF({ ...f, vendors: Object.fromEntries(plan.stages.map((st) => [st.id, v])) });
   return (
     <Dialog side title={`Issue PO for ${s.name}`} onClose={onClose}>
       <form className="vp-stack" onSubmit={(e) => { e.preventDefault(); onIssue(f); }}>
@@ -133,13 +144,13 @@ function IssuePo({ s, onClose, onIssue }) {
           <div><dt>Initiation date</dt><dd>{fmtDate(s.startDate, true)}</dd></div>
           <div><dt>Approved project budget</dt><dd>{inr(s.budget)}</dd></div>
         </dl>
-        <label className="vp-field" htmlFor="fo-vendor">Vendor
-          <select id="fo-vendor" className="vp-input" required value={f.vendor} onChange={(e) => setF({ ...f, vendor: e.target.value })}>
-            <option value="">Choose a vendor</option>{VENDORS.map((v) => <option key={v}>{v}</option>)}</select></label>
+        <label className="vp-field" htmlFor="fo-vendor">Vendor for every stage
+          <select id="fo-vendor" className="vp-input" value={everyStage} onChange={(e) => setAll(e.target.value)}>
+            <option value="">{names.length ? 'Different vendors, set below' : 'Choose a vendor'}</option>{VENDORS.map((v) => <option key={v}>{v}</option>)}</select></label>
         <div className="vp-grid vp-g4">
           <label className="vp-field" htmlFor="fo-type">Site type
             <select id="fo-type" className="vp-input" value={f.siteType} onChange={(e) => setF({ ...f, siteType: e.target.value })}>
-              <option value="non_mall">High Street, 45 days</option><option value="mall">Mall, 60 days</option></select></label>
+              <option value="non_mall">Non-mall, 45 days</option><option value="mall">Mall, 60 days</option></select></label>
           <label className="vp-field" htmlFor="fo-brand">Brand
             <select id="fo-brand" className="vp-input" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
               <option>BTC</option><option>GOT</option></select></label>
@@ -147,17 +158,35 @@ function IssuePo({ s, onClose, onIssue }) {
         <div className="vp-stack" style={{ gap: 6 }}>
           <h3>Baseline from the initiation date</h3>
           <div className="vp-tbl fo-plain"><table>
-            <thead><tr><th>Stage</th><th>Dates</th><th className="fo-right">Payment limit</th></tr></thead>
+            <thead><tr><th>Stage</th><th className="fo-right">Payment limit</th><th>Vendor</th></tr></thead>
             <tbody>{plan.stages.map((st) => (
-              <tr key={st.id}><td>{st.id}. {st.name}</td><td className="vp-num fo-nowrap">{fmtDate(st.start)} to {fmtDate(st.end)}</td>
-                <td className="vp-num fo-right fo-nowrap">{inr(payment(0, s.budget, st.limit).limitAmount)} <span className="vp-muted">{st.limit}%</span></td></tr>))}</tbody>
+              <tr key={st.id}><td>{st.id}. {st.name}<span className="vp-small vp-muted vp-num fo-block">{fmtDate(st.start)} to {fmtDate(st.end)}</span></td>
+                <td className="vp-num fo-right fo-nowrap">{inr(payment(0, s.budget, st.limit).limitAmount)}<span className="vp-small vp-muted fo-block">{st.limit}%</span></td>
+                <td><select className="vp-input" required aria-label={`Vendor for stage ${st.id}, ${st.name}`} value={f.vendors[st.id] || ''} onChange={(e) => setF({ ...f, vendors: { ...f.vendors, [st.id]: e.target.value } })}>
+                  <option value="">Choose</option>{VENDORS.map((v) => <option key={v}>{v}</option>)}</select></td></tr>))}</tbody>
           </table></div>
           <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with two days planned for the launch.</p>
         </div>
-        <p className="vp-small vp-muted">The business admin approves the PO. Progress and payments open after that.</p>
+        <p className="vp-small vp-muted">The business admin keeps the vendor list and approves the PO. Daily reports and payments open after that.</p>
         <div><button type="submit" className="vp-btn primary">Issue PO</button></div>
       </form>
     </Dialog>
+  );
+}
+
+// Stands in for the business admin's own screen: they are told, they approve
+// nothing here, and a notification stays until they close it.
+function AdminNotices({ sites, onOpen, onClose }) {
+  const open = sites.flatMap((s) => s.notices.filter((n) => !n.closedOn).map((n) => ({ ...n, s })));
+  return (
+    <details className="fo-details"><summary><span className="fo-h2">Sample: the business admin&#39;s notifications <span className="vp-muted vp-num">{open.length}</span></span></summary>
+      {open.length ? <ul className="fo-table">{open.map((n) => (
+        <li key={`${n.s.id}-${n.id}`} className="fo-wait">
+          <div className="fo-row-id"><b><button type="button" className="fo-link" onClick={() => onOpen(n.s)}>{n.s.name}</button></b><span className="vp-small vp-muted">{fmtDate(n.on, true)}, {n.by}</span></div>
+          <span>{n.text}</span>
+          <button type="button" className="vp-btn" aria-label={`Close the notification about ${n.s.name}`} onClick={() => onClose(n.s, n)}>Close</button>
+        </li>))}</ul> : <p className="vp-muted">Nothing to read.</p>}
+    </details>
   );
 }
 
@@ -184,9 +213,10 @@ export default function FitoutTab() {
   const waiting = shown.filter((s) => !s.po && !s.canIssue);
 
   const issue = (s, f) => {
-    update(s.id, () => ({ siteType: f.siteType, brand: f.brand, po: { vendor: f.vendor, issuedOn: s.today, issuedBy: me, status: 'pending' } }),
-      `PO issued to ${f.vendor}, waiting for the business admin`);
-    setIssuing(null); setMsg(`PO for ${s.name} issued to ${f.vendor}. It is with the business admin for approval.`);
+    const to = vendorsOf(f.vendors).join(' and ');
+    update(s.id, () => ({ siteType: f.siteType, brand: f.brand, vendors: f.vendors, po: { issuedOn: s.today, issuedBy: me, status: 'pending' } }),
+      `PO issued to ${to}, waiting for the business admin`);
+    setIssuing(null); setMsg(`PO for ${s.name} issued to ${to}. It is with the business admin for approval.`);
   };
   const accept = (s) => {
     update(s.id, () => ({ startStatus: 'approved' }), `Initiation date ${fmtDate(s.startDate, true)} accepted`);
@@ -227,6 +257,7 @@ export default function FitoutTab() {
                     : 'GFC approved. The initiation date is not set.'}</span>
                 {canEdit && s.gfcOn && s.startStatus === 'proposed' && <button type="button" className="vp-btn" aria-label={`Accept the initiation date for ${s.name}`} onClick={() => accept(s)}>Accept date</button>}
               </li>))}</ul></details>)}
+        <AdminNotices sites={all} onOpen={(s) => go(s.id)} onClose={(s, n) => update(s.id, (x) => ({ notices: x.notices.map((y) => (y.id === n.id ? { ...y, closedOn: s.today } : y)) }), 'Business admin read and closed a notification')} />
         {!shown.length && <div className="vp-card"><p className="fo-flush">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setType('all'); }}>Clear the search</button></p></div>}
       </>)}
       {issuing && <IssuePo s={issuing} onClose={() => setIssuing(null)} onIssue={(f) => issue(issuing, f)} />}

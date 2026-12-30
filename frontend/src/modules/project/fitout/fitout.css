@@ -85,7 +85,8 @@
 .fo-money input:focus-visible { outline: none !important; box-shadow: none !important; }
 .fo-money input::placeholder { font-weight: 400; font-size: 14px; color: var(--zm-fg-3); }
 .fo-paid b { font-size: 18px; }
-.fo-pay { max-width: 560px; }
+.fo-pay { max-width: 560px; display: grid; gap: 14px; }
+.fo .fo-net { margin-bottom: 12px; } .fo-quiet:focus-visible { outline: none !important; box-shadow: none !important; }
 .fo-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; align-items: start; } .fo-two .vp-check { border: 0; padding: 0; } .fo-two .vp-input { width: 100%; }
 
 /* Activities, as the sheet lists them. The daily report adds a line to each. */

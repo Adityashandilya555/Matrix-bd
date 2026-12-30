@@ -7,9 +7,9 @@
 // `templatePayment` is the template's own "Payment %", kept for reference: at
 // stages 1 and 5 it is higher than the limit.
 
-export const SITE_TYPE = { non_mall: 'High Street', mall: 'Mall' };
+export const SITE_TYPE = { non_mall: 'Non-mall', mall: 'Mall' };
 
-// [id, activity, BOQ category, High Street days, Mall days]. The sheet leaves some
+// [id, activity, BOQ category, non-mall days (the sheet's "High Street"), mall days]. The sheet leaves some
 // durations blank: that work runs on the same dates as the timed row above it.
 const STAGES = [
   { id: 1, name: 'Site mobilisation and demolition', limit: 5, templatePayment: 30, tasks: [
@@ -62,55 +62,76 @@ export const localToday = () => new Date().toLocaleDateString('en-CA');
 export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 export const sum = (list, pick) => list.reduce((n, x) => n + (Number(pick(x)) || 0), 0);
 
-// Every date of a site, counted from its initiation date. `base` is the template
-// as it stands: the baseline, which never moves. The other dates follow `work`,
-// { [activity id]: { doneOn, delays: [{ days, on, reason, by }] } }: an activity
-// lasts its baseline days plus the days added to it, or until the day it was
-// finished if that is later, and everything after it moves along. Finishing early
-// does not pull later work forward. Handover is the day before launch.
-export function schedule(siteType, start, work = {}) {
-  const date = (day) => addDays(start, day - 1);
-  let [base, baseFrom, baseTo, from, to] = [0, 1, 0, 1, 0];
-  const stages = STAGES.map((s) => {
-    const [first, baseFirst] = [to + 1, baseTo + 1];
-    const tasks = s.tasks.map(([id, name, boq, highStreet, mall]) => {
-      const own = siteType === 'mall' ? mall : highStreet;
-      if (own) { base = own; baseFrom = baseTo + 1; baseTo += own; from = to + 1; }
-      const { doneOn, delays = [] } = work[id] || {};
-      const days = doneOn ? Math.max(base, daysBetween(date(from), doneOn) + 1) : base + sum(delays, (d) => d.days);
-      to = Math.max(to, from + days - 1);
-      return { id, name, boq, stage: s.id, doneOn, delays, days, start: date(from), end: date(from + days - 1),
-        base: { days: base, start: date(baseFrom), end: date(baseTo) } };
-    });
-    return { ...s, tasks, done: tasks.every((t) => t.doneOn), days: to - first + 1, start: date(first), end: date(to),
-      base: { startDay: baseFirst, days: baseTo - baseFirst + 1, start: date(baseFirst), end: date(baseTo) } };
-  });
-  const last = stages[4].tasks[5];
-  return { stages, tasks: stages.flatMap((s) => s.tasks), days: to, start, handover: addDays(last.start, -1), launch: last.start,
-    base: { days: baseTo, handover: addDays(last.base.start, -1), launch: last.base.start } };
+// What the daily reports say about each activity: { [id]: { doneOn, delays } }.
+// Reports are the only record, so a missed day filled in later, or a changed
+// report, is worked in at its own date.
+export function workOf(reports) {
+  const work = {};
+  [...reports].sort((a, b) => (a.on < b.on ? -1 : 1)).forEach(({ on, by, tasks }) => tasks.forEach(({ id, done, extra, comment }) => {
+    const w = work[id] || (work[id] = { delays: [] });
+    if (w.doneOn) return;
+    if (done) w.doneOn = on;
+    else if (extra) w.delays.push({ days: extra, on, by, reason: comment });
+  }));
+  return work;
 }
 
-// `work` after a daily report. A report can be changed until its day ends, so
-// whatever it said earlier the same day is taken out first.
-export function applyReport(work, { on, by, tasks }) {
-  const next = Object.fromEntries(Object.entries(work).map(([id, w]) => [id,
-    { doneOn: w.doneOn === on ? undefined : w.doneOn, delays: (w.delays || []).filter((d) => d.on !== on) }]));
-  tasks.forEach(({ id, done, extra, comment }) => {
-    const { doneOn, delays = [] } = next[id] || {};
-    next[id] = { doneOn: done ? on : doneOn, delays: !done && extra ? [...delays, { days: extra, on, by, reason: comment }] : delays };
+// Every date of a site, counted from its initiation date. `base` is the template
+// as it stands: the baseline, which never moves. The other dates follow the work:
+// an activity lasts its baseline days plus the days added to it, or until the day
+// it was finished, and what comes after it moves later or earlier to match.
+// `lost` and `saved` are the days steps took over and under their baseline.
+// Handover is the day before launch.
+export function schedule(siteType, start, work = {}) {
+  const date = (day) => addDays(start, day - 1);
+  let [base, baseFrom, baseTo, from, to, lost, saved] = [0, 1, 0, 1, 0, 0, 0];
+  const count = () => { const over = to - from + 1 - base; lost += Math.max(0, over); saved += Math.max(0, -over); };
+  const stages = STAGES.map((s) => {
+    const [first, baseFirst] = [to + 1, baseTo + 1];
+    const tasks = s.tasks.map(([id, name, boq, nonMall, mall]) => {
+      const own = siteType === 'mall' ? mall : nonMall;
+      if (own) { count(); base = own; baseFrom = baseTo + 1; baseTo += own; from = to + 1; }
+      const { doneOn, delays = [] } = work[id] || {};
+      const doneDay = doneOn && daysBetween(start, doneOn) + 1;
+      const firstDay = doneDay ? Math.min(from, doneDay) : from;
+      const lastDay = doneDay || from + base + sum(delays, (d) => d.days) - 1;
+      to = Math.max(to, lastDay);
+      return { id, name, boq, stage: s.id, doneOn, delays, days: lastDay - firstDay + 1, start: date(firstDay), end: date(lastDay),
+        base: { days: base, start: date(baseFrom), end: date(baseTo) } };
+    });
+    const start1 = tasks.reduce((d, t) => (t.start < d ? t.start : d), date(first));
+    return { ...s, tasks, done: tasks.every((t) => t.doneOn), days: daysBetween(start1, date(to)) + 1, start: start1, end: date(to),
+      base: { startDay: baseFirst, days: baseTo - baseFirst + 1, start: date(baseFirst), end: date(baseTo) } };
   });
-  return next;
+  count();
+  const last = stages[4].tasks[5];
+  return { stages, tasks: stages.flatMap((s) => s.tasks), days: to, start, handover: addDays(last.start, -1), launch: last.start, lost, saved,
+    base: { days: baseTo, handover: addDays(last.base.start, -1), launch: last.base.start } };
 }
 
 export const overdue = (plan, today) => plan.tasks.filter((t) => !t.doneOn && t.end < today);
 
-// Days the launch is behind the baseline, counting overdue work as if it
-// finished today, so the figure keeps growing until someone reports on it.
-export function daysLate(siteType, start, work, today) {
-  const late = overdue(schedule(siteType, start, work), today).map((t) => [t.id, { ...work[t.id], doneOn: today }]);
-  const plan = schedule(siteType, start, { ...work, ...Object.fromEntries(late) });
-  return daysBetween(plan.base.launch, plan.launch);
+// The dates if overdue work finishes today, so a delay keeps growing until
+// someone reports on it. One at a time: what follows overdue work is not overdue.
+export function forecast(siteType, start, work, today) {
+  const now = { ...work };
+  let plan = schedule(siteType, start, now);
+  for (let [t] = overdue(plan, today); t; [t] = overdue(plan, today)) {
+    now[t.id] = { ...now[t.id], doneOn: today };
+    plan = schedule(siteType, start, now);
+  }
+  return plan;
 }
+
+// A site is judged only by its launch against the baseline: a step that ran late
+// and another that made up the days leave it on time. Negative is ahead.
+export const daysLate = (plan) => daysBetween(plan.base.launch, plan.launch);
+
+export const lateText = (n) => (n > 0 ? `${plural(n, 'day')} late` : n < 0 ? `${plural(-n, 'day')} ahead` : 'on time');
+// The progress people last reported for a stage. Reports are kept newest first.
+export const reported = (reports, stageId) => reports.find((r) => r.progress?.[stageId] !== undefined)?.progress[stageId] || 0;
+// The vendors of a site, each once, in stage order.
+export const vendorsOf = (vendors) => [...new Set(Object.values(vendors || {}))].filter(Boolean);
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 // How much of the project the baseline expects done by the end of `day`.

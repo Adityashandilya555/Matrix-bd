@@ -37,42 +37,62 @@ describe('fit-out tab', () => {
   it('issues a PO, which opens progress and payments only once it is approved', async () => {
     const user = userEvent.setup();
     renderAt();
-    await user.click(screen.getByRole('button', { name: 'Issue PO for Baner High Street' }));
-    await user.selectOptions(screen.getByLabelText('Vendor'), 'Kaveri Contracts');
+    await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
+    await user.selectOptions(screen.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
+    await user.selectOptions(screen.getByLabelText(/Vendor for stage 4/), 'Northline Fitouts');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Issue PO' }));
-    await user.click(screen.getByRole('button', { name: 'Baner High Street' }));
+    await user.click(screen.getByRole('button', { name: 'Baner Road' }));
     expect(screen.getByLabelText(/Payment for Site mobilisation/)).toBeDisabled();
     await user.click(screen.getByRole('button', { name: /approve as business admin/ }));
     expect(screen.getByLabelText(/Payment for Site mobilisation/)).toBeEnabled();
+    expect(screen.getByRole('group', { name: 'Payment to Kaveri Contracts' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^4\. Equipment/ }));
+    expect(screen.getByRole('group', { name: 'Payment to Northline Fitouts' })).toBeInTheDocument();
   });
 
-  it('asks for extra days when due work is not finished, and moves every later date', async () => {
+  it('asks for extra days when due work is not finished, moves every later date and tells the business admin', async () => {
     const user = userEvent.setup();
-    renderAt('?site=s3'); // day 18: activity 2.4 ends today, 2.2 already took 1 extra day
+    renderAt('?site=s3'); // day 17: 1.2 saved a day, 2.2 lost one, 2.4 ends today
+    expect(screen.getByText('On time')).toBeInTheDocument();
     const row = screen.getByRole('radiogroup', { name: /Flooring tile works/ }).closest('li');
     expect(within(row).getByText(/This is due today. Is it finished/)).toBeInTheDocument();
-    expect(screen.getAllByText(/moved 1 day$/)).toHaveLength(2);
     await user.click(within(row).getByLabelText('Not finished'));
     const days = within(row).getByLabelText('Extra days needed');
     expect(days).toHaveValue(1);
     await user.clear(days);
     await user.type(days, '3');
-    expect(within(row).getByText(/Later activities move 3 days/)).toBeInTheDocument();
+    expect(within(row).getByText(/Later activities move 3 days later/)).toBeInTheDocument();
     const reason = within(row).getByLabelText(/Reason for the extra days/);
     expect(reason).toBeRequired();
     await user.type(reason, 'Tiles short by one box');
     await user.type(screen.getByLabelText('People on site'), '9');
     await user.click(screen.getByRole('button', { name: 'Save today’s report' }));
-    expect(screen.getAllByText(/moved 4 days$/)).toHaveLength(2);
+    expect(screen.getByText('3 days late', { selector: '.vp-pill' })).toBeInTheDocument();
     // Changing the same day's report replaces the days, it does not add them again.
     await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(screen.getAllByText(/moved 4 days$/)).toHaveLength(2);
-    await user.click(within(row).getByLabelText('Finished'));
-    await user.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(screen.getAllByText(/moved 1 day$/)).toHaveLength(2);
-    await user.click(screen.getByRole('tab', { name: 'Stages and payments' }));
-    expect(screen.getByText('4 of 9 activities finished')).toBeInTheDocument();
-    expect(screen.getAllByText(/Tiles short by one box/).length).toBeGreaterThan(0);
+    expect(screen.getByText('3 days late', { selector: '.vp-pill' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'All sites' }));
+    await user.click(screen.getByText(/the business admin's notifications/));
+    expect(screen.getAllByText(/Tiles short by one box\. The site is 3 days late/)).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Close the notification about Indiranagar 12th Main' }));
+    expect(screen.queryByText(/Tiles short by one box/)).toBeNull();
+  });
+
+  it('fills in a missed day as things stood then, and pulls later work forward when it finished early', async () => {
+    const user = userEvent.setup();
+    renderAt('?site=s4'); // day 5: 1.2 was due yesterday, and yesterday has no report
+    expect(screen.getByText('1 day late', { selector: '.vp-pill' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Fill in 1 missed day' }));
+    await user.click(screen.getByLabelText('Finished'));
+    await user.type(screen.getByLabelText('People on site'), '9');
+    await user.click(screen.getByRole('button', { name: /^Save the report for/ }));
+    expect(screen.getByText('On time')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Back to today' }));
+    expect(screen.getByRole('radiogroup')).toHaveAccessibleName(/2.1 Civil masonry/);
+    await user.click(screen.getByLabelText('Finished')); // 1 day instead of 3
+    await user.type(screen.getByLabelText('People on site'), '9');
+    await user.click(screen.getByRole('button', { name: 'Save today’s report' }));
+    expect(screen.getByText('2 days ahead', { selector: '.vp-pill' })).toBeInTheDocument();
   });
 
   it('lists only work that can have started, and lets someone report later work early', async () => {

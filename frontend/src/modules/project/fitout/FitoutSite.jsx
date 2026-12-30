@@ -9,7 +9,8 @@ import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
 import { CHECKLIST, CHECKLIST_ITEMS } from './checklist.js';
 import DailyReport, { ActivityCells, Comments } from './DailyReport.jsx';
-import { daysBetween, payment, plural, schedule, SITE_TYPE } from './plan.js';
+import { daysBetween, lateText, payment, plural, schedule, SITE_TYPE } from './plan.js';
+import { VENDORS } from './sample.js';
 
 const pct = (n) => `${Number(n).toFixed(1).replace(/\.0$/, '')}%`;
 const away = (n) => (n === 0 ? 'Today' : n > 0 ? `In ${plural(n, 'day')}` : `${plural(-n, 'day')} ago`);
@@ -31,7 +32,7 @@ function ChangeStart({ s, onClose, onSave }) {
 
 function Milestones({ s, onChangeStart }) {
   const left = (d) => daysBetween(s.today, d);
-  const note = (k) => (s.plan[k] === s.plan.base[k] ? away(left(s.plan[k])) : `Baseline ${fmtDate(s.plan.base[k])}, moved ${plural(daysBetween(s.plan.base[k], s.plan[k]), 'day')}`);
+  const note = (k) => (s.plan[k] === s.plan.base[k] ? away(left(s.plan[k])) : `Baseline ${fmtDate(s.plan.base[k])}, ${plural(Math.abs(daysBetween(s.plan.base[k], s.plan[k])), 'day')} ${s.plan[k] > s.plan.base[k] ? 'later' : 'earlier'}`);
   const items = [
     ['GFC approved', s.gfcOn, away(left(s.gfcOn))],
     ['PO issued', s.po.issuedOn, s.po.status === 'pending' ? 'Waiting for approval' : `By ${s.po.issuedBy}`],
@@ -89,14 +90,14 @@ function Standing({ s }) {
   );
 }
 
-function Inform({ s, stage, amount, pay, onClose, onSend }) {
+function Inform({ s, stage, vendor, amount, pay, onClose, onSend }) {
   const [note, setNote] = React.useState('');
   return (
     <Dialog title="Inform the business admin" onClose={onClose}>
       <form className="vp-stack" onSubmit={(e) => { e.preventDefault(); onSend(note.trim()); }}>
-        <p>They get these details with a link to {s.name}. {s.payments[stage.id]?.releasedOn ? 'The payment stays as released.' : 'Nothing is paid until you release it.'}</p>
+        <p>They get a notification with these details and a link to {s.name}, and close it once read. You do not need their approval. {s.payments[stage.id]?.releasedOn ? 'The payment stays as released.' : 'Nothing is paid until you release it.'}</p>
         <dl className="vp-kv">
-          <dt>Vendor</dt><dd>{s.po.vendor}</dd>
+          <dt>Vendor</dt><dd>{vendor}</dd>
           <dt>Stage</dt><dd>{stage.id}. {stage.name}</dd>
           <dt>Payment</dt><dd>{inr(amount)}, {pct(pay.pct)} of the budget</dd>
           <dt>Stage limit</dt><dd>{inr(pay.limitAmount)}, {stage.limit}%</dd>
@@ -112,13 +113,15 @@ function Inform({ s, stage, amount, pay, onClose, onSend }) {
 
 function PaymentForm({ s, stage, locked, update }) {
   const saved = s.payments[stage.id];
+  const vendor = s.vendors[stage.id];
   const [editing, setEditing] = React.useState(!saved?.releasedOn);
   const [amount, setAmount] = React.useState(saved?.amount ? String(saved.amount) : '');
   const [asking, setAsking] = React.useState(false);
   const n = Number(amount) || 0;
   const pay = payment(editing ? n : saved.amount, s.budget, stage.limit);
   const told = saved?.informed && saved.informed.amount === (editing ? n : saved.amount) ? saved.informed : null;
-  const save = (fields, text) => update((x) => ({ payments: { ...x.payments, [stage.id]: { ...x.payments[stage.id], ...fields } } }), text);
+  const notice = told && s.notices.find((x) => x.id === `pay-${stage.id}-${told.amount}`);
+  const save = (fields, text, more) => update((x) => ({ ...more?.(x), payments: { ...x.payments, [stage.id]: { ...x.payments[stage.id], ...fields } } }), text);
   const release = (e) => {
     e.preventDefault();
     if (!n || isTooSmall(n)) return;
@@ -129,14 +132,16 @@ function PaymentForm({ s, stage, locked, update }) {
   const inform = (note) => {
     // A payment already released keeps its amount until the new one is released.
     save({ ...(saved?.releasedOn ? {} : { amount: n }), informed: { amount: editing ? n : saved.amount, on: s.today, by: s.me, note } },
-      `Business admin informed: stage ${stage.id} payment is ${inr(pay.overBy)} over its limit`);
+      `Business admin informed: stage ${stage.id} payment is ${inr(pay.overBy)} over its limit`,
+      (x) => { const of = editing ? n : saved.amount; const id = `pay-${stage.id}-${of}`; return { notices: [{ id, on: s.today, by: s.me,
+        text: `Stage ${stage.id} payment of ${inr(of)} to ${vendor} is ${inr(pay.overBy)} over its limit.${note && ` ${note}`}` }, ...x.notices.filter((y) => y.id !== id)] }; });
     setAsking(false);
   };
   // The dialog has its own form, so it stays outside this one: nested, its submit
   // would release the payment too.
   return (<>
     <form onSubmit={release}><fieldset className="fo-field" disabled={locked}>
-      <legend>Payment to {s.po.vendor}</legend>
+      <legend>Payment to {vendor}</legend>
       {editing ? (
         <div className={`fo-money zm-money-frame${pay.over ? ' over' : ''}`}><span aria-hidden="true">₹</span>
           <MoneyInput framed placeholder="Full amount in rupees" aria-label={`Payment for ${stage.name} in rupees`} aria-describedby={`fo-pay-${stage.id}`} value={amount} onChange={(e) => setAmount(e.target.value)} /></div>
@@ -149,7 +154,7 @@ function PaymentForm({ s, stage, locked, update }) {
         </>) : <span className="vp-muted">Up to {inr(pay.limitAmount)}, {stage.limit}% of the project budget.</span>}
       </div>
       {editing && pay.over && !told && <p className="vp-small vp-muted">You can still release it. Inform the business admin so they know why.</p>}
-      {told && <div className="vp-note warn">Business admin informed on {fmtDate(told.on, true)}.{told.note && ` “${told.note}”`}</div>}
+      {told && <div className="vp-note warn">Business admin informed on {fmtDate(told.on, true)}.{told.note && ` “${told.note}”`} {notice?.closedOn ? `They read and closed it on ${fmtDate(notice.closedOn, true)}.` : 'They have not closed it yet.'}</div>}
       <div className="vp-row">
         {pay.over && !told && !isTooSmall(n) && <button type="button" className="vp-btn primary" onClick={() => setAsking(true)}>Inform business admin</button>}
         {editing && <button type="submit" className={`vp-btn${pay.over && !told ? '' : ' primary'}`} disabled={!n || isTooSmall(n)}>Release {n ? inr(n) : 'payment'}</button>}
@@ -157,7 +162,7 @@ function PaymentForm({ s, stage, locked, update }) {
         {editing && saved?.releasedOn && <button type="button" className="vp-btn" onClick={() => { setAmount(String(saved.amount)); setEditing(false); }}>Cancel</button>}
       </div>
     </fieldset></form>
-    {asking && <Inform s={s} stage={stage} amount={editing ? n : saved.amount} pay={pay} onClose={() => setAsking(false)} onSend={inform} />}
+    {asking && <Inform s={s} stage={stage} vendor={vendor} amount={editing ? n : saved.amount} pay={pay} onClose={() => setAsking(false)} onSend={inform} />}
   </>);
 }
 
@@ -179,7 +184,7 @@ function Stage({ s, stage, open, onToggle, locked, update, onReport }) {
     <li id={`fo-stage-${stage.id}`} className={open ? 'fo-stage open' : 'fo-stage'}>
       <div className="fo-stage-head">
         <div className="fo-stage-name"><h3><button type="button" className="vp-srow-open" aria-expanded={open} aria-controls={`fo-body-${stage.id}`} onClick={onToggle}>{stage.id}. {stage.name}</button></h3>
-          <span className={`vp-small ${tone}`}>{text}</span></div>
+          <span className={`vp-small ${tone}`}>{text}</span><span className="vp-small vp-muted">{s.vendors[stage.id]}</span></div>
         <div className="fo-cell"><span className="fo-cell-label">Dates</span><span className="vp-num">{fmtDate(stage.start)} to {fmtDate(stage.end)}</span>
           <span className="vp-small vp-muted">{plural(stage.days, 'day')}{(stage.start !== stage.base.start || stage.end !== stage.base.end) && `. Baseline ${fmtDate(stage.base.start)} to ${fmtDate(stage.base.end)}`}</span></div>
         <div className="fo-cell"><span className="fo-cell-label">Progress</span><span className="vp-num"><b>{progress}</b> <span className="vp-muted">of {stage.limit}%</span></span>
@@ -198,7 +203,13 @@ function Stage({ s, stage, open, onToggle, locked, update, onReport }) {
             <ul aria-label={`Activities of ${stage.name}`}>{stage.tasks.map((t) => (
               <li key={t.id} className="fo-work-row"><ActivityCells t={t} today={s.today}><Comments s={s} id={t.id} /></ActivityCells></li>))}</ul></div>
           {s.running && !stage.done && stage.start <= s.today && <p className="vp-small vp-muted">Progress and dates come from the <button type="button" className="fo-link" onClick={onReport}>daily report</button>.</p>}
-          <div className="fo-pay"><PaymentForm s={s} stage={stage} locked={locked} update={update} /></div>
+          <div className="fo-pay">
+            <label className="vp-field" htmlFor={`fo-vendor-${stage.id}`}>Vendor for this stage
+              <select id={`fo-vendor-${stage.id}`} className="vp-input" disabled={locked || stage.done || Boolean(paid?.releasedOn)} value={s.vendors[stage.id]}
+                onChange={(e) => { const v = e.target.value; update((x) => ({ vendors: { ...x.vendors, [stage.id]: v } }), `Stage ${stage.id} vendor changed from ${s.vendors[stage.id]} to ${v}`); }}>
+                {VENDORS.map((v) => <option key={v}>{v}</option>)}</select>
+              {paid?.releasedOn && <span className="vp-small vp-muted">It cannot change once the stage is paid.</span>}</label>
+            <PaymentForm s={s} stage={stage} locked={locked} update={update} /></div>
         </div>)}
     </li>
   );
@@ -273,7 +284,7 @@ export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
         <button type="button" className="fo-link fo-back" onClick={onBack}><Icon name="arrow" size={14} stroke={2} style={{ transform: 'rotate(180deg)' }} /> All sites</button>
         <div className="vp-row"><h1 className="vp-h1" ref={heading} tabIndex={-1}>{s.name}</h1><span className={`vp-pill ${s.status[0]}`}>{s.status[1]}</span>
           {s.overBy > 0 && <span className="vp-pill bad">Paid {lakh(s.overBy)} over limit</span>}</div>
-        <p className="vp-muted fo-flush">{[s.caCode, s.city, SITE_TYPE[s.siteType], s.brand].join(' · ')} · Vendor <b>{s.po.vendor}</b></p>
+        <p className="vp-muted fo-flush">{[s.caCode, s.city, SITE_TYPE[s.siteType], s.brand].join(' · ')} · {s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'} <b>{s.vendorNames.join(', ')}</b></p>
       </div>
       {pending && (
         <div className="vp-note warn vp-row vp-between"><span><b>Waiting for the business admin&#39;s approval.</b> Progress and payments open once the PO is approved.</span>
@@ -288,6 +299,8 @@ export default function FitoutSite({ s, canEdit, tab, onTab, onBack, update }) {
           {l}{k === 'checklist' && <span className="vp-muted vp-num"> {Object.keys(s.checks).length} of {CHECKLIST_ITEMS.length}</span>}</button>))}</div>
       <div id="fo-panel" role="tabpanel" aria-labelledby={`fo-tab-${tab}`}>
         {tab === 'report' && <DailyReport s={s} canEdit={canEdit} update={update} />}
+        {tab === 'stages' && s.lost + s.saved > 0 && (
+          <p className="fo-net">Steps have lost <b className="vp-late">{plural(s.lost, 'day')}</b> and saved <b className="fo-ok">{plural(s.saved, 'day')}</b> so far. Against the baseline launch of {fmtDate(s.plan.base.launch, true)}, the site is <b>{lateText(s.late)}</b>.</p>)}
         {tab === 'stages' && (
           <div className="fo-table"><div className="fo-stage-head fo-head" aria-hidden="true"><span>Stage</span><span>Dates</span><span>Progress</span><span>Payment</span><span /></div>
             <ol>{s.plan.stages.map((st) => (
