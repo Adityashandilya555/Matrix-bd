@@ -19,6 +19,7 @@ import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const FILTERS = [
   { key: 'all', label: 'All', color: null },
@@ -340,13 +341,9 @@ export default function ModuleHistoryPage({ moduleKey, defaultFilter = 'all' }) 
     return () => { cancelled = true; };
   }, [config, siteId]);
 
-  const filtered = listItems.filter((item) => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return true;
-    return [item.siteCode, item.caCode, item.siteName, item.city, item.submittedByName]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(needle));
-  });
+  const filtered = listItems.filter((item) => matchesSearch(query, [
+    item.siteCode, item.caCode, item.siteName, item.city, item.submittedByName,
+  ]));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>

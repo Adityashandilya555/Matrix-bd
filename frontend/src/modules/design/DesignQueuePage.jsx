@@ -11,6 +11,7 @@ import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const STATUS_LABELS = {
   pending:     { label: 'Awaiting allocation', tone: 'var(--zm-fg-3)' },
@@ -103,8 +104,7 @@ export default function DesignQueuePage() {
   // Search runs before the stage chips, so their counts show where the matches are.
   const visibleItems = items
     .filter((r) => !statusFilter || statusFilter.includes(r.designStatus))
-    .filter((r) => !needle || [r.siteCode, r.siteName, r.city, r.allocatedToName]
-      .filter(Boolean).join(' ').toLowerCase().includes(needle));
+    .filter((r) => matchesSearch(search, [r.siteCode, r.siteName, r.city, r.allocatedToName]));
   const rows = visibleItems.filter((r) => matchesStageFilter(r, stageFilter));
   let emptyText = 'No sites match this filter.';
   if (needle) emptyText = emptySearchText(`No sites match “${search.trim()}”.`, { hasMore, error });

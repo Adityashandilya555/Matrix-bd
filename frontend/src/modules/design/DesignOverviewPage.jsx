@@ -11,6 +11,7 @@ import { getDesignQueue } from '../../services/api/designApi.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { ROUTES } from '../../router/routes.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // Design module overview — four drill-down KPIs over the design queue:
 //   Ⅰ Sites in Design — every site in the queue.
@@ -206,10 +207,9 @@ export default function DesignOverviewPage() {
     ? (KPIS[view] ? items.filter((r) => matchesKpi(r, KPIS[view])) : items)
     : (activeFilter === 'all' ? items : items.filter((r) => matchesKpi(r, KPIS[activeFilter])));
   const stageCounts = Object.fromEntries(STAGE_PILLS.map((p) => [p.id, subset.filter((r) => r.currentStage === p.id).length]));
-  const needle = search.trim().toLowerCase();
   const filtered = subset
     .filter((r) => view ? (stage === 'all' || r.currentStage === stage) : true)
-    .filter((r) => !needle || [r.siteCode, r.siteName, r.city].filter(Boolean).join(' ').toLowerCase().includes(needle));
+    .filter((r) => matchesSearch(search, [r.siteCode, r.siteName, r.city]));
 
   const openRow = (row) => navigate(`${ROUTES.DESIGN}?focus=${encodeURIComponent(row.siteId)}`);
 

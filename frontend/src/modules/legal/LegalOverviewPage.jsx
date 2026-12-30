@@ -12,6 +12,7 @@ import { listPendingChangeRequests } from '../../services/api/changeRequestApi.j
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { ROUTES } from '../../router/routes.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // Legal module overview — four drill-down KPIs over the legal queue +
 // change-request backlog:
@@ -210,7 +211,6 @@ export default function LegalOverviewPage() {
     });
   };
 
-  const needle = search.trim().toLowerCase();
   const filteredRows = queue.items
     .filter((row) => {
       if (view) {
@@ -218,7 +218,7 @@ export default function LegalOverviewPage() {
       }
       return activeFilter === 'all' ? true : row.legalDdStatus === activeFilter;
     })
-    .filter((row) => !needle || [row.siteCode, row.siteName, row.city].join(' ').toLowerCase().includes(needle));
+    .filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city]));
 
   const openRow = (row) => {
     navigate(`${ROUTES.LEGAL}?focus=${encodeURIComponent(row.siteId)}`);

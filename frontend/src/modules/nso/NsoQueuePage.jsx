@@ -9,6 +9,7 @@ import { nsoSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const STATUS_LABELS = {
   pending: 'Pending',
@@ -109,8 +110,7 @@ export default function NsoQueuePage() {
   const [cityFilter, setCityFilter] = React.useState('all');
   const [projectFilter, setProjectFilter] = React.useState('all');
   const [stageFilter, setStageFilter] = React.useState('all');
-  const needle = query.trim().toLowerCase();
-  const filtersActive = Boolean(needle) || cityFilter !== 'all' || projectFilter !== 'all' || stageFilter !== 'all';
+  const filtersActive = Boolean(query.trim()) || cityFilter !== 'all' || projectFilter !== 'all' || stageFilter !== 'all';
   const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
     usePagedList(({ limit, offset }) => getNsoQueue({ limit, offset }), { loadAll: filtersActive || filter !== 'all' });
   const focusId = useFocusSite();
@@ -182,9 +182,8 @@ export default function NsoQueuePage() {
     if (cityFilter !== 'all' && item.city !== cityFilter) return false;
     if (projectFilter !== 'all' && item.projectStatus !== projectFilter) return false;
     if (stageFilter !== 'all' && stageOf(item) !== stageFilter) return false;
-    if (!needle) return true;
-    return `${item.siteCode || ''} ${item.siteName || ''} ${item.city || ''}`.toLowerCase().includes(needle);
-  }), [items, filter, cityFilter, projectFilter, stageFilter, needle]);
+    return matchesSearch(query, [item.siteCode, item.siteName, item.city]);
+  }), [items, filter, cityFilter, projectFilter, stageFilter, query]);
   const COLS = '120px minmax(220px, 1fr) 130px 150px 160px 110px';
 
   return (

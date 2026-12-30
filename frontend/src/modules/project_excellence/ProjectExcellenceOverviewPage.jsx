@@ -8,6 +8,7 @@ import OverviewFilterBar from '../shared/primitives/OverviewFilterBar.jsx';
 import { getPEQueue } from '../../services/api/projectExcellenceApi.js';
 import { ROUTES } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // Project Excellence overview — four KPIs over the PE queue. Each card
 // deep-links into the Pipeline (queue) tab, where the matching status filter
@@ -137,8 +138,7 @@ export default function ProjectExcellenceOverviewPage() {
                : activeFilter === 'budgeting' ? budgetingItems
                : activeFilter === 'approved' ? approvedItems
                : items;
-  const needle = search.trim().toLowerCase();
-  const filteredRows = subset.filter((r) => !needle || [r.siteCode, r.siteName, r.city].join(' ').toLowerCase().includes(needle));
+  const filteredRows = subset.filter((r) => matchesSearch(search, [r.siteCode, r.siteName, r.city]));
 
   const adminReview = items.filter((r) => r.budgetStatus === 'pending_admin').length;
   const cityCount = new Set(items.map((r) => r.city).filter(Boolean)).size;
