@@ -12,8 +12,7 @@ const getVendorHome = vi.fn();
 vi.mock('../../../services/api/vendorPortalApi.js', () => ({
   getVendorMe: (...a) => getVendorMe(...a),
   getVendorHome: (...a) => getVendorHome(...a),
-  getVendorProject: vi.fn(), listVendorUpdates: vi.fn(), acceptVendorPo: vi.fn(),
-  saveVendorInitiation: vi.fn(), submitVendorUpdate: vi.fn(), getVendorStaff: vi.fn(),
+  getVendorProject: vi.fn(), listVendorUpdates: vi.fn(), getVendorStaff: vi.fn(),
   rotateVendorStaffCode: vi.fn(), decideVendorStaff: vi.fn(), saveVendorStaffSites: vi.fn(),
 }));
 vi.mock('../../../services/api/supabaseAuth.js', () => ({ signOut: vi.fn() }));

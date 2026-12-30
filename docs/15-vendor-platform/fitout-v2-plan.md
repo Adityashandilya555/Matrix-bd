@@ -1,5 +1,7 @@
 # Vendor fit-out v2 — plan
 
+> The original plan, kept for its reasons. Since then the vendor portal became view only and both sides' daily reports are kept; `vendor-platform.md` describes what is built.
+
 The request, in the order it was asked, and how each part is built. Assumptions are marked.
 
 ## 1. Joining: two short codes, each approved by whoever issued it

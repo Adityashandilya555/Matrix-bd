@@ -1,6 +1,6 @@
 // skipcq: JS-0833
-// Portal home — KPIs, what needs doing today, and every site this person works
-// on: the company's for a vendor owner, those the owner chose for vendor staff,
+// Portal home, view only — KPIs, warnings, and every site this person may
+// see: the company's for a vendor owner, those the owner chose for vendor staff,
 // and for the client's (Blue Tokai) staff all sites allocated to them, from any
 // vendor, on this one page. Everything shown is computed by GET /vendor/home.
 // Sites with a missing daily update or a phase past its end day are highlighted.
@@ -74,8 +74,8 @@ export default function VendorHome() {
       </div>
       <div className="vp-grid vp-g4">
         <Kpi value={kpis.activeSites ?? 0} label="Active sites" />
-        <Kpi value={kpis.updatesDue ?? 0} label="Updates due today" />
-        <Kpi value={kpis.posToAccept ?? 0} label="Sites to accept" />
+        <Kpi value={kpis.updatesDue ?? 0} label="Sites missing an update" />
+        <Kpi value={kpis.posToAccept ?? 0} label="Sites not accepted yet" />
         <Kpi value={kpis.lateSites ?? 0} label="Sites running late" />
       </div>
       {alerts.length > 0 && (

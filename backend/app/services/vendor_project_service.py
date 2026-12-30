@@ -405,8 +405,6 @@ async def _detail(session: AsyncSession, ctx: _Ctx, tenant_id, p: Any, ups: list
         "today": today_up,
         "last_progress": latest,
         "audience": audience,
-        # Both sides file their own report; Blue Tokai's counts when both did.
-        "can_submit_update": audience in SIDES,
     }
 
 
@@ -449,7 +447,6 @@ async def project_detail_admin(session: AsyncSession, tenant_id: str | UUID, pro
     phases, duration, _ = _schedule(ctx, p, ups)
     out = await _detail(session, ctx, tenant_id, p, ups, "admin")
     out["updates"] = [e for e in _log_entries(ctx, p, ups, phases, duration)["entries"] if not e["missed"]]
-    out["can_submit_update"] = False
     return {**out, **_po_facts(p, await people_on_sites(session, tenant_id))}
 
 
@@ -789,29 +786,26 @@ def _delay_alert(p: dict) -> dict:
             "text": f"{_label(p)}. {worst['name']} is {_days(worst['days'])} past its end day{rest}."}
 
 
-def _update_alert(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> Optional[dict]:
-    """Each side is told to file its own report for today until it has. A day
-    counts as missed only when neither side filed."""
-    if audience not in SIDES or audience in p["sides_today"]:
+def _update_alert(p: dict) -> Optional[dict]:
+    """Days with no report from either side. The portal is view only, so this
+    says what is missing and never asks the reader to file it."""
+    if not p["missed"]:
         return None
-    missed = p["missed"]
-    tail = f" {_days(missed)} missed in a row." if missed else ""
-    due = "overdue" if past_cutoff else f"due by {cutoff}"
-    return {"kind": "update", "project_id": p["id"], "tone": "bad" if past_cutoff else "", "tab": "update",
-            "action": "Update now", "title": f"Daily update {due}:", "text": f"{_label(p)}.{tail}"}
+    return {"kind": "update", "project_id": p["id"], "tone": "warn", "tab": "update", "action": "Open",
+            "title": "No daily update:", "text": f"{_label(p)}. {_days(p['missed'])} without one."}
 
 
-def _home_alerts(p: dict, *, audience: str, past_cutoff: bool, cutoff: str) -> list[dict]:
-    """The to-dos and warnings a site shows on the portal home."""
+def _home_alerts(p: dict, *, audience: str) -> list[dict]:
+    """The warnings a site shows on the portal home."""
     if p["schedule_status"] == "po":
         if audience != "vendor":
             return []
-        return [{"kind": "po", "project_id": p["id"], "tone": "warn", "tab": "init", "action": "Open",
-                 "title": "New site allocated:", "text": f"{_label(p)}. Accept it to confirm you will start on the agreed date."}]
+        return [{"kind": "po", "project_id": p["id"], "tone": "warn", "tab": None, "action": "Open",
+                 "title": "New site allocated:", "text": f"{_label(p)}."}]
     if p["status"] != "active" or p["day"] < 1:
         return []
     out = [_delay_alert(p)] if p["delayed_phases"] else []
-    update = _update_alert(p, audience=audience, past_cutoff=past_cutoff, cutoff=cutoff)
+    update = _update_alert(p)
     return [*out, update] if update else out
 
 
@@ -826,14 +820,13 @@ def _home_kpis(projects: list[dict], alerts: list[dict]) -> dict:
 
 
 async def vendor_home(session: AsyncSession, *, tenant_id: str | UUID, user: dict) -> dict:
-    """KPIs, today's to-dos and every site this person works on."""
+    """KPIs, warnings and every site this person may see."""
     audience = audience_for(user)
     ctx = await tenant_context(session, tenant_id)
     rows = await _project_rows(session, tenant_id, **_portal_scope(user))
     ups = await _updates_for(session, [r["id"] for r in rows])
     projects = [_summary(ctx, r, ups.get(str(r["id"]), [])) for r in rows]
-    cutoff = ctx.settings["update_cutoff_local"].strftime("%H:%M")
-    alerts = [a for p in projects for a in _home_alerts(p, audience=audience, past_cutoff=ctx.past_cutoff, cutoff=cutoff)]
+    alerts = [a for p in projects for a in _home_alerts(p, audience=audience)]
     return {"kpis": _home_kpis(projects, alerts), "alerts": alerts, "projects": projects, "audience": audience}
 
 

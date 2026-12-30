@@ -44,6 +44,17 @@ No vendor data exists until a business admin creates it:
 
 Plan templates are seeded on the tenant's first read. Every screen has an empty state until then.
 
+## The portal is view only
+
+Nobody enters site data in the vendor portal, neither the vendor team nor Blue Tokai people. They see each site's dates, phases, progress curve, initiation details, checklists, change history and daily-update log.
+
+- **On the server:** the routes that used to accept a site, save initiation, tick a checklist or file a daily update answer 403 (`read_only`). `test_vendor_scope.py` fails if a new portal route accepts site data.
+- **Still managed in the portal:** the owner's Team page (code, joining, which staff see which sites). That is access, not site data.
+- **Until the Project module takes over data entry**, no screen can accept a site, fill initiation or file an update. The rules are kept in `accept_po`, `save_initiation` and `submit_today` for it to call. Meanwhile a site not yet accepted stays that way, and active sites collect missed days and turn late. The alert emails are off by default so nobody is chased for data they cannot enter; set `VENDOR_WATCH_INTERVAL_SECS=3600` when the Project screens ship.
+
+> **Source of Truth**
+> - `backend/app/routers/vendor_portal.py` — `read_only`; `frontend/src/modules/vendor-portal/VendorSite.jsx`.
+
 ## Access boundary
 
 | Rule | Where |
@@ -97,7 +108,7 @@ Access is per site, in `vendor_project_members`. One person can be on sites of s
 
 **Where:** the **Allocation** button on Business admin → Vendors → Ongoing fit-outs and on Project → Vendor fit-out (supervisors), or **Allocate** on one site. The **Needs allocation** filter lists the open sites with nobody on them.
 
-**Bell:** the Matrix header shows a bell to anyone allocated to a vendor site, with the number of sites still needing today's update. It is computed live, so it clears once the update is filed, and links to the Vendor login in a new tab.
+**Bell:** the Matrix header shows a bell to anyone allocated to a vendor site, saying where each site stands on daily updates. It is computed live and links to the Vendor login in a new tab. It asks nobody to file anything: the portal is view only.
 
 > **Source of Truth**
 > - `backend/app/services/vendor_allocation_service.py` — `may_allocate`, `set_staff_sites`; `my_allocated_sites` in `vendor_project_service.py`.
@@ -124,7 +135,7 @@ Access is per site, in `vendor_project_members`. One person can be on sites of s
 
 ## Fit-out v2: allocating and running a site
 
-The plan is `docs/15-vendor-platform/fitout-v2-plan.md`.
+The plan is `docs/15-vendor-platform/fitout-v2-plan.md`. The rows on accepting, initiation and daily updates are the service's rules. No screen reaches them at the moment, because [the portal is view only](#the-portal-is-view-only).
 
 | Rule | Where |
 | --- | --- |
@@ -135,7 +146,7 @@ The plan is `docs/15-vendor-platform/fitout-v2-plan.md`.
 | The vendor team accepts the site but no longer picks the date. It fills in people and delivery plan and ticks vendor items. | `accept_po`, `save_initiation` |
 | Once the supervisor, phone, crew size and delivery plan are all saved, initiation is locked for the vendor: it shows values, not inputs. From then on only Blue Tokai people on the site change the details and either checklist. They cannot blank a detail. | `initiation_locked`, `save_initiation` |
 | Every initiation change is kept with who, when, from and to. The vendor, Blue Tokai people, Project and the business admin see the list under the Initiation tab, which is highlighted until opened. A change to a checklist item is shown only to those who can see the item. | `_change_initiation`, `_initiation_history` (`audit_logs`, action `vendor_initiation_changed`), `FitoutTabs` |
-| Only Blue Tokai people (`client_staff`) file the daily update and tick Blue Tokai items. Vendor people see the log. | `submit_today`, `audience_for` |
+| Each side files its own daily report (`vendor_daily_updates.side`). Blue Tokai's counts for progress; the vendor's counts on a day Blue Tokai filed none, and a day is missed only when neither side filed. Only Blue Tokai people tick Blue Tokai items. | `submit_today`, `_counted`, `audience_for` |
 | A phase is late when the day is past its end day and it is under 100%. Late phases and a missing daily update flag the site for attention. | `vendor_schedule.phase_delays`, `_flags` |
 
 **Where the flags show:** the vendor portal home (vendor and Blue Tokai staff), Project → Vendor fit-out, Business admin → Vendors → Ongoing fit-outs, and the business admin's Sites list, where clicking a site opens its fit-out status. Every list has Mall / Non-mall / Needs attention filters; the two Blue Tokai boards also have a search box and the Waiting for approval, Needs allocation and Closed filters.
@@ -162,7 +173,7 @@ A site's PO is one `vendor_projects` row. The vendor portal shows it only while 
 > - `frontend/src/modules/vendor-portal/PoActions.jsx`, `FitoutBoard.jsx`; `ApprovalsPanel` in `VendorsTab.jsx`.
 > - `backend/tests/test_vendor_po_approval_pg.py`.
 
-**Scheduler:** `vendor_watch_service.scan_all` runs hourly (`VENDOR_WATCH_INTERVAL_SECS`, `0` turns it off). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins, the vendor's owner and the Blue Tokai people on that site.
+**Scheduler:** `vendor_watch_service.scan_all` runs every `VENDOR_WATCH_INTERVAL_SECS` (off by default, `3600` for hourly). A new flag is stored once per site, kind and day in `vendor_alerts`, and emails the business admins, the vendor's owner and the Blue Tokai people on that site.
 
 > **Source of Truth**
 > - `backend/app/services/vendor_project_service.py`, `backend/app/services/vendor_watch_service.py`.

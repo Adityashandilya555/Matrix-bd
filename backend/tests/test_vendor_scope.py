@@ -17,7 +17,7 @@ from fastapi import HTTPException
 from app.core import deps
 from app.core.security import AuthError
 from app.rbac.roles import READ_ALL_ROLES, Role
-from app.routers import vendor_admin
+from app.routers import vendor_admin, vendor_portal
 from app.services import vendor_project_service as projects
 from app.services.vendor_service import VENDOR_DETAILS
 
@@ -138,8 +138,6 @@ def test_vendor_is_not_a_read_all_role():
 
 
 def test_every_vendor_portal_route_requires_the_real_vendor_role():
-    from app.routers import vendor_portal
-
     def names(dependant):
         for d in dependant.dependencies:
             yield getattr(d.call, "__qualname__", "")
@@ -148,3 +146,33 @@ def test_every_vendor_portal_route_requires_the_real_vendor_role():
     for route in vendor_portal.router.routes:
         assert any(n.startswith("require_real_role") for n in names(route.dependant)), route.path
 
+
+# ── The portal is view only ──────────────────────────────────────────────────
+
+def _portal_writes() -> dict[str, object]:
+    return {f"{m} {r.path}": r.endpoint for r in vendor_portal.router.routes for m in r.methods if m not in ("GET", "HEAD")}
+
+
+def test_the_only_portal_writes_are_the_owners_team():
+    """A new write route must be the owner's own team, or refuse like the rest."""
+    open_writes = {k for k, fn in _portal_writes().items() if fn is not vendor_portal.read_only}
+    assert open_writes == {
+        "PUT /vendor/staff/{user_id}/sites", "POST /vendor/staff/code/rotate",
+        "POST /vendor/staff/pending/{user_id}/approve", "POST /vendor/staff/pending/{user_id}/reject",
+    }
+
+
+@pytest.mark.parametrize("route", [
+    "POST /vendor/projects/{project_id}/accept", "PUT /vendor/projects/{project_id}/initiation",
+    "PUT /vendor/projects/{project_id}/brand-checks", "PUT /vendor/projects/{project_id}/updates/today",
+])
+async def test_site_data_is_refused_for_everyone_in_the_portal(route):
+    with pytest.raises(HTTPException) as e:
+        await _portal_writes()[route]("p1", _vendor_claims(vendor_role="owner"))
+    assert e.value.status_code == 403 and "view only" in e.value.detail
+
+
+def test_alert_emails_are_off_until_someone_can_enter_the_data():
+    from app.core.config import Settings
+
+    assert Settings.model_fields["vendor_watch_interval_secs"].default == 0

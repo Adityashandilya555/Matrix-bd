@@ -2,10 +2,11 @@
 
 Two kinds of people use it: the vendor team (owner, site_supervisor) and Blue
 Tokai staff (client_staff), who either joined with a Blue Tokai team code or are
-Project people allocated to vendor sites. The services check which may do what:
-the vendor accepts the site and fills in initiation once; Blue Tokai staff
-change it from then on, file the daily update and tick Blue Tokai's checklist
-items.
+Project people allocated to vendor sites. The portal is VIEW ONLY for all of
+them: no site data is entered here, and the routes that used to take it answer
+403 (``read_only``). The rules for that data stay in vendor_project_service
+(accept_po, save_initiation, submit_today) for the Project module to call. The
+one thing still managed here is access: the vendor owner's own team (/staff).
 
 Every route requires the REAL role 'vendor' (require_real_role: no
 business_admin/observer bypass, no override header). Which sites a person sees
@@ -22,7 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import text
 
 from app.core.deps import DbDep
-from app.domain.schemas.vendor import BrandChecksIn, DailyUpdateIn, InitiationIn, StaffSitesIn
+from app.domain.schemas.vendor import StaffSitesIn
 from app.rbac.guards import require_real_role
 from app.rbac.roles import Role
 from app.services import vendor_allocation_service as allocation
@@ -79,37 +80,22 @@ async def project(project_id: str, user: VendorUser, db: DbDep) -> dict:
     return await projects.vendor_project_detail(db, tenant_id=user["tenant_id"], user=user, project_id=project_id)
 
 
+# Kept as routes, not deleted, so a portal tab opened before this change is told
+# why its save failed instead of getting a bare 404 or 405.
 @router.post("/projects/{project_id}/accept")
-async def accept(project_id: str, user: VendorUser, db: DbDep) -> dict:
-    """The vendor team accepts the site (the start date is the client's)."""
-    return await projects.accept_po(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id)
-
-
 @router.put("/projects/{project_id}/initiation")
-async def initiation(project_id: str, body: InitiationIn, user: VendorUser, db: DbDep) -> dict:
-    """Supervisor, crew, delivery plan and checklists: filled in by the vendor
-    once, then changed only by Blue Tokai staff. Returns 409 to the other side."""
-    return await projects.save_initiation(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id,
-                                          body=body.model_dump(exclude_unset=True))
-
-
 @router.put("/projects/{project_id}/brand-checks")
-async def brand_checks(project_id: str, body: BrandChecksIn, user: VendorUser, db: DbDep) -> dict:
-    """The checklist alone, for portal tabs opened before /initiation took it for
-    both sides. Same rules; the current portal does not call it."""
-    return await projects.save_initiation(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, body={"checks": body.checks})
+@router.put("/projects/{project_id}/updates/today")
+async def read_only(project_id: str, _user: VendorUser) -> None:
+    """Refuse site data: the vendor portal is view only."""
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                        detail="The vendor portal is view only. Site details and daily updates can't be entered here.")
 
 
 @router.get("/projects/{project_id}/updates")
 async def updates(project_id: str, user: VendorUser, db: DbDep) -> dict:
     """The daily-update log."""
     return await projects.vendor_update_log(db, tenant_id=user["tenant_id"], user=user, project_id=project_id)
-
-
-@router.put("/projects/{project_id}/updates/today")
-async def submit_today(project_id: str, body: DailyUpdateIn, user: VendorUser, db: DbDep) -> dict:
-    """Submit or edit today's update."""
-    return await projects.submit_today(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, body=body.model_dump())
 
 
 @router.get("/staff")

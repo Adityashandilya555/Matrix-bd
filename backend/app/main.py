@@ -565,7 +565,7 @@ async def lifespan(app: FastAPI):
     integration_ready = await _verify_integration_tables()
     sender_task = _start_integration_sender() if integration_ready else None
 
-    # ── Vendor fit-out scheduler (VENDOR_WATCH_INTERVAL_SECS=0 turns it off).
+    # ── Vendor fit-out scheduler (off by default; VENDOR_WATCH_INTERVAL_SECS turns it on).
     watch_task: asyncio.Task | None = None
     if settings.vendor_watch_interval_secs > 0:
         watch_task = asyncio.create_task(_vendor_watch_loop(settings.vendor_watch_interval_secs))

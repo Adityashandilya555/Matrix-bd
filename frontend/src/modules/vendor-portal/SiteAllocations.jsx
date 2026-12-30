@@ -35,7 +35,7 @@ function SiteRow({ site, people, isAdmin, busy, run }) {
                 onClick={() => run(() => removeFromSite(site.id, u.id), `${nameOf(u)} no longer sees ${label}.`)}>×</button>)}
           </span>
         ))}
-        {!site.people.length && <span className="vp-late vp-small">No one yet. Daily updates need someone here.</span>}
+        {!site.people.length && <span className="vp-late vp-small">No one yet.</span>}
       </div>
       {site.mayAllocate.length ? (
         <div className="vp-row" style={{ flexWrap: 'nowrap' }}>
@@ -96,7 +96,7 @@ export default function SiteAllocations({ isAdmin = false, siteId }) {
     .sort((a, b) => Number(empty(b)) - Number(empty(a))) })).filter((g) => g.sites.length || (!siteId && !onlyEmpty));
   return (
     <div className="vp-stack" style={{ gap: 16 }}>
-      <p className="vp-small vp-muted">These Blue Tokai people file the daily update and keep the initiation details current. They choose Vendor login on the sign-in page and use their usual email and password; all their sites are on one page there.</p>
+      <p className="vp-small vp-muted">These Blue Tokai people can view the site in the vendor portal, which is view only. They choose Vendor login on the sign-in page and use their usual email and password; all their sites are on one page there.</p>
       {msg && <div className={`vp-note ${msg.tone}`} role="status">{msg.text}</div>}
       {state.status === 'loading' && <p className="vp-muted">Loading…</p>}
       {state.status === 'error' && <><p className="vp-error">{state.message}</p><div><button type="button" className="vp-btn" onClick={load}>Try again</button></div></>}

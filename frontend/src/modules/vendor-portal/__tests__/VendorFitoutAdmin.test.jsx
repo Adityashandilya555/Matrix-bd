@@ -306,15 +306,16 @@ describe('the bell in the Matrix header', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('counts the updates due, says where to file them, and clears when the person comes back', async () => {
+  it('says where each site stands without asking anyone to file, and refreshes when the person comes back', async () => {
     api.listMyVendorSites.mockResolvedValue({ items: mine });
     render(<VendorSitesBell />);
-    fireEvent.click(await screen.findByRole('button', { name: 'My vendor sites: 1 daily update due' }));
-    expect(screen.getByText(/No update for 2 days/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'My vendor sites' }));
+    expect(screen.getByText('No update for 2 days')).toBeInTheDocument();
+    expect(screen.queryByText(/file/i)).toBeNull();
     const link = screen.getByRole('link', { name: 'Open the vendor portal' });
     expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
-    api.listMyVendorSites.mockResolvedValue({ items: mine.map((s) => ({ ...s, updateDue: false, updatedToday: true })) });
+    api.listMyVendorSites.mockResolvedValue({ items: mine.map((s) => ({ ...s, missed: 0, updateDue: false, updatedToday: true })) });
     fireEvent.focus(window);
-    expect(await screen.findByRole('button', { name: 'My vendor sites' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText("Today's update is in")).toHaveLength(2));
   });
 });
