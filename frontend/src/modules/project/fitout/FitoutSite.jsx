@@ -73,7 +73,7 @@ function Progress({ s, executives, update, onUpdates, onAdd }) {
   );
 }
 
-function Checklist({ s, update }) {
+function Checklist({ s, update, onStage }) {
   const canEdit = s.mine || s.role === 'supervisor';
   const [owner, setOwner] = React.useState('all');
   const [show, setShow] = React.useState('todo');
@@ -109,6 +109,7 @@ function Checklist({ s, update }) {
           <li key={i.id} className={isDone(i) ? 'done' : undefined}>
             <label><input type="checkbox" checked={isDone(i)} disabled={!canEdit} onChange={() => toggle(i)} /><span className="vp-num vp-muted">{i.id}</span>
               <span>{i.label}<span className="vp-small vp-muted">{[i.owners.join(' and '), i.withWhom && `with ${i.withWhom}`, isDone(i) && `done ${fmtDate(s.checks[i.id].on)} by ${s.checks[i.id].by}`].filter(Boolean).join(', ')}</span></span></label>
+            {i.stage && approved(s) && <button type="button" className="fo-link" onClick={() => onStage(i.stage)}>Stage {i.stage} payment</button>}
           </li>))}</ul></section>))}
     {!groups.length && <p className="vp-muted">{show === 'todo' ? 'Nothing left to do here.' : 'Nothing ticked yet.'}</p>}
   </>);
@@ -144,7 +145,7 @@ export default function FitoutSite({ s, vendors, executives, panel, onPanel, onB
       <ul className="fo-more-rows">{[['checklist', 'Checklist', <StatusPill key="n" tone="info">{Object.keys(s.checks).length} of {items} done</StatusPill>], ['history', 'History', <StatusPill key="n">{plural(s.log.length, 'entry', 'entries')}</StatusPill>]].map(([k, l, note]) => (
         <li key={k}><button type="button" onClick={() => onPanel(k)}><b>{l}</b>{note}<Icon name="chevron" size={17} /></button></li>))}</ul>
       {panel === 'report' && approved(s) && <Updates s={s} onClose={close} onFill={s.mine ? (day) => { setSaid(''); setAdding(day); } : undefined} />}
-      {panel === 'checklist' && <Drawer title="Checklist" onClose={close}><Checklist s={s} update={update} /></Drawer>}
+      {panel === 'checklist' && <Drawer title="Checklist" onClose={close}><Checklist s={s} update={update} onStage={(id) => { close(); toStage(id); }} /></Drawer>}
       {panel === 'history' && <Drawer title="History" onClose={close}><History s={s} /></Drawer>}
       {adding && <UpdatePopup s={s} day={adding} update={update} onClose={() => setAdding(null)} onSaved={(text) => { setAdding(null); setSaid(text); }} />}
     </div>

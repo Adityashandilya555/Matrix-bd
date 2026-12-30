@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvePayment, askPayment, mostFor, payables, returnPayment, stageState, todo } from '../approvals.js';
-import { daysLate, derive, doneOf, forecast, history, overdue, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
+import { answersOf, daysLate, derive, doneOf, forecast, history, overdue, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
 import { DEFAULTS, numbered, problems, totalDays } from '../template.js';
 
 const START = '2026-12-01';
@@ -35,6 +35,7 @@ describe('a template the business admin changed', () => {
     expect(problems(edit((t) => { t.stages[4].tasks.at(-1).days.mall = null; }))).toEqual(['The last activity is the launch, so it needs its own days.']);
     expect(problems(edit((t) => { t.stages[2].tasks[0].days.mall = 1.5; t.fields[0].label = ' '; }))).toHaveLength(2);
     expect(problems(edit((t) => { t.stages = []; }))).toEqual(['Add at least one stage.']);
+    expect(problems(edit((t) => { t.stages[0].tasks[1].weight = 0; }))).toEqual(['Stage 1 has a weight that is not a whole number from 1 to 100.']);
     expect(problems(edit((t) => { t.stages[3].tasks = []; }))).toEqual(['Stage 4 needs at least one activity.']);
   });
   it('dates a site from its own stages, days and launch', () => {
@@ -124,6 +125,12 @@ describe('baseline and moved dates', () => {
 
 describe('progress of a stage', () => {
   const tasks = (...pcts) => pcts.map((pct) => ({ pct, weight: 1 }));
+  it('sets apart the answers the template warns about', () => {
+    const f = (id, type) => ({ id, type, label: id, warn: true });
+    const fields = [f('accidents', 'number'), f('blocker', 'long'), f('gear', 'tick')];
+    expect(answersOf(fields, { answers: { accidents: '0', gear: true } }).bad).toEqual([]);
+    expect(answersOf(fields, { answers: { accidents: '2', blocker: 'No power', gear: false } }).bad).toEqual(['accidents: 2', 'blocker: No power', 'gear: no']);
+  });
   it('counts every activity equally, unless the template weighs them', () => {
     expect(doneOf({ tasks: tasks(100, 50, 0, 0) })).toBe(0.375);
     expect(doneOf({ tasks: [{ pct: 100, weight: 3 }, { pct: 0, weight: 1 }] })).toBe(0.75);

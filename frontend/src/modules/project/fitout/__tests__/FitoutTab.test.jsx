@@ -275,18 +275,34 @@ describe('fit-out tab', () => {
   it('uses a changed template for new POs, and leaves sites under way on theirs', async () => {
     const user = userEvent.setup();
     const admin = renderAdmin('stages');
-    const set = (field, value) => fireEvent.change(field, { target: { value } });
-    const limit = (i) => screen.getAllByLabelText('Progress limit %')[i];
-    set(limit(0), '10');
+    const press = (name) => user.click(screen.getByRole('button', { name }));
+    const pick = (row, item) => user.click(within(screen.getByRole('button', { name: `Options for ${row}` }).nextElementSibling).getByText(item));
+    // Fills in the popup that is open, and applies it.
+    const fill = async (values, yes) => {
+      const popup = within(screen.getByRole('dialog'));
+      Object.entries(values).forEach(([label, value]) => fireEvent.change(popup.getByLabelText(label), { target: { value } }));
+      await user.click(popup.getByRole('button', { name: yes }));
+    };
+    await pick('Site mobilisation and demolition', 'Edit');
+    await fill({ 'Progress limit %': '10' }, 'Apply changes');
+    expect(screen.getByText('Progress limits 105%')).toBeInTheDocument();
     expect(screen.getByText('Progress limits total 105%. They must total 100%.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save template' })).toBeDisabled();
-    set(limit(1), '35');
-    await user.click(screen.getByRole('button', { name: 'Add activity to stage 1' }));
-    set(screen.getByLabelText('Activity 1.3'), 'Site survey');
-    await user.click(screen.getByRole('button', { name: 'Daily report' }));
-    await user.click(screen.getByRole('button', { name: 'Add question' }));
-    set(screen.getByLabelText('Question 7'), 'Weather');
-    await user.click(screen.getByRole('button', { name: 'Save template' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await pick('Civil and MEP first fix', 'Edit');
+    await fill({ 'Progress limit %': '35' }, 'Apply changes');
+    await press('Add activity');
+    await fill({ Name: 'Site survey', 'Non-mall days': '1', 'Mall days': '1', Weight: '2' }, 'Add activity');
+    expect(screen.getByText('Site survey').closest('li')).toHaveTextContent('Share 50%'); // 2 of 1 + 1 + 2
+    // A new stage goes before the one that ends with the launch.
+    await press('Add stage');
+    await fill({ Name: 'Snagging', 'Progress limit %': '1', 'Planned payment %': '0' }, 'Add stage');
+    expect(screen.getAllByRole('button', { expanded: false }).at(-1)).toHaveTextContent('Quality audits, handover and launch');
+    await pick('Snagging', 'Remove');
+    await fill({}, 'Remove stage');
+    await press('Daily report');
+    await press('Add question');
+    await fill({ Name: 'Weather', 'Answer type': 'text' }, 'Add question');
+    await press('Save');
     expect(screen.getByText(/Template version 2 saved/)).toBeInTheDocument();
     admin.unmount();
 

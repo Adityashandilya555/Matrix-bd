@@ -41,7 +41,8 @@ Vendor fit-out in the business admin's portal opens on **Sites**. Payments the p
 - **One card per site**, latest first: its status, how far each stage is, work done, paid, any amount over a limit, and the handover date. A site without an approved PO shows its budget and the steps GFC drawings, initiation date and PO instead. The same list is there as a table, with filters and a search.
 - **Site status** compares work done with what was paid, site by site.
 - **A site opens in a drawer** with its money, dates, stages and latest update. `&site=` in the address opens it directly. **Open site** leads to its page (`view=site`), with work done over time against the plan, the daily updates, checklist and history, all to read.
-- **Template**, **Vendors** (with the total paid to each) and **Notifications** are the other tabs.
+- **Template** has three parts: stages, checklist and daily report. Rows are changed in a popup and moved by dragging or from their "..." menu. Nothing applies until it is saved as a new version. A new stage goes before the last one, which ends with the launch.
+- **Vendors** (with the total paid to each) and **Notifications** are the other tabs.
 
 Until a report says how many days late work needs, the dates shown count each overdue day, so a site's dates always agree with its "days late".
 
@@ -53,7 +54,7 @@ Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js
 | --- | --- | --- |
 | 1 | A stage's limit is a share of the entire allocated budget, checked per stage. Every standard 30% advance goes over the first stage's 5%. | Yes |
 | 2 | The last 10% is held back and asked for and approved like any payment once every stage is approved. | Yes |
-| 3 | Progress is recorded on each task of the open stage. Tasks count equally unless the template gives them other weights. | Yes. Weights are set in the template editor, which comes next |
+| 3 | Progress is recorded on each task of the open stage. Tasks count equally unless the template gives them other weights. | Yes. Each activity's weight is set in its popup in the template editor. The table shows what share of the stage it comes to |
 | 4 | A finished stage goes to the project supervisor, who approves it or sends it back. The next stage's work does not wait. | Yes |
 | 5 | Every payment goes from the executive to the project supervisor to the business admin. Either of the two can send it back with a reason. | Yes |
 | 6 | The supervisor allocates an executive to each site, who fills in its daily updates. The business admin reads them from the site. | Yes |

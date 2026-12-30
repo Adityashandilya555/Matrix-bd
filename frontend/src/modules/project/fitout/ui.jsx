@@ -12,7 +12,14 @@ export function Popup({ title, side = false, wide = false, onClose, children }) 
   const titleId = React.useId();
   // Focus starts on the title, so it is read out first and no button lights up.
   const heading = React.useRef(null);
-  React.useEffect(() => { if (!ref.current.open) ref.current.showModal(); heading.current.focus(); }, []);
+  // Closed by one of its own buttons it is simply removed, so it hands the focus back itself.
+  const from = React.useRef(null);
+  React.useEffect(() => {
+    from.current ??= document.activeElement;
+    if (!ref.current.open) ref.current.showModal();
+    heading.current.focus();
+    return () => { if (document.activeElement === document.body) from.current?.focus?.({ preventScroll: true }); };
+  }, []);
   const close = () => ref.current.close();
   return (
     // Pressing outside closes it too; the close button is the keyboard way. React
@@ -31,24 +38,34 @@ export function Popup({ title, side = false, wide = false, onClose, children }) 
 
 export const Drawer = (props) => <Popup side {...props} />;
 
+// Asks before doing something. `yes` names what the button does.
+export const Confirm = ({ title, text, yes, onYes, onClose }) => (
+  <Popup title={title} onClose={onClose}>
+    <p className="vp-muted">{text}</p>
+    <div className="fo-pop-foot"><button type="button" className="vp-btn big" onClick={onClose}>Cancel</button>
+      <button type="button" className="vp-btn primary big" onClick={() => { onYes(); onClose(); }}>{yes}</button></div>
+  </Popup>
+);
+
 const SPACE = 8; // the least room between a menu and the edge of the window
 
-// A "..." button and its menu. `items` is [{ label, onSelect, danger, disabled }].
-export function Menu({ label, items }) {
+// Shows something under the button before it, or above it when there is no room
+// below, and always inside the window. The browser closes it on Escape and on a
+// press elsewhere. `start` lines it up with the button's left edge.
+function usePopover(start) {
   const id = React.useId();
   const ref = React.useRef(null);
   React.useEffect(() => {
-    const menu = ref.current;
-    const hide = () => menu.togglePopover(false);
-    // Runs after the menu is shown and before it is painted. Under its button,
-    // or above it when there is no room below, and always inside the window.
+    const box = ref.current;
+    const hide = () => box.togglePopover(false);
+    // Runs after it is shown and before it is painted.
     const place = () => {
-      const at = menu.previousElementSibling.getBoundingClientRect();
+      const at = box.previousElementSibling.getBoundingClientRect();
       const [w, h] = [document.documentElement.clientWidth, window.innerHeight];
-      const below = at.bottom + 4 + menu.offsetHeight <= h - SPACE;
-      menu.style.top = `${Math.max(SPACE, below ? at.bottom + 4 : at.top - 4 - menu.offsetHeight)}px`;
-      menu.style.left = `${Math.max(SPACE, Math.min(at.right, w - SPACE) - menu.offsetWidth)}px`;
-      menu.querySelector('button:enabled')?.focus({ preventScroll: true });
+      const below = at.bottom + 4 + box.offsetHeight <= h - SPACE;
+      box.style.top = `${Math.max(SPACE, below ? at.bottom + 4 : at.top - 4 - box.offsetHeight)}px`;
+      box.style.left = `${Math.max(SPACE, Math.min(start ? at.left - 8 : at.right - box.offsetWidth, w - SPACE - box.offsetWidth))}px`;
+      box.querySelector('button:enabled')?.focus({ preventScroll: true });
       // It would stay behind if the page moved under it. Only from here on: reaching
       // the button may have scrolled the page, and that is still being reported.
       window.addEventListener('scroll', hide, true);
@@ -59,9 +76,24 @@ export function Menu({ label, items }) {
       window.removeEventListener('resize', hide);
       if (e.newState === 'open') requestAnimationFrame(place);
     };
-    menu.addEventListener('beforetoggle', toggle);
-    return () => { menu.removeEventListener('beforetoggle', toggle); window.removeEventListener('scroll', hide, true); window.removeEventListener('resize', hide); };
-  }, []);
+    box.addEventListener('beforetoggle', toggle);
+    return () => { box.removeEventListener('beforetoggle', toggle); window.removeEventListener('scroll', hide, true); window.removeEventListener('resize', hide); };
+  }, [start]);
+  return [ref, id];
+}
+
+// An "i" button that explains something.
+export function Tip({ label, children }) {
+  const [ref, id] = usePopover(true);
+  return (<>
+    <button type="button" className="fo-tip" popovertarget={id} aria-label={label}><Icon name="info" size={18} /></button>
+    <div ref={ref} id={id} popover="auto" role="note" className="fo-menu fo-tip-text">{children}</div>
+  </>);
+}
+
+// A "..." button and its menu. `items` is [{ label, onSelect, danger, disabled }].
+export function Menu({ label, items }) {
+  const [ref, id] = usePopover();
   const keys = (e) => {
     const all = [...ref.current.querySelectorAll('button:enabled')];
     const to = { ArrowDown: all.indexOf(document.activeElement) + 1, ArrowUp: all.indexOf(document.activeElement) - 1, Home: 0, End: -1 }[e.key];

@@ -172,9 +172,9 @@ export function derive(saved, me, templates, role) {
 
 export const matches = (s, q) => [s.caCode, s.name, s.city, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
 
-// A report's answers in words, the ones the template marks as warnings apart.
+// A report's answers in words, the ones the template marks as warnings apart. A 0 is no warning.
 export function answersOf(fields, report) {
   const given = fields.map((f) => ({ ...f, value: report.answers[f.id] }));
-  const bad = given.filter((f) => f.warn && (f.type === 'tick' ? !f.value : f.value));
+  const bad = given.filter((f) => f.warn && (f.type === 'tick' ? !f.value : f.type === 'number' ? Number(f.value) : f.value));
   return { bad: bad.map((f) => `${f.label}: ${f.type === 'tick' ? 'no' : f.value}`), rest: given.filter((f) => !bad.includes(f) && f.value) };
 }

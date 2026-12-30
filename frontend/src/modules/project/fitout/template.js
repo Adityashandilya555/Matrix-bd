@@ -5,7 +5,8 @@
 //
 // `limit` is the sheet's "Progress %": what the stage is worth in the project, and
 // the most of the budget its payment may take before the business admin is told.
-// `planned` is the sheet's "Payment %".
+// `planned` is the sheet's "Payment %". An activity's `weight` is how much it counts
+// towards its stage; without one it counts as 1, like the others.
 import { CHECKLIST } from './checklist.js';
 import { sum } from './plan.js';
 
@@ -104,6 +105,7 @@ export function problems(t) {
     if (!s.tasks.length) { out.push(`${at} needs at least one activity.`); return; }
     if (s.tasks.some((x) => !x.name.trim())) out.push(`${at} has an activity without a name.`);
     if (s.tasks.some((x) => Object.values(x.days).some((d) => d !== null && !whole(d, 1, 365)))) out.push(`${at} has days that are not a whole number from 1 to 365.`);
+    if (s.tasks.some((x) => !whole(x.weight ?? 1, 1, 100))) out.push(`${at} has a weight that is not a whole number from 1 to 100.`);
     if (Object.values(s.tasks[0].days).includes(null)) out.push(`${at}’s first activity needs days for both site types.`);
   });
   if (Object.values(t.stages.at(-1).tasks.at(-1)?.days || {}).includes(null)) out.push('The last activity is the launch, so it needs its own days.');
