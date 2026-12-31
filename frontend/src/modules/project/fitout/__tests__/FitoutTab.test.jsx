@@ -221,9 +221,32 @@ describe('fit-out tab', () => {
     expect(screen.getByText('Late · 3 days')).toBeInTheDocument();
     page.unmount();
     renderAdmin('notices');
-    expect(screen.getAllByText(/Tiles short by one box\. The site is 3 days late/)).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: 'Close the notification about Indiranagar 12th Main' }));
-    expect(screen.queryByRole('button', { name: 'Close the notification about Indiranagar 12th Main' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Indiranagar 12th Main' }));
+    expect(within(screen.getByRole('dialog')).getAllByText(/Tiles short by one box\. The site is 3 days late/)).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    const open = Number(screen.getByRole('button', { name: /^Open \d/ }).textContent.replace(/\D/g, ''));
+    await user.click(screen.getByRole('button', { name: 'Close the notification about Indiranagar 12th Main: The site is 3 days late' }));
+    expect(screen.queryByRole('button', { name: 'Indiranagar 12th Main' })).toBeNull();
+    expect(screen.getByRole('button', { name: `Open ${open - 1}` })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Closed \d/ }));
+    expect(screen.getByRole('button', { name: 'Indiranagar 12th Main' }).closest('li')).toHaveTextContent('Closed');
+  });
+
+  it('shows what is known about a site as buttons, and exactly where it lost days', async () => {
+    const user = userEvent.setup();
+    renderAt('');
+    const site = (name) => within(screen.getByRole('button', { name: `Details of ${name}` }).closest('li'));
+    await user.click(site('Saket Citywalk').getByRole('button', { name: 'New Delhi' }));
+    expect(screen.queryByRole('button', { name: 'Details of Lower Parel Arcade' })).toBeNull();
+    await user.click(site('Saket Citywalk').getByRole('button', { name: 'New Delhi' }));
+    expect(site('Lower Parel Arcade').getByRole('button', { name: '₹12.9 L over stage 1 limit' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Details of Saket Citywalk' }));
+    const box = within(screen.getByRole('dialog', { name: 'Saket Citywalk' }));
+    expect(box.getByText(/^Launch is 6 days late: .* 8 days lost and 2 days saved so far\./)).toBeInTheDocument();
+    expect(box.getAllByText(/^\d days? (lost|saved)$/).map((x) => x.textContent)).toEqual(['5 days lost', '3 days lost', '2 days saved']);
+    await user.click(box.getByRole('button', { name: /Waterproofing.*The pond test failed at the drain/ }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Saket Citywalk' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Civil and MEP/, expanded: true })).toBeInTheDocument();
   });
 
   it('fills in a missed day as things stood then, and pulls later work forward when it finished early', async () => {

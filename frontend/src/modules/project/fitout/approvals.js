@@ -3,7 +3,7 @@
 // and released by the business admin. Each of them can send it back with a reason.
 // Changes are returned as [patch, text], ready for the sample's `update`.
 import { inr } from '../../vendor-portal/format.js';
-import { payment, sum } from './plan.js';
+import { money, payment, sum } from './plan.js';
 
 // The part of the budget no stage may use: what the template's planned payments
 // leave over. It is paid like a stage, once every stage is approved.
@@ -52,6 +52,8 @@ const stamp = (s) => ({ by: s.me, on: s.today });
 const pay = (id, fields) => (x) => ({ payments: { ...x.payments, [id]: { ...x.payments[id], ...fields } } });
 const sign = (id, value) => (x) => ({ signoff: { ...x.signoff, [id]: value } });
 
+// What the business admin is told about a payment over its stage's limit.
+export const overTitle = (id, overBy) => `${money(overBy)} over stage ${id} limit`;
 export const overText = (id, amount, vendor, overBy, note) => `Stage ${id} payment of ${inr(amount)} to ${vendor} is ${inr(overBy)} over its limit.${note ? ` ${note}` : ''}`;
 
 export const askPayment = (s, p, amount, note) => [
@@ -62,7 +64,7 @@ export const askPayment = (s, p, amount, note) => [
 export function approvePayment(s, p) {
   if (s.role === 'admin') return [pay(p.id, { releasedOn: s.today, by: s.me }), `Payment of ${inr(p.amount)} for ${p.what} approved and released`];
   const id = `pay-${p.id}-${p.amount}`;
-  const notice = { id, ...stamp(s), text: overText(p.id, p.amount, p.vendor, p.overBy, p.note) };
+  const notice = { id, ...stamp(s), title: overTitle(p.id, p.overBy), vendor: p.vendor, stage: p.id, text: overText(p.id, p.amount, p.vendor, p.overBy, p.note) };
   return [(x) => ({ ...pay(p.id, { checked: stamp(s) })(x), ...(p.over && { notices: [notice, ...x.notices.filter((n) => n.id !== id)] }) }),
     `Payment of ${inr(p.amount)} for ${p.what} approved, now with the business admin`];
 }

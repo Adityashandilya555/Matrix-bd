@@ -35,12 +35,21 @@ export function workOf(reports) {
 // as it stands: the baseline, which never moves. The other dates follow the work:
 // an activity lasts its baseline days plus the days added to it, or until the day
 // it was finished, and what comes after it moves later or earlier to match.
-// `lost` and `saved` are the days steps took over and under their baseline.
+// `lost` and `saved` are the days steps took over and under their baseline, and
+// `moved` says which: each step's days with the activities that finished it.
 // The last activity is the launch; handover is the day before it.
 export function schedule({ template, siteType, startDate: start }, work = {}) {
   const date = (day) => addDays(start, day - 1);
-  let [base, baseFrom, baseTo, from, to, lost, saved] = [0, 1, 0, 1, 0, 0, 0];
-  const count = () => { const over = to - from + 1 - base; lost += Math.max(0, over); saved += Math.max(0, -over); };
+  let [base, baseFrom, baseTo, from, to, lost, saved, step] = [0, 1, 0, 1, 0, 0, 0, []];
+  const moved = [];
+  const count = () => {
+    const over = to - from + 1 - base;
+    lost += Math.max(0, over); saved += Math.max(0, -over);
+    // The last to finish decided the step. Work done ahead of its turn has none.
+    const last = step.filter((x) => x.lastDay === to).map((x) => x.id);
+    if (over) moved.push({ days: over, ids: last.length ? last : [step[0].id] });
+    step = [];
+  };
   const stages = template.stages.map((s) => {
     const [first, baseFirst] = [to + 1, baseTo + 1];
     const tasks = s.tasks.map(({ id, name, boq, days, weight = 1 }) => {
@@ -51,6 +60,7 @@ export function schedule({ template, siteType, startDate: start }, work = {}) {
       const firstDay = doneDay ? Math.min(from, doneDay) : from;
       const lastDay = doneDay || from + base + sum(delays, (d) => d.days) - 1;
       to = Math.max(to, lastDay);
+      step.push({ id, lastDay });
       return { id, name, boq, weight, stage: s.id, pct: doneOn ? 100 : pct, doneOn, delays, days: lastDay - firstDay + 1, start: date(firstDay), end: date(lastDay),
         base: { days: base, start: date(baseFrom), end: date(baseTo) } };
     });
@@ -60,7 +70,7 @@ export function schedule({ template, siteType, startDate: start }, work = {}) {
   });
   count();
   const last = stages.at(-1).tasks.at(-1);
-  return { stages, tasks: stages.flatMap((s) => s.tasks), days: to, start, handover: addDays(last.start, -1), launch: last.start, lost, saved,
+  return { stages, tasks: stages.flatMap((s) => s.tasks), days: to, start, handover: addDays(last.start, -1), launch: last.start, lost, saved, moved,
     base: { days: baseTo, handover: addDays(last.base.start, -1), launch: last.base.start } };
 }
 
@@ -83,11 +93,24 @@ export function forecast(site, work, today) {
 export const daysLate = (plan) => daysBetween(plan.base.launch, plan.launch);
 
 export const lateText = (n) => (n > 0 ? `${plural(n, 'day')} late` : n < 0 ? `${plural(-n, 'day')} ahead` : 'on time');
+// Where a site under way lost and made up days: the activity, how many days, and what
+// was written about it. The most lost days first. `past` is work that should be finished by now,
+// and `also` names the others that ran just as long on the same dates.
+export function movedOf(s) {
+  return s.expected.moved.map(({ days, ids: [id, ...others] }) => {
+    const [now, then] = [s.plan, s.expected].map((plan) => plan.tasks.find((t) => t.id === id));
+    const why = s.reports.flatMap((r) => r.tasks.filter((t) => t.id === id && t.comment && (t.extra || (days > 0 && t.pct === 100))).map((t) => ({ on: r.on, by: r.by, text: t.comment })));
+    return { days, also: others.map((x) => s.plan.tasks.find((t) => t.id === x).name), task: { ...then, doneOn: now.doneOn, pct: now.pct, due: now.end, past: s.overdue.some((t) => t.id === id), why: why.reverse() } };
+  }).sort((a, b) => b.days - a.days);
+}
+
 // How much of a stage is done, 0 to 1. Its activities count equally unless the
 // template gives them other weights.
 export const doneOf = ({ tasks }) => sum(tasks, (t) => t.pct * t.weight) / (100 * sum(tasks, (t) => t.weight));
 // A percentage to show. Nothing reads 100% before it is finished.
 export const whole = (n) => (n >= 100 ? 100 : Math.min(99, Math.round(n)));
+// Less work done than planned by today, as the two percentages on screen show it.
+export const behind = (s) => whole(s.actual) < whole(s.planned);
 // The vendors of a site, each once, in stage order.
 export const vendorsOf = (vendors) => [...new Set(Object.values(vendors || {}))].filter(Boolean);
 // What a vendor was paid on a site. The amount held back goes to whoever does the last stage.

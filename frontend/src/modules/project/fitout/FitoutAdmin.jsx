@@ -7,7 +7,7 @@ import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ROUTES } from '../../../router/routes.js';
 import Icon from '../../shared/primitives/Icon.jsx';
-import { fmtDate } from '../../vendor-portal/format.js';
+import FitoutNotices from './FitoutNotices.jsx';
 import FitoutSite from './FitoutSite.jsx';
 import FitoutSites, { SiteDrawer } from './FitoutSites.jsx';
 import Template, { PARTS, unsaved } from './FitoutTemplate.jsx';
@@ -18,30 +18,7 @@ import { Confirm, Menu, StatusPill } from './ui.jsx';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
-// The business admin is told, approves nothing here, and a notification stays
-// until they close it.
-function Notices({ sites, update }) {
-  const all = sites.flatMap((s) => s.notices.map((n) => ({ ...n, s }))).sort((a, b) => (a.on < b.on ? 1 : -1));
-  const [open, closed] = [all.filter((n) => !n.closedOn), all.filter((n) => n.closedOn)];
-  const close = ({ s, id }) => update(s.id, (x) => ({ notices: x.notices.map((y) => (y.id === id ? { ...y, closedOn: new Date().toLocaleDateString('en-CA') } : y)) }), 'Read and closed a notification');
-  const list = (rows) => (
-    <ul className="fo-table">{rows.map((n) => (
-      <li key={`${n.s.id}-${n.id}`} className="fo-wait">
-        <div className="fo-row-id"><b><Link className="fo-link" to={`${ROUTES.PROJECT_VENDOR_FITOUT}?site=${n.s.id}`}>{n.s.name}</Link></b><span className="vp-small vp-muted">{fmtDate(n.on, true)}, {n.by}</span></div>
-        <span>{n.text}</span>
-        {n.closedOn ? <span className="vp-small vp-muted">Closed {fmtDate(n.closedOn, true)}</span>
-          : <button type="button" className="vp-btn" aria-label={`Close the notification about ${n.s.name}`} onClick={() => close(n)}>Close</button>}
-      </li>))}</ul>);
-  return (
-    <div className="vp-stack">
-      <p>You are told about payments over a stage&#39;s limit, extra days and late finishes. Nothing here waits for your approval.</p>
-      {open.length ? list(open) : <p className="vp-muted">Nothing to read.</p>}
-      {closed.length > 0 && <details className="fo-details"><summary><span className="fo-h2">Closed <span className="vp-muted vp-num">{closed.length}</span></span></summary>{list(closed)}</details>}
-    </div>
-  );
-}
-
-const VIEWS = [['sites', 'Sites', FitoutSites], ['stages', 'Template'], ['vendors', 'Vendors', FitoutVendors], ['notices', 'Notifications', Notices]];
+const VIEWS = [['sites', 'Sites', FitoutSites], ['stages', 'Template'], ['vendors', 'Vendors', FitoutVendors], ['notices', 'Notifications', FitoutNotices]];
 
 export default function FitoutAdmin() {
   const sample = useSample('Business admin');

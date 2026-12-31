@@ -81,7 +81,7 @@ export default function FitoutVendors({ vendors, saveVendor, removeVendor, deriv
         <Drawer title={open.name} onClose={() => onVendor(null)}>
           {open.sites.length ? (<>
             <p className="vp-row"><StatusPill tone="info">{plural(open.sites.length, 'site')}</StatusPill><StatusPill tone="paid">{money(open.paid)} paid</StatusPill></p>
-            <ul className="fo-vendor-sites">{open.sites.map((s) => {
+            <ul className="fo-list-rows">{open.sites.map((s) => {
               const [ids, paid] = [stagesOf(s, open.name), paidTo(s, open.name)];
               return (
                 <li key={s.id}><button type="button" onClick={() => onOpen(s.id)}>

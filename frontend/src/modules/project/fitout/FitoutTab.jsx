@@ -9,82 +9,55 @@
 import React from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useSession } from '../../../state/SessionContext.jsx';
-import Icon from '../../shared/primitives/Icon.jsx';
 import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
-import { fmtDate, inr, lakh } from '../../vendor-portal/format.js';
+import { fmtDate, inr } from '../../vendor-portal/format.js';
 import FitoutSite from './FitoutSite.jsx';
-import { derive, matches, payment, plural, schedule, SITE_TYPE, sum, vendorsOf } from './plan.js';
+import { behind, derive, matches, money, payment, plural, schedule, SITE_TYPE, sum, vendorsOf, whole } from './plan.js';
+import { overTitle } from './approvals.js';
 import { EXECUTIVES, useSample } from './sample.js';
-import { Waiting } from './SiteParts.jsx';
+import SiteDetails from './SiteDetails.jsx';
+import { approved, Waiting } from './SiteParts.jsx';
+import { StatusPill, Tag } from './ui.jsx';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
 
-function Cell({ label, children }) {
-  return <div className="fo-cell"><span className="fo-cell-label">{label}</span>{children}</div>;
-}
-
-const DateCell = ({ label, date, note }) => (
-  <Cell label={label}><span className="vp-num">{date ? fmtDate(date) : <span className="vp-muted">Not set</span>}</span>
-    {note && <span className="vp-small vp-muted">{note}</span>}</Cell>
-);
-
-function Row({ s, onOpen, children }) {
+// One site: its name, then what is known about it as buttons. Where it is and who
+// works there narrow the list to the same; how it stands leads to the exact place.
+function Row({ s, only, go, details, children }) {
+  const now = s.running && s.plan.stages.find((st) => !st.done);
+  const toDetails = { onClick: () => details(s.id), 'aria-haspopup': 'dialog' };
+  const same = (word) => ({ 'aria-pressed': only.on(word), onClick: () => only.set(word) });
+  const begun = approved(s);
   return (
-    <li className="fo-row">
-      <div className="fo-row-id">
-        <b>{onOpen ? <button type="button" className="vp-srow-open" onClick={onOpen}>{s.name}</button> : s.name}</b>
-        <span className="vp-small vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span>
-        {s.po && <span className="vp-small">{s.vendorNames.join(', ')}</span>}
-        {s.po?.status === 'pending' && <span className="vp-small vp-muted">Sent by {s.po.issuedBy}</span>}
-        {!s.po && s.sentBack && <span className="vp-small vp-late">Sent back by {s.sentBack.by}: {s.sentBack.reason}</span>}
+    <li className="fo-line">
+      <div>
+        <h3>{s.po ? <button type="button" onClick={() => go(s.id)}>{s.name}</button> : s.name}{(begun || !s.canIssue) && s.po?.status !== 'pending' && <Tag dot tone={s.status[0]} {...toDetails}>{s.status[1]}</Tag>}</h3>
+        <div className="fo-tags" role="group" aria-label={`Show sites like ${s.name}`}>
+          {[[s.caCode], [s.city, 'pin'], [SITE_TYPE[s.siteType], 'home'], ...s.vendorNames.map((v) => [v, 'users'])].map(([word, icon]) => <Tag key={word} icon={icon} {...same(word)}>{word}</Tag>)}</div>
+        <div className="fo-tags" role="group" aria-label={`How ${s.name} stands`}>
+          {now && <Tag tone="info" onClick={() => go(s.id, null, now.id)}>Stage {now.id}, {now.name}</Tag>}
+          {begun && s.day >= 1 && <Tag tone={behind(s) ? 'warn' : 'ok'} onClick={() => go(s.id, 'report')}>{whole(s.actual)}% done, {whole(s.planned)}% planned</Tag>}
+          {begun ? <Tag tone="paid" onClick={() => go(s.id, null, s.released.at(-1)?.stage.id)}>{s.paid ? `${money(s.paid)} of ${money(s.budget)} paid` : 'Nothing paid yet'}</Tag>
+            : s.budget > 0 && <Tag tone="paid" {...toDetails}>{money(s.budget)} budget</Tag>}
+          {!begun && s.startDate && <Tag icon="calendar" {...toDetails}>Starts {fmtDate(s.startDate)}</Tag>}
+          {s.expected && <Tag icon="calendar" {...toDetails}>Launch {fmtDate(s.expected.launch)}</Tag>}
+          {s.overdue.length > 0 && <Tag tone="bad" {...toDetails}>{plural(s.overdue.length, 'activity', 'activities')} overdue</Tag>}
+          {s.released.filter((p) => p.over).map((p) => <Tag key={p.stage.id} tone="bad" onClick={() => go(s.id, null, p.stage.id)}>{overTitle(p.stage.id, p.overBy)}</Tag>)}
+          {s.missing.length > 0 && <Tag tone="warn" onClick={() => go(s.id, 'report')}>{plural(s.missing.length, 'daily update')} missed</Tag>}</div>
+        {!s.po && s.sentBack && <p className="vp-late">Sent back by {s.sentBack.by}: {s.sentBack.reason}</p>}
       </div>
-      {children}
-      <span className="fo-chev" aria-hidden="true">{onOpen && <Icon name="chevron" size={16} stroke={2} />}</span>
+      <div className="fo-line-do"><button type="button" className="vp-btn big" aria-label={`Details of ${s.name}`} {...toDetails}>Details</button>{children}</div>
     </li>
   );
 }
 
-const Dates = ({ s }) => (<>
-  <DateCell label="GFC approved" date={s.gfcOn} />
-  <DateCell label="Initiation" date={s.startDate} />
-  {['handover', 'launch'].map((k) => (
-    <DateCell key={k} label={k === 'handover' ? 'Handover' : 'Launch'} date={s.expected?.[k]} note={s.expected && s.expected[k] !== s.expected.base[k] && `Baseline ${fmtDate(s.expected.base[k])}`} />))}
-</>);
-
-function Group({ title, hint, rows, columns, children }) {
+function Group({ title, hint, rows, children }) {
   if (!rows.length) return null;
   return (
-    <section className="vp-stack" style={{ gap: 8 }}>
-      <div><h2 className="fo-h2">{title} <span className="vp-muted vp-num">{rows.length}</span></h2>
-        {hint && <p className="vp-small vp-muted fo-flush">{hint}</p>}</div>
-      <div className="fo-table">
-        <div className="fo-row fo-head" aria-hidden="true">
-          {['Site', 'GFC approved', 'Initiation', 'Handover', 'Launch', ...columns].map((c) => <span key={c}>{c}</span>)}<span /></div>
-        <ul>{rows.map(children)}</ul>
-      </div>
-    </section>
+    <section className="fo-group"><h2>{title}<StatusPill>{rows.length}</StatusPill></h2>
+      {hint && <p className="vp-muted">{hint}</p>}
+      <ul className="fo-lines">{rows.map(children)}</ul></section>
   );
-}
-
-function RunningCells({ s }) {
-  const now = s.running && s.plan.stages.find((st) => !st.done);
-  const late = s.released.filter((p) => p.over);
-  return (<>
-    <Cell label="Progress">
-      <span className={`vp-pill ${s.status[0]}`}>{s.status[1]}</span>
-      {now && <span className="vp-small">Stage {now.id}, {now.name}</span>}
-      <span className="vp-small vp-num"><b>{Math.round(s.actual)}%</b> <span className="vp-muted">done, baseline {Math.round(s.planned)}%</span></span>
-      <span className="vp-bar" aria-hidden="true"><i style={{ width: `${s.actual}%` }} /><b style={{ left: `${s.planned}%` }} /></span>
-      {s.overdue.length > 0 && <span className="vp-small vp-late">{plural(s.overdue.length, 'activity', 'activities')} past the end date</span>}
-      {s.lost + s.saved > 0 && <span className="vp-small vp-muted">{[s.lost && `${plural(s.lost, 'day')} lost`, s.saved && `${plural(s.saved, 'day')} saved`].filter(Boolean).join(', ')}</span>}
-      {s.missing.length > 0 && <span className="vp-small vp-muted">{plural(s.missing.length, 'day')} without a report</span>}
-    </Cell>
-    <Cell label="Paid to vendor">
-      <span className="vp-num"><b>{s.paid ? lakh(s.paid) : 'Nothing yet'}</b></span>
-      <span className="vp-small vp-muted vp-num">{((s.paid / s.budget) * 100).toFixed(1)}% of {lakh(s.budget)}</span>
-      {late.map((p) => <span key={p.stage.id} className="vp-small vp-late">Stage {p.stage.id} over its limit</span>)}
-    </Cell>
-  </>);
 }
 
 // The project supervisor's own PO is approved as it is issued. Anyone else's waits for them.
@@ -136,7 +109,7 @@ function IssuePo({ s, vendors, approves, onClose, onIssue }) {
   );
 }
 
-const FILTERS = [['all', 'All'], ['non_mall', SITE_TYPE.non_mall], ['mall', SITE_TYPE.mall]];
+const FILTERS = [['all', 'All'], ['late', 'Late'], ['non_mall', SITE_TYPE.non_mall], ['mall', SITE_TYPE.mall]];
 
 export default function FitoutTab() {
   const { user, role } = useSession();
@@ -155,12 +128,20 @@ export default function FitoutTab() {
   const go = (site, tab, stage) => { setMsg(''); setParams(site ? { site, ...(tab && { tab }), ...(stage && { stage }) } : {}); };
 
   const unread = sum(sites, (s) => s.notices.filter((n) => !n.closedOn).length);
-  const shown = all.filter((s) => (type === 'all' || s.siteType === type) && matches(s, q.trim().toLowerCase()));
+  const shown = all.filter((s) => (type === 'all' || (type === 'late' ? s.late > 0 : s.siteType === type)) && matches(s, q.trim().toLowerCase()));
   const ready = shown.filter((s) => s.canIssue);
   // The latest site comes first.
   const pending = shown.filter((s) => s.po?.status === 'pending');
   const running = shown.filter((s) => s.po?.status === 'active').sort((a, b) => b.late - a.late);
   const waiting = shown.filter((s) => !s.po && !s.canIssue);
+
+  // A site type sets the filter above; any other word goes in the search box. Again takes it off.
+  const only = { on: (word) => word === q || word === SITE_TYPE[type], set: (word) => {
+    const [kind] = FILTERS.find(([, l]) => l === word) || [];
+    if (kind) setType(type === kind ? 'all' : kind); else setQ(q === word ? '' : word);
+  } };
+  const row = { only, go, details: (details) => setParams({ details }) };
+  const detailed = all.find((s) => s.id === params.get('details'));
 
   const issue = (s, f) => {
     const to = vendorsOf(f.vendors).join(' and ');
@@ -170,7 +151,7 @@ export default function FitoutTab() {
     setIssuing(null); setMsg(canEdit ? `PO for ${s.name} issued to ${to}.` : `PO for ${s.name} sent to the project supervisor for approval.`);
   };
   return (
-    <div className="vp-root vp-embedded fo"><div className={`vp-stack fo-page${open ? ' fo-shell' : ''}`}>
+    <div className="vp-root vp-embedded fo"><div className="vp-stack fo-page fo-shell">
       <p className="fo-sample vp-small"><span>Sample data, kept in this browser only. You are {me}, project {canEdit ? 'supervisor' : 'executive'}.</span><button type="button" className="fo-link" onClick={() => { reset(); go(null); }}>Start over</button>
         <Link className="fo-link" to={`/business-admin-preview?tab=vendors`}>Open the business admin&#39;s side{unread > 0 && `, ${unread} to read`}</Link></p>
       {open ? (
@@ -181,36 +162,27 @@ export default function FitoutTab() {
           <h1 className="vp-h1">Vendor fit-out</h1>
           <div className="vp-row">
             <input type="search" className="vp-input fo-find" aria-label="Find a site by name, code, city or vendor" placeholder="Find a site or vendor" value={q} onChange={(e) => setQ(e.target.value)} />
-            <div className="vp-chips" role="group" aria-label="Site type">{FILTERS.map(([k, l]) => (
-              <button key={k} type="button" className="vp-chip" aria-pressed={type === k} onClick={() => setType(k)}>{l}</button>))}</div>
+            <div className="vp-chips" role="group" aria-label="Which sites">{FILTERS.map(([k, l]) => (
+              <button key={k} type="button" className="vp-chip" aria-pressed={type === k} onClick={() => setType(k)}>{l}{k === 'late' && ` ${all.filter((s) => s.late > 0).length}`}</button>))}</div>
           </div>
         </header>
         <div role="status">{msg && <div className="vp-note ok">{msg}</div>}</div>
         <Waiting sites={all} update={update} onOpen={(id, stage) => go(id, null, stage)} />
-        <Group title="PO waiting for approval" hint={canEdit ? 'Check the vendors and approve, or send it back.' : 'With the project supervisor.'} rows={pending} columns={['Project budget', '']}>
-          {(s) => (
-            <Row key={s.id} s={s}><Dates s={s} /><Cell label="Project budget"><span className="vp-num">{lakh(s.budget)}</span></Cell>
-              <div className="fo-cell fo-act"><button type="button" className={`vp-btn${canEdit ? ' primary' : ''}`} aria-label={`${canEdit ? 'Review' : 'Open'} the PO for ${s.name}`} onClick={() => go(s.id)}>{canEdit ? 'Review PO' : 'Open PO'}</button></div></Row>)}
+        <Group title="PO waiting for approval" hint={canEdit ? 'Check the vendors and approve, or send it back.' : 'With the project supervisor.'} rows={pending}>
+          {(s) => <Row key={s.id} s={s} {...row}><button type="button" className={`vp-btn big${canEdit ? ' primary' : ''}`} aria-label={`${canEdit ? 'Review' : 'Open'} the PO for ${s.name}`} onClick={() => go(s.id)}>{canEdit ? 'Review PO' : 'Open PO'}</button></Row>}
         </Group>
-        <Group title="Ready for a PO" hint="GFC is approved and the initiation date is accepted." rows={ready} columns={['Project budget', '']}>
-          {(s) => (
-            <Row key={s.id} s={s}><Dates s={s} /><Cell label="Project budget"><span className="vp-num">{lakh(s.budget)}</span></Cell>
-              <div className="fo-cell fo-act"><button type="button" className="vp-btn primary" aria-label={`Issue PO for ${s.name}`} onClick={() => setIssuing(s)}>Issue PO</button></div></Row>)}
+        <Group title="Ready for a PO" hint="GFC is approved and the initiation date is accepted." rows={ready}>
+          {(s) => <Row key={s.id} s={s} {...row}><button type="button" className="vp-btn primary big" aria-label={`Issue PO for ${s.name}`} onClick={() => setIssuing(s)}>Issue PO</button></Row>}
         </Group>
-        <Group title="With a vendor" rows={running} columns={['Progress', 'Paid to vendor']}>
-          {(s) => <Row key={s.id} s={s} onOpen={() => go(s.id)}><Dates s={s} /><RunningCells s={s} /></Row>}
+        <Group title="With a vendor" rows={running}>
+          {(s) => <Row key={s.id} s={s} {...row}><button type="button" className="vp-btn big" aria-label={`Open ${s.name}`} onClick={() => go(s.id)}>Open site</button></Row>}
         </Group>
-        {waiting.length > 0 && (
-          <details className="fo-details"><summary><span className="fo-h2">Waiting on an earlier step <span className="vp-muted vp-num">{waiting.length}</span></span></summary>
-            <ul className="fo-table">{waiting.map((s) => (
-              <li key={s.id} className="fo-wait">
-                <div className="fo-row-id"><b>{s.name}</b><span className="vp-small vp-muted">{[s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ')}</span></div>
-                <span>{!s.gfcOn ? 'GFC drawings are still in review with Design.'
-                  : s.startStatus === 'proposed' ? `GFC approved ${fmtDate(s.gfcOn)}. Initiation date ${fmtDate(s.startDate, true)} is proposed, not accepted.`
-                    : 'GFC approved. The initiation date is not set.'}</span>
-              </li>))}</ul></details>)}
+        <Group title="Waiting on an earlier step" hint="These need approved GFC drawings and an accepted initiation date first." rows={waiting}>
+          {(s) => <Row key={s.id} s={s} {...row} />}
+        </Group>
         {!shown.length && <div className="vp-card"><p className="fo-flush">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setType('all'); }}>Clear the search</button></p></div>}
       </>)}
+      {detailed && <SiteDetails s={detailed} go={(tab, stage) => go(detailed.id, tab, stage)} onIssue={() => { setParams({}, { replace: true }); setIssuing(detailed); }} onClose={() => setParams({}, { replace: true })} />}
       {issuing && <IssuePo s={issuing} vendors={vendors} approves={canEdit} onClose={() => setIssuing(null)} onIssue={(f) => issue(issuing, f)} />}
     </div></div>
   );

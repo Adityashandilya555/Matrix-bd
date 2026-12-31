@@ -3,14 +3,14 @@
 // replaces this one hook with API calls (docs/15-vendor-platform/fitout-v3-plan.md).
 import React from 'react';
 import { inr } from '../../vendor-portal/format.js';
-import { HELD, heldShare, overText } from './approvals.js';
+import { HELD, heldShare, overText, overTitle } from './approvals.js';
 import { addDays, daysBetween, localToday, payment, schedule, vendorsOf, workOf } from './plan.js';
 import { DEFAULTS, numbered } from './template.js';
 
 const KEY = 'zm:fitout-sample';
 // Raise this when the shape of the sample changes. It is kept inside the data, so a
 // tab that was open during the change cannot pass old data off as new.
-const VERSION = 8;
+const VERSION = 9;
 // Made up, like everything here: never put a real vendor's phone, email, GST number or PAN in this file.
 const vendor = (name, vendorCode, zone, contactName, n, address) => ({ name, vendorCode, zone, contactName, contactPhone: `00000 0000${n}`, contactEmail: `vendor${n}@example.com`,
   gstin: `${zone === 'North' ? '07' : '29'}AAAAA000${n}A1Z${n}`, pan: `AAAAA000${n}A`, address });
@@ -99,7 +99,7 @@ function seed() {
         ...(back ? { back: { ...step(0, ADMIN), reason: back } } : !at && { releasedOn: d(-ago), by: ADMIN }) };
       const { asked, checked, releasedOn } = payments[id];
       const what = held ? 'the amount held back' : `stage ${id}`;
-      if (over && checked) notices.unshift({ id: `pay-${id}-${amount}`, ...checked, text: overText(id, amount, s.vendors[id], overBy, note), ...(closed && { closedOn: d(-closed) }) });
+      if (over && checked) notices.unshift({ id: `pay-${id}-${amount}`, ...checked, title: overTitle(id, overBy), vendor: s.vendors[id], stage: Number(id), text: overText(id, amount, s.vendors[id], overBy, note), ...(closed && { closedOn: d(-closed) }) });
       log.unshift({ ...asked, text: `${inr(amount)} asked for ${what}` });
       if (checked) log.unshift({ ...checked, text: `Payment of ${inr(amount)} for ${what} approved, now with the business admin` });
       if (releasedOn) log.unshift({ on: releasedOn, by: ADMIN, text: `Payment of ${inr(amount)} for ${what} approved and released` });

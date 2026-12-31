@@ -119,12 +119,12 @@ function StatusPopup({ all, onOpen, onClose }) {
 }
 
 // What comes before the work, in order. Each step says who has it.
-function Before({ s }) {
+export function Before({ s }) {
   const accepted = s.startStatus === 'approved';
   const steps = [
     ['GFC drawings', Boolean(s.gfcOn), s.gfcOn ? `Approved ${fmtDate(s.gfcOn, true)}` : 'In review with Design'],
     ['Initiation date', accepted, !s.startDate ? 'Not set yet' : `${fmtDate(s.startDate, true)}, ${accepted ? 'accepted' : 'proposed'}`],
-    ['PO', false, s.po ? `With the project supervisor since ${fmtDate(s.po.issuedOn)}` : s.sentBack ? `Sent back by ${s.sentBack.by}: ${s.sentBack.reason}` : s.canIssue ? 'Ready for the project team to issue' : 'After the initiation date']];
+    ['PO', false, s.po ? `${s.role === 'supervisor' ? 'Waiting for your approval' : 'With the project supervisor'} since ${fmtDate(s.po.issuedOn)}` : s.sentBack ? `Sent back by ${s.sentBack.by}: ${s.sentBack.reason}` : s.canIssue ? (s.role === 'admin' ? 'Ready for the project team to issue' : 'Ready to issue') : 'After the initiation date']];
   const now = steps.findIndex(([, done]) => !done);
   return (
     <ol className="fo-trail">{steps.map(([title, done, text], i) => (

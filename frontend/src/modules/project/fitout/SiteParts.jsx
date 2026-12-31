@@ -24,13 +24,13 @@ export const Money = ({ s }) => (
     ...(approved(s) ? [['Paid', s.paid ? money(s.paid) : 'Nothing yet', s.overBy > 0 && `${money(s.overBy)} over limit`, s.overBy > 0 ? 'over' : 'paid'], ['Left', money(s.budget - s.paid), null, 'left']] : [])]} />
 );
 
-export function Dates({ s }) {
+export function Dates({ s, moved = false }) {
   const { handover, launch, base } = s.expected || {};
   const from = (k) => s.expected && s.expected[k] !== base[k] && `Baseline ${fmtDate(base[k])}`;
   return (
     <Boxes className="dates" items={[
-      ['GFC date', s.gfcOn ? fmtDate(s.gfcOn, true) : 'In review with Design'],
-      ['Project initiation date', s.startDate ? fmtDate(s.startDate, true) : 'Not set', s.startDate && s.startStatus !== 'approved' && 'Proposed, not accepted'],
+      !moved && ['GFC date', s.gfcOn ? fmtDate(s.gfcOn, true) : 'In review with Design'],
+      !moved && ['Project initiation date', s.startDate ? fmtDate(s.startDate, true) : 'Not set', s.startDate && s.startStatus !== 'approved' && 'Proposed, not accepted'],
       ['Handover', handover ? fmtDate(handover, true) : 'After the initiation date', from('handover')],
       ['Launch', launch ? fmtDate(launch, true) : 'After the initiation date', from('launch')]]} />
   );

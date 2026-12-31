@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvePayment, askPayment, mostFor, payables, returnPayment, stageState, todo } from '../approvals.js';
-import { answersOf, daysLate, derive, doneOf, forecast, history, overdue, paidTo, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
+import { addDays, answersOf, daysLate, derive, doneOf, forecast, history, movedOf, overdue, paidTo, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
 import { DEFAULTS, numbered, problems, totalDays } from '../template.js';
 
 const START = '2026-12-01';
@@ -97,6 +97,7 @@ describe('baseline and moved dates', () => {
       2.3: { doneOn: '2026-12-16' }, 2.4: { doneOn: '2026-12-17' } });
     expect([find(p, '1.2').days, find(p, '2.4').days]).toEqual([6, 1]);
     expect([p.launch, daysLate(p), p.lost, p.saved]).toEqual(['2027-01-13', 0, 3, 3]);
+    expect(p.moved).toEqual([{ days: 3, ids: ['1.2'] }, { days: -3, ids: ['2.4'] }]);
   });
   it('keeps later work where it is until everything on the same dates is finished', () => {
     const early = Object.fromEntries(['2.6', '2.7', '2.8'].map((id) => [id, { doneOn: '2026-12-22' }]));
@@ -120,6 +121,18 @@ describe('baseline and moved dates', () => {
     const late = (today) => daysLate(forecast(site('non_mall'), work, today));
     expect(overdue(plan(work), '2026-12-04')).toHaveLength(0);
     expect([late('2026-12-04'), late('2026-12-07'), late('2026-12-20')]).toEqual([0, 3, 16]);
+  });
+  it('says which activities lost the days, all of those that ran over on the same dates, and why', () => {
+    const p = plan();
+    // 1.2 took 2 more days. 2.6, 2.7 and 2.8 share their dates: 2.7 is done, the others are overdue.
+    const work = Object.fromEntries(p.tasks.filter((t) => t.start < find(p, '2.6').start).map((t) => [t.id, { doneOn: addDays(t.end, t.id === '1.1' ? 0 : 2) }]));
+    work['2.7'] = { doneOn: addDays(find(p, '2.7').end, 2) };
+    const today = addDays(find(p, '2.6').end, 5);
+    const reports = [{ on: '2026-12-04', by: 'A', tasks: [{ id: '1.2', pct: 50, extra: 2, comment: 'Rain' }] }];
+    const s = { plan: plan(work), expected: forecast(site('non_mall'), work, today), overdue: overdue(plan(work), today), reports };
+    expect(movedOf(s).map((m) => [m.task.id, m.days, m.task.past, m.also, m.task.why.map((w) => w.text)])).toEqual([
+      ['2.6', 3, true, expect.arrayContaining([find(p, '2.8').name]), []], ['1.2', 2, false, [], ['Rain']]]);
+    expect(s.expected.lost).toBe(5);
   });
 });
 

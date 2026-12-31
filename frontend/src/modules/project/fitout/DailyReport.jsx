@@ -7,7 +7,7 @@
 import React from 'react';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
-import { addDays, answersOf, daysBetween, daysLate, doneOf, history, lateText, plural, schedule, whole, workOf } from './plan.js';
+import { addDays, answersOf, daysBetween, daysLate, doneOf, history, lateText, plural, schedule, vendorsOf, whole, workOf } from './plan.js';
 import { Answers } from './SiteParts.jsx';
 import { Drawer, Popup, StatusPill } from './ui.jsx';
 
@@ -120,7 +120,7 @@ export function UpdatePopup({ s, day, update, onClose, onSaved }) {
       reports: [report, ...x.reports.filter((r) => r.on !== on)].sort((a, b) => (a.on < b.on ? 1 : -1)),
       // One notice per report. Saving it again replaces the notice, and a closed
       // one comes back only if it now says something else.
-      notices: what.length ? [{ id, on: s.today, by: s.me, text: `${what.join(' ')} ${late}`, ...x.notices.find((n) => n.id === id && n.text === `${what.join(' ')} ${late}`) }, ...x.notices.filter((n) => n.id !== id)]
+      notices: what.length ? [{ id, on: s.today, by: s.me, title: daysLate(now) > 0 ? late.slice(0, -1) : 'Work slipped, launch not late', vendor: vendorsOf(slow.map(({ t }) => s.vendors[t.stage])).join(', '), stage: slow[0].t.stage, text: `${what.join(' ')} ${late}`, ...x.notices.find((n) => n.id === id && n.text === `${what.join(' ')} ${late}`) }, ...x.notices.filter((n) => n.id !== id)]
         : x.notices.filter((n) => n.id !== id),
     }), text);
     onSaved(text);

@@ -83,6 +83,11 @@ export function FormPopup({ title, yes, fields, value, hint, wrong, onSave, onCl
   );
 }
 
+// A fact that leads somewhere: it looks like a pill and works as a button.
+export const Tag = ({ tone = 'plain', icon, dot, children, ...rest }) => (
+  <button type="button" className={`fo-pill fo-tag ${tone}${dot ? ' dot' : ''}`} {...rest}>{icon && <Icon name={icon} size={15} />}{children}</button>
+);
+
 const SPACE = 8; // the least room between a menu and the edge of the window
 
 // Shows something under the button before it, or above it when there is no room
