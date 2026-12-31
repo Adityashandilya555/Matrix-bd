@@ -74,7 +74,7 @@ class Fitout:
 
     def po(self, **over):
         shreeji, acme = self.vendors["Shreeji"], self.vendors["Acme"]
-        return {"template": 1, "site_type": "non_mall", "brand": "BTC", "executive_id": self.kabir["sub"],
+        return {"number": "S-1/1", "template": 1, "site_type": "non_mall", "brand": "BTC", "executive_id": self.kabir["sub"],
                 "vendor_ids": {1: shreeji, 2: acme, 3: shreeji, 4: shreeji, 5: shreeji}, **over}
 
     async def issue(self, actor=None, **over):
@@ -109,7 +109,7 @@ async def test_a_po_waits_for_the_supervisor_and_can_go_back(engine, maker):  # 
         await _refused(f.issue(executive_id=f.sup["sub"]), 422)                       # not an executive
 
         site = await f.issue(f.meera, executive_id=f.kabir["sub"])                    # an executive is always their own
-        assert (site["po"]["status"], site["executiveId"], site["log"][0]["text"]) == ("pending", f.meera["sub"], "PO for Shreeji and Acme sent for approval")
+        assert (site["po"]["status"], site["executiveId"], site["log"][0]["text"]) == ("pending", f.meera["sub"], "PO S-1/1 for Shreeji and Acme sent for approval")
         await _refused(f.issue(), 409, "already has a PO")
         await _refused(f.do("approve_po", f.meera), 403)
         await _refused(f.report(1, {"1.1": 100}, f.meera), 409, "not approved yet")
@@ -117,6 +117,7 @@ async def test_a_po_waits_for_the_supervisor_and_can_go_back(engine, maker):  # 
         await f.do("tick", f.meera, item=1, done=True)
         site = await f.do("return_po", f.sup, reason="Use one vendor")
         assert (site["po"], site["sentBack"]["reason"], site["sentBack"]["on"], site["siteType"]) == (None, "Use one vendor", TODAY, "non_mall")
+        assert (site["sentBack"]["deleted"], site["nextNumber"]) == (False, "S-1/2")
         assert await _completion(s, w) == (None, "pending")
         await _refused(f.do("tick", f.sup, item=1, done=True), 409, "no PO")
 
@@ -124,7 +125,9 @@ async def test_a_po_waits_for_the_supervisor_and_can_go_back(engine, maker):  # 
         assert list((await f.site())["checks"]) == [1]                                # ticked before it went back
         await s.execute(text("update vendors set status = 'suspended' where id = :v"), {"v": uuid.UUID(f.vendors["Acme"])})
         await _refused(f.do("approve_po", f.sup), 409, "removed from the list")
-        await f.do("set_vendor", f.sup, stage=2, vendor_id=f.vendors["Shreeji"])
+        await _refused(f.do("set_vendor", f.sup, stages=[1], vendor_id=f.vendors["Acme"]), 422, "from the list")
+        site = await f.do("set_vendor", f.sup, stages=[2], vendor_id=f.vendors["Shreeji"])
+        assert site["log"][0]["text"] == "Vendor of stage 2 changed from Acme to Shreeji"
         site = await f.do("approve_po", f.sup)
         assert (site["po"]["status"], site["po"]["approvedOn"], site["sentBack"]) == ("active", TODAY, None)
         await _refused(f.do("approve_po", f.sup), 409, "already approved")
@@ -197,7 +200,6 @@ async def test_a_stage_goes_to_the_supervisor_and_back(engine, maker):  # noqa: 
         await f.issue()
         await _refused(f.do("decide_stage", f.sup, stage=1, step="approve"), 409)       # not finished
         await f.finish_stage_one()
-        await _refused(f.do("set_vendor", f.sup, stage=1, vendor_id=f.vendors["Acme"]), 409, "cannot change")
         await _refused(f.do("decide_stage", f.kabir, stage=1, step="approve"), 403)
         await _refused(f.do("decide_stage", f.kabir, stage=1, step="resend"), 409)
         await _refused(f.do("decide_stage", f.sup, stage=1, step="back"), 422)
@@ -249,6 +251,150 @@ async def test_a_payment_goes_executive_supervisor_business_admin(engine, maker)
         for step, extra in (("ask_payment", {"note": ""}), ("approve_payment", {}), ("return_payment", {"reason": "No"})):
             await _refused(f.do(step, f.kabir if step == "ask_payment" else f.admin, **over, **extra), 409)
         assert await fitout.waiting_for_admin(s, w["tid"]) == 1                         # the notification
+        await s.rollback()
+
+
+async def test_a_vendor_changes_at_any_time_and_money_stays_with_who_it_was_for(engine, maker):  # noqa: F811
+    w = await _world(engine)
+    async with maker() as s:
+        f = await Fitout.ready(s, w)
+        await f.issue()
+        acme, shreeji = f.vendors["Acme"], f.vendors["Shreeji"]
+
+        async def pay(amount, note="", stage=1):
+            await f.do("ask_payment", f.kabir, stage=stage, amount=amount, note=note)
+            await f.do("approve_payment", f.sup, stage=stage, amount=amount)
+            return await f.do("approve_payment", f.admin, stage=stage, amount=amount)
+
+        for other in (f.kabir, f.admin):
+            await _refused(f.do("set_vendor", other, stages=[1], vendor_id=acme), 403)
+        await _refused(f.do("set_vendor", f.sup, stages=[9], vendor_id=acme), 404)
+        await _refused(f.do("set_vendor", f.sup, stages=[2], vendor_id=acme), 409, "already has this stage")
+        # With a payment waiting: it is still Shreeji's, also when it is approved. Sent back and asked again, it is Acme's.
+        await f.do("ask_payment", f.kabir, stage=3, amount=50_000, note="")
+        site = await f.do("set_vendor", f.sup, stages=[4, 3, 2], vendor_id=acme)
+        assert (site["log"][0]["text"], [site["vendorIds"][n] for n in range(1, 6)]) == (
+            "Vendor of stages 3, 4 changed from Shreeji to Acme", [shreeji, acme, acme, acme, shreeji])
+        assert site["payments"][3]["vendorId"] == shreeji
+        await f.do("return_payment", f.sup, stage=3, amount=50_000, reason="Acme does it now")
+        assert (await f.do("ask_payment", f.kabir, stage=3, amount=50_000, note=""))["payments"][3]["vendorId"] == acme
+
+        # Finished, approved and paid: the money stays Shreeji's, and Acme asks for their own part of the same limit.
+        await f.finish_stage_one()
+        await f.do("decide_stage", f.sup, stage=1, step="approve")
+        await pay(100_000)
+        await _refused(f.do("ask_payment", f.kabir, stage=1, amount=1_000, note=""), 409, "already asked")
+        site = await f.do("set_vendor", f.sup, stages=[1], vendor_id=acme)
+        assert (site["signoff"][1]["status"], site["payments"][1]["vendorId"], site["payments"][1]["before"]) == ("approved", shreeji, [])
+        await _refused(f.do("ask_payment", f.kabir, stage=1, amount=42_001, note=""), 422, "over the stage's limit")
+        await _refused(f.do("ask_payment", f.kabir, stage=1, amount=2_406_000.01, note="All"), 422, "Only ₹24,06,000 is left")   # 25,56,000 - 1,00,000 - 50,000
+        site = await f.do("ask_payment", f.kabir, stage=1, amount=42_000, note="")
+        assert ([(p["vendorId"], p["amount"]) for p in [*site["payments"][1]["before"], site["payments"][1]]], site["payments"][1]["asked"]["on"]) == (
+            [(shreeji, 100_000), (acme, 42_000)], TODAY)
+        await f.do("return_payment", f.sup, stage=1, amount=42_000, reason="More was done")
+        await f.do("ask_payment", f.kabir, stage=1, amount=62_000, note="Extra debris")
+        site = await f.do("approve_payment", f.sup, stage=1, amount=62_000)
+        assert (site["notices"][0]["title"], site["notices"][0]["vendor"], site["notices"][0]["text"]) == ("₹0.2 L over stage 1 limit", "Acme",
+            "Stage 1 payment of ₹62,000 to Acme, after ₹1,00,000 to Shreeji, is ₹20,000 over its limit. Extra debris")
+        site = await f.do("approve_payment", f.admin, stage=1, amount=62_000)
+        assert (site["payments"][1]["releasedOn"], len(site["payments"][1]["before"])) == (TODAY, 1)
+        await _refused(f.do("ask_payment", f.kabir, stage=1, amount=1_000, note="x"), 409, "already asked")
+        await s.rollback()
+
+
+async def test_every_po_has_its_own_number(engine, maker):  # noqa: F811
+    w = await _world(engine)
+    async with maker() as s:
+        f = await Fitout.ready(s, w)
+        assert (await f.site())["nextNumber"] == "S-1/1"
+        await _refused(f.issue(number="  "), 422, "a number")
+        site = await f.issue(f.kabir, number=" BT/4512 ")
+        assert (site["po"]["number"], site["caCode"], site["nextNumber"]) == ("BT/4512", "S-1", "")
+        await _refused(f.do("set_number", f.kabir, number="1"), 403)
+        site = await f.do("set_number", f.sup, number="PO-77")
+        assert (site["po"]["number"], site["log"][0]["text"]) == ("PO-77", "PO number changed from BT/4512 to PO-77")
+        await f.do("set_number", f.sup, number="po-77")                                 # its own number is not taken
+
+        # Another site of the workspace cannot have it, until this PO is deleted.
+        sid = (await s.execute(text("insert into sites (tenant_id, code, name, city, model, design_status, design_approved_at, status, submitted_by) "
+                                    "select tenant_id, 'T-2', 'Second', city, model, 'approved', now(), status, submitted_by from sites where id = :s returning id"), {"s": w["sid"]})).scalar()
+        await s.execute(text("insert into project_reviews (tenant_id, site_id, initialization_date, initialization_status) values (:t, :s, :d, 'approved')"),
+                        {"t": w["tid"], "s": sid, "d": TODAY})
+        second = {"tenant_id": w["tid"], "actor": f.sup, "site_id": sid}
+        assert next(x for x in (await f.all(f.sup))["sites"] if x["id"] == str(sid))["nextNumber"] == ""   # it has no CA code
+        await _refused(fitout.issue_po(s, **second, body=f.po(number="PO-77")), 409, "PO-77 is already the PO of")
+        await f.do("approve_po", f.sup)
+        await f.do("delete_po", f.sup, reason="Wrong site")
+        assert (await fitout.issue_po(s, **second, body=f.po(number="PO-77")))["site"]["po"]["number"] == "PO-77"
+        await s.rollback()
+
+
+async def test_the_supervisor_deletes_a_po_and_nothing_else_is_lost(engine, maker):  # noqa: F811
+    w = await _world(engine)
+    async with maker() as s:
+        f = await Fitout.ready(s, w)
+        await _refused(f.do("delete_po", f.sup, reason="x"), 409, "no PO")
+        await f.issue(f.kabir)
+        await _refused(f.do("delete_po", f.sup, reason="x"), 409, "not approved yet")     # that one is sent back instead
+        await f.do("approve_po", f.sup)
+        await f.do("tick", f.kabir, item=1, done=True)
+        await f.report(1, {"1.1": 100})
+        await f.report(4, {"1.2": (60, 2, "The truck came late")})
+        assert await _completion(s, w) == (w["start"] + timedelta(days=44), "approved")
+        await f.do("ask_payment", f.kabir, stage=1, amount=142_001, note="Advance")
+        await f.do("approve_payment", f.sup, stage=1, amount=142_001)
+        assert await fitout.waiting_for_admin(s, w["tid"]) == 3                           # the payment, and what was said about it and the delay
+        for other in (f.kabir, f.admin):
+            await _refused(f.do("delete_po", other, reason="x"), 403)
+        await _refused(f.do("delete_po", f.sup, reason=" "), 422, "Say why the PO is deleted")
+
+        site = await f.do("delete_po", f.sup, reason="Wrong vendor")
+        assert (site["po"], site["sentBack"]["reason"], site["sentBack"]["deleted"], site["nextNumber"]) == (None, "Wrong vendor", True, "S-1/2")
+        assert (site["reports"], site["payments"], site["notices"], site["vendorIds"]) == ([], {}, [], {})
+        assert await fitout.waiting_for_admin(s, w["tid"]) == 0
+        assert await _completion(s, w) == (None, "pending")                               # as it was before the PO
+        kept = (await s.execute(text("select status, closed_note, (select count(*) from vendor_daily_updates d where d.project_id = p.id) from vendor_projects p where site_id = :s"), {"s": w["sid"]})).one()
+        assert kept == ("cancelled", "Wrong vendor", 2)
+
+        # The next PO on the same dates goes on from what was done.
+        site = await f.issue(number="S-1/2")
+        assert ([r["on"] for r in site["reports"]], list(site["checks"])) == ([w["start"] + timedelta(days=3), w["start"]], [1])
+        assert (site["reports"][0]["tasks"][0]["pct"], site["payments"]) == (60, {})
+        assert await _completion(s, w) == (w["start"] + timedelta(days=44), "approved")
+        await f.do("delete_po", f.sup, reason="It is a mall")
+        assert (await f.issue(number="S-1/3", site_type="mall"))["reports"] == []           # other days, so the dates would not fit
+
+        # Paid money stays, and so does its PO.
+        await f.do("ask_payment", f.kabir, stage=1, amount=10_000, note="")
+        await f.do("approve_payment", f.sup, stage=1, amount=10_000)
+        await f.do("approve_payment", f.admin, stage=1, amount=10_000)
+        await f.do("set_vendor", f.sup, stages=[1], vendor_id=f.vendors["Acme"])
+        await f.do("ask_payment", f.kabir, stage=1, amount=5_000, note="")
+        await _refused(f.do("delete_po", f.sup, reason="x"), 409, "₹10,000 was already paid")
+        await s.rollback()
+
+
+async def test_a_completion_date_the_project_approved_stays_until_the_work_moves_it(engine, maker):  # noqa: F811
+    w = await _world(engine)
+    async with maker() as s:
+        f = await Fitout.ready(s, w)
+        agreed = TODAY + timedelta(days=90)
+        await s.execute(text("update project_reviews set expected_completion_date = :d, expected_completion_status = 'approved' where site_id = :s"), {"d": agreed, "s": w["sid"]})
+        await f.issue()
+        assert await _completion(s, w) == (agreed, "approved")
+        await f.report(1, {"1.1": 100})
+        assert await _completion(s, w) == (agreed, "approved")
+        await f.report(4, {"1.2": (60, 2, "The truck came late")})
+        assert await _completion(s, w) == (w["start"] + timedelta(days=44), "approved")
+        await f.do("delete_po", f.sup, reason="Start again")
+        assert await _completion(s, w) == (agreed, "approved")
+        # Unless someone set another date meanwhile.
+        await f.issue(number="S-1/2")
+        await f.report(6, {"1.2": (70, 1, "Still late")})
+        assert await _completion(s, w) == (w["start"] + timedelta(days=45), "approved")
+        await s.execute(text("update project_reviews set expected_completion_date = :d where site_id = :s"), {"d": TODAY, "s": w["sid"]})
+        await f.do("delete_po", f.sup, reason="Again")
+        assert await _completion(s, w) == (TODAY, "approved")
         await s.rollback()
 
 

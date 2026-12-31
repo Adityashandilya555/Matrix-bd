@@ -138,9 +138,13 @@ describe('baseline and moved dates', () => {
 
 describe('progress of a stage', () => {
   const tasks = (...pcts) => pcts.map((pct) => ({ pct, weight: 1 }));
-  it('adds up what each vendor was paid, the amount held back going to the last stage’s', () => {
-    const s = { vendorIds: { 1: 'A', 2: 'B' }, payments: { 1: { amount: 5, releasedOn: START }, 2: { amount: 7 }, held: { amount: 3, releasedOn: START } } };
-    expect([paidTo(s, 'A'), paidTo(s, 'B'), paidTo(s, 'C')]).toEqual([5, 3, 0]);
+  it('adds up what each vendor was paid, whoever has the stage by now', () => {
+    const s = { vendorIds: { 1: 'C', 2: 'B' }, payments: { 1: { vendorId: 'B', amount: 2, releasedOn: START, before: [{ vendorId: 'A', amount: 5, releasedOn: START }] }, 2: { vendorId: 'B', amount: 7 }, held: { vendorId: 'B', amount: 3, releasedOn: START } } };
+    expect([paidTo(s, 'A'), paidTo(s, 'B'), paidTo(s, 'C')]).toEqual([5, 5, 0]);
+  });
+  it('holds a stage to its limit with what earlier vendors were paid on it', () => {
+    expect(payment(40, 1000, 10, 60)).toMatchObject({ pct: 4, over: false });
+    expect(payment(41, 1000, 10, 60)).toMatchObject({ over: true, overBy: 1 });
   });
   it('sets apart the answers the template warns about', () => {
     const f = (id, type) => ({ id, type, label: id, warn: true });

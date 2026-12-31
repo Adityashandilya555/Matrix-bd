@@ -1220,6 +1220,7 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     closed_note       text,
     template_version  integer,              -- the template it was issued with; empty on an earlier PO
     executive_id      uuid,
+    completion_before jsonb,                -- the project's completion date before this PO moved it
     created_by        uuid,
     created_at        timestamp with time zone NOT NULL DEFAULT now(),
     updated_at        timestamp with time zone NOT NULL DEFAULT now(),
@@ -1236,12 +1237,14 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     CONSTRAINT chk_vendor_projects_po_value CHECK (po_value > 0),
     CONSTRAINT vendor_projects_executive_id_fkey FOREIGN KEY (executive_id) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_projects_template_fkey FOREIGN KEY (tenant_id, template_version) REFERENCES public.vendor_fitout_templates (tenant_id, version),
-    CONSTRAINT chk_vendor_projects_kind CHECK ((vendor_id IS NULL) = (template_version IS NOT NULL))
+    CONSTRAINT chk_vendor_projects_kind CHECK ((vendor_id IS NULL) = (template_version IS NOT NULL) AND (template_version IS NULL OR po_number IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_tenant_vendor ON public.vendor_projects (tenant_id, vendor_id);
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_site ON public.vendor_projects (site_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_projects_open_fitout
     ON public.vendor_projects (site_id) WHERE template_version IS NOT NULL AND status IN ('pending', 'active');
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_projects_po_number
+    ON public.vendor_projects (tenant_id, lower(po_number)) WHERE template_version IS NOT NULL AND status <> 'cancelled';
 
 -- Vendor fit-out v3 (20261231): the vendors, payments, ticks and notifications of a PO with a template.
 CREATE TABLE IF NOT EXISTS public.vendor_project_stages (
@@ -1260,8 +1263,11 @@ CREATE TABLE IF NOT EXISTS public.vendor_project_stages (
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_project_stages_vendor ON public.vendor_project_stages (vendor_id);
 CREATE TABLE IF NOT EXISTS public.vendor_stage_payments (
+    id           uuid NOT NULL DEFAULT uuid_generate_v4(),
     project_id   uuid NOT NULL,
     stage        integer NOT NULL,
+    vendor_id    uuid NOT NULL,
+    earlier      boolean NOT NULL DEFAULT false,
     amount       numeric(14,2) NOT NULL,
     note         text,
     asked_by     uuid,
@@ -1273,16 +1279,19 @@ CREATE TABLE IF NOT EXISTS public.vendor_stage_payments (
     back_by      uuid,
     back_at      timestamp with time zone,
     back_reason  text,
-    CONSTRAINT vendor_stage_payments_pkey PRIMARY KEY (project_id, stage),
+    CONSTRAINT vendor_stage_payments_pkey PRIMARY KEY (id),
     CONSTRAINT vendor_stage_payments_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_stage_payments_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE RESTRICT,
     CONSTRAINT vendor_stage_payments_asked_by_fkey FOREIGN KEY (asked_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_stage_payments_checked_by_fkey FOREIGN KEY (checked_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_stage_payments_released_by_fkey FOREIGN KEY (released_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_stage_payments_back_by_fkey FOREIGN KEY (back_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT chk_vendor_stage_payments_amount CHECK (amount > 0),
     CONSTRAINT chk_vendor_stage_payments_order CHECK (
-        (released_at IS NULL OR checked_at IS NOT NULL) AND (released_at IS NULL OR back_at IS NULL))
+        (released_at IS NULL OR checked_at IS NOT NULL) AND (released_at IS NULL OR back_at IS NULL) AND (released_at IS NOT NULL OR NOT earlier))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_stage_payments_now ON public.vendor_stage_payments (project_id, stage) WHERE NOT earlier;
+CREATE INDEX IF NOT EXISTS idx_vendor_stage_payments_vendor ON public.vendor_stage_payments (vendor_id);
 CREATE TABLE IF NOT EXISTS public.vendor_fitout_checks (
     project_id  uuid NOT NULL,
     item        integer NOT NULL,

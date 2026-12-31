@@ -92,7 +92,7 @@ export function FitoutDetail({ projectId, canEdit = false, onPo, onAllocate }) {
           <h2 style={{ fontSize: 22, marginTop: 8 }}>{p.name}</h2>
           <div className="vp-small vp-muted">{siteFacts(p)} ({p.duration} days)</div>
           <div style={{ marginTop: 4 }}>Vendor: <b>{p.vendorName}</b></div></div>
-        {onPo && <PoActions p={p} onDone={onPo} />}
+        {onPo && <PoActions p={p} onDone={onPo} closeOnly={canEdit} />}
       </div>
       <PoNote p={p} />
       {why && <div className="vp-note bad"><b>Needs attention:</b> {why}.</div>}
@@ -242,7 +242,7 @@ export default function FitoutBoard({ canEdit = false, isAdmin = false, reloadKe
       {msg && <div className="vp-note ok" role="status">{msg}</div>}
       {open ? (<>
         <div><button type="button" className="vp-btn" onClick={() => goTo(null)}>← All sites</button></div>
-        <FitoutDetail key={`${open}:${version}`} projectId={open} canEdit={canEdit} onPo={isAdmin ? onPo : undefined} onAllocate={onAllocate} />
+        <FitoutDetail key={`${open}:${version}`} projectId={open} canEdit={canEdit} onPo={canEdit || isAdmin ? onPo : undefined} onAllocate={onAllocate} />
       </>) : (<>
         <div className="vp-row vp-between">
           <input type="search" className="vp-input" style={{ maxWidth: 380 }} aria-label="Find a vendor site" placeholder="Find by CA code, site, city or vendor" value={q} onChange={(e) => setQ(e.target.value)} />

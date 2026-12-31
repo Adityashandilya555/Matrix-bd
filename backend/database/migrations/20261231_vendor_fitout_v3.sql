@@ -5,8 +5,10 @@
 --
 -- 1. vendor_fitout_templates: one row per saved version, never edited. The app
 --    writes version 1 (the Projects Tracker sheet) the first time it is read.
--- 2. vendor_projects gains the template version it was issued with and the
---    executive of the site. A PO with a version has no single vendor: its vendors
+-- 2. vendor_projects gains the template version it was issued with, the
+--    executive of the site, and what the Project module's expected completion date
+--    was before the PO moved it ({date, status}), to put back if the PO is deleted.
+--    A PO with a version always has a number, and no single vendor: its vendors
 --    are on vendor_project_stages. That also keeps it out of every page and job of
 --    the earlier POs, which all join the vendor. Earlier POs are left as they are.
 -- 3. The payments, finished stages, ticks and notifications of such a PO.
@@ -29,15 +31,18 @@ CREATE TABLE IF NOT EXISTS public.vendor_fitout_templates (
 ALTER TABLE public.vendor_projects ADD COLUMN IF NOT EXISTS template_version integer;
 ALTER TABLE public.vendor_projects ADD COLUMN IF NOT EXISTS executive_id uuid
     CONSTRAINT vendor_projects_executive_id_fkey REFERENCES public.users(id) ON DELETE SET NULL;
+ALTER TABLE public.vendor_projects ADD COLUMN IF NOT EXISTS completion_before jsonb;
 ALTER TABLE public.vendor_projects ALTER COLUMN vendor_id DROP NOT NULL;
 ALTER TABLE public.vendor_projects DROP CONSTRAINT IF EXISTS chk_vendor_projects_kind;
 ALTER TABLE public.vendor_projects ADD CONSTRAINT chk_vendor_projects_kind
-    CHECK ((vendor_id IS NULL) = (template_version IS NOT NULL));
+    CHECK ((vendor_id IS NULL) = (template_version IS NOT NULL) AND (template_version IS NULL OR po_number IS NOT NULL));
 ALTER TABLE public.vendor_projects DROP CONSTRAINT IF EXISTS vendor_projects_template_fkey;
 ALTER TABLE public.vendor_projects ADD CONSTRAINT vendor_projects_template_fkey
     FOREIGN KEY (tenant_id, template_version) REFERENCES public.vendor_fitout_templates (tenant_id, version);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_projects_open_fitout
     ON public.vendor_projects (site_id) WHERE template_version IS NOT NULL AND status IN ('pending', 'active');
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_projects_po_number
+    ON public.vendor_projects (tenant_id, lower(po_number)) WHERE template_version IS NOT NULL AND status <> 'cancelled';
 
 -- status is the project supervisor's answer on the finished stage, empty until then.
 CREATE TABLE IF NOT EXISTS public.vendor_project_stages (
@@ -59,10 +64,15 @@ CREATE INDEX IF NOT EXISTS idx_vendor_project_stages_vendor ON public.vendor_pro
 -- One payment per stage; stage 0 is the amount held back until handover. Asked
 -- by the executive, checked by the project supervisor, released by the business
 -- admin. Only a released payment counts as paid. What it was before it was sent
--- back and asked again is in audit_logs.
+-- back and asked again is in audit_logs. vendor_id is who it is for, whoever has
+-- the stage by now. When a vendor who took the stage over asks for their own part,
+-- the released one before it becomes earlier and stays.
 CREATE TABLE IF NOT EXISTS public.vendor_stage_payments (
+    id           uuid NOT NULL DEFAULT uuid_generate_v4(),
     project_id   uuid NOT NULL,
     stage        integer NOT NULL,
+    vendor_id    uuid NOT NULL,
+    earlier      boolean NOT NULL DEFAULT false,
     amount       numeric(14,2) NOT NULL,
     note         text,
     asked_by     uuid,
@@ -74,16 +84,19 @@ CREATE TABLE IF NOT EXISTS public.vendor_stage_payments (
     back_by      uuid,
     back_at      timestamp with time zone,
     back_reason  text,
-    CONSTRAINT vendor_stage_payments_pkey PRIMARY KEY (project_id, stage),
+    CONSTRAINT vendor_stage_payments_pkey PRIMARY KEY (id),
     CONSTRAINT vendor_stage_payments_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_stage_payments_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE RESTRICT,
     CONSTRAINT vendor_stage_payments_asked_by_fkey FOREIGN KEY (asked_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_stage_payments_checked_by_fkey FOREIGN KEY (checked_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_stage_payments_released_by_fkey FOREIGN KEY (released_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT vendor_stage_payments_back_by_fkey FOREIGN KEY (back_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT chk_vendor_stage_payments_amount CHECK (amount > 0),
     CONSTRAINT chk_vendor_stage_payments_order CHECK (
-        (released_at IS NULL OR checked_at IS NOT NULL) AND (released_at IS NULL OR back_at IS NULL))
+        (released_at IS NULL OR checked_at IS NOT NULL) AND (released_at IS NULL OR back_at IS NULL) AND (released_at IS NOT NULL OR NOT earlier))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_stage_payments_now ON public.vendor_stage_payments (project_id, stage) WHERE NOT earlier;
+CREATE INDEX IF NOT EXISTS idx_vendor_stage_payments_vendor ON public.vendor_stage_payments (vendor_id);
 
 -- Ticks on the template's checklist; item is its number in the PO's version.
 CREATE TABLE IF NOT EXISTS public.vendor_fitout_checks (

@@ -9,12 +9,13 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import MoneyInput, { isTooSmall } from '../../shared/primitives/MoneyInput.jsx';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { allApproved, HELD, mostFor, payables, stageState, todo } from './approvals.js';
-import { answersOf, daysBetween, money, payment, plural, SITE_TYPE, whole } from './plan.js';
+import { answersOf, daysBetween, money, named, payment, plural, SITE_TYPE, whole } from './plan.js';
 import { Popup, StatusPill } from './ui.jsx';
 
 export const approved = (s) => s.po?.status === 'active';
 export const Status = ({ s }) => <StatusPill dot tone={s.status[0]}>{s.status[1]}</StatusPill>;
-export const place = (s) => [s.caCode, s.city, SITE_TYPE[s.siteType]].filter(Boolean).join(' · ');
+export const place = (s) => [s.caCode, s.po && named(s.po), s.city, SITE_TYPE[s.siteType]].filter(Boolean).join(' · ');
+export const wentBack = ({ by, reason, deleted }) => `${deleted ? 'PO deleted' : 'Sent back'} by ${by}: ${reason}`;
 export const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 // Who runs the site for Blue Tokai: the supervisor allocates them with the PO.
 export const Lead = ({ s }) => (
@@ -95,8 +96,8 @@ export const Vendors = ({ s }) => (
   })}</ul>
 );
 
-// Asks why something goes back. `onSend` gets the reason.
-function Reason({ title, text, onClose, onSend }) {
+// Asks why something goes back, or whatever `yes` does. `onSend` gets the reason.
+export function Reason({ title, text, yes = 'Send back', onClose, onSend }) {
   const [reason, setReason] = React.useState('');
   return (
     <Popup title={title} onClose={onClose}>
@@ -105,7 +106,7 @@ function Reason({ title, text, onClose, onSend }) {
         <label className="vp-field" htmlFor="fo-reason">Reason
           <textarea id="fo-reason" className="vp-input" required maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
         <div className="fo-pop-foot"><button type="button" className="vp-btn big" onClick={onClose}>Cancel</button>
-          <button type="submit" className="vp-btn primary big" disabled={!reason.trim()}>Send back</button></div>
+          <button type="submit" className="vp-btn primary big" disabled={!reason.trim()}>{yes}</button></div>
       </form>
     </Popup>
   );
@@ -115,7 +116,7 @@ function Reason({ title, text, onClose, onSend }) {
 // it does, and where it goes when it is sent back.
 function decision(s, { kind, stage, pay: p }) {
   const executive = s.executive;
-  if (kind === 'po') return { title: s.budget ? `PO for ${inr(s.budget)}` : 'PO, project budget not approved yet', text: `${s.vendorNames.join(' and ')}, ${plural(s.plan.days, 'day')} from ${fmtDate(s.startDate, true)}. Sent by ${s.po.issuedBy} on ${fmtDate(s.po.issuedOn)}.`,
+  if (kind === 'po') return { title: `${named(s.po)}${s.budget ? ` for ${inr(s.budget)}` : ', project budget not approved yet'}`, text: `${s.vendorNames.join(' and ')}, ${plural(s.plan.days, 'day')} from ${fmtDate(s.startDate, true)}. Sent by ${s.po.issuedBy} on ${fmtDate(s.po.issuedOn)}.`,
     yes: ['Approve PO', 'approvePo'], no: ['Send the PO back', `${s.name} goes back to the sites ready for a PO, with your reason beside it.`, 'returnPo'] };
   if (kind === 'stage') return s.role === 'executive'
     ? { title: `Stage ${stage.id} was sent back`, bad: `${s.signoff[stage.id].by}: ${s.signoff[stage.id].reason}`, text: `${stage.name}. Send it again once this is put right.`, args: { stage: stage.id }, yes: ['Send again', 'resendStage'] }
@@ -123,7 +124,7 @@ function decision(s, { kind, stage, pay: p }) {
       args: { stage: stage.id }, yes: ['Approve stage', 'approveStage'], no: [`Send stage ${stage.id} back`, `${executive} sees your reason and sends the stage again.`, 'returnStage'] };
   const done = p.id === HELD ? '' : `, ${whole((s.progress[p.id] / p.limit) * 100)}% done`;
   if (s.role === 'executive') return { title: `${inr(p.amount)} for ${p.what} was sent back`, bad: `${p.back.by}: ${p.back.reason}`, text: 'Open the stage to change it and ask again.', stage: p.id };
-  return { title: `${inr(p.amount)} for ${p.what}`, see: p.id, text: `To ${p.vendor}. ${p.name}${done}.`, who: `${p.id === HELD ? '' : `Stage limit ${money(p.limitAmount)}. `}Asked by ${p.asked.by}${p.checked ? `, approved by ${p.checked.by}` : ''}.`,
+  return { title: `${inr(p.amount)} for ${p.what}`, see: p.id, text: `To ${p.vendor}. ${p.name}${done}.${p.vendor === p.next ? '' : ` The stage is with ${p.next} now.`}`, who: `${p.id === HELD ? '' : `Stage limit ${money(p.limitAmount)}. `}Asked by ${p.asked.by}${p.checked ? `, approved by ${p.checked.by}` : ''}.`,
     bad: p.over && `${inr(p.overBy)} over the stage limit${p.note ? `: ${p.note}` : '.'}`, note: !p.over && p.note,
     args: { id: p.id, amount: p.amount }, yes: [s.role === 'admin' ? 'Approve and release' : 'Approve', 'approvePayment'], no: ['Send the payment back', `${executive} sees your reason, changes it and asks again.`, 'returnPayment'] };
 }
@@ -173,6 +174,7 @@ export function Waiting({ sites, act, onOpen }) {
   </>);
 }
 
+export const STAYS = 'Money already asked for or paid stays with the vendor it was for. The next payment goes to the new one.';
 const WITH = { supervisor: 'the supervisor', admin: 'the business admin' };
 
 function PayPill({ s, p, soon }) {
@@ -180,6 +182,7 @@ function PayPill({ s, p, soon }) {
   if (p.state === 'paid') return <StatusPill tone={p.over ? 'bad' : 'paid'}>{sum} paid{p.over && ' · over limit'}</StatusPill>;
   if (p.state === 'back') return <StatusPill tone="bad">{sum} sent back</StatusPill>;
   if (p.state) return <StatusPill tone="warn">{sum} {p.state === s.role ? 'to approve' : `with ${WITH[p.state]}`}</StatusPill>;
+  if (p.paidBefore) return <StatusPill tone={p.over ? 'bad' : 'paid'}>{money(p.paidBefore)} paid{p.over && ' · over limit'}</StatusPill>;
   return !soon && <StatusPill>Not paid</StatusPill>;
 }
 
@@ -202,20 +205,20 @@ function Ask({ s, p, act }) {
   const [amount, setAmount] = React.useState(String(p.amount || (p.id === HELD ? mostFor(s, HELD) : '')));
   const [note, setNote] = React.useState(p.note || '');
   const n = Number(amount) || 0;
-  const pay = payment(n, s.budget, p.limit);
+  const pay = payment(n, s.budget, p.limit, p.paidBefore);
   const most = mostFor(s, p.id);
   const tooMuch = n > most;
   const held = p.id === HELD;
   const id = `fo-pay-${p.id}`;
   return (
     <form className="fo-ask" onSubmit={(e) => { e.preventDefault(); if (n && !tooMuch && !isTooSmall(n)) act('askPayment', { id: p.id, amount: n, note: note.trim() }); }}>
-      <label className="vp-field" htmlFor={id}>Amount for {p.vendor}
+      <label className="vp-field" htmlFor={id}>Amount for {p.next}
         <span className={`fo-money zm-money-frame${pay.over || tooMuch ? ' over' : ''}`}><span aria-hidden="true">₹</span>
           <MoneyInput framed id={id} placeholder="Full amount in rupees" aria-describedby={`${id}-is`} value={amount} onChange={(e) => setAmount(e.target.value)} /></span></label>
       <p id={`${id}-is`} role="status">
         {tooMuch ? <span className="vp-late">{held ? `Only ${inr(most)} is held back.` : `Only ${inr(Math.max(0, most))} is left for the stages. The rest is held back until handover.`}</span>
           : n > 0 && pay.over ? <span className="vp-late">{inr(pay.overBy)} over this stage&#39;s limit of {inr(pay.limitAmount)}.</span>
-            : <span className="vp-muted">{n > 0 && `${Number(pay.pct.toFixed(1))}% of the project budget. `}{held ? 'Held back from the whole budget.' : `Planned ${inr((s.budget * p.planned) / 100)}, limit ${inr(pay.limitAmount)}.`}</span>}</p>
+            : <span className="vp-muted">{n > 0 && `${Number(pay.pct.toFixed(1))}% of the project budget. `}{held ? 'Held back from the whole budget.' : `Planned ${inr((s.budget * p.planned) / 100)}, limit ${inr(pay.limitAmount)}${p.paidBefore ? `, of which ${inr(p.paidBefore)} is paid` : ''}.`}</span>}</p>
       <label className="vp-field" htmlFor={`${id}-note`}>{pay.over && !held ? <span>Why it is over the limit <span className="vp-muted">(required)</span></span> : 'Note (optional)'}
         <textarea id={`${id}-note`} className="vp-input" required={pay.over && !held} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} /></label>
       {!held && !s.progress[p.id] && <p className="fo-early">No work is recorded on this stage yet.</p>}
@@ -230,6 +233,7 @@ function Payment({ s, p, act }) {
   const canAsk = s.mine && act && ['', 'back'].includes(p.state) && (p.id !== HELD || allApproved(s));
   return (
     <section className="fo-part"><h4>Payment</h4>
+      {p.before.map((b) => <p key={`${b.vendorId}-${b.releasedOn}-${b.amount}`}><b className="fo-amount">{inr(b.amount)}</b> <span className="vp-muted">paid to {b.vendor} on {fmtDate(b.releasedOn, true)}, before {p.next} took the stage over</span></p>)}
       {p.state && <p><b className="fo-amount">{inr(p.amount)}</b> <span className="vp-muted">to {p.vendor}, {Number(p.pct.toFixed(1))}% of the budget</span></p>}
       {p.state && p.over && <p className="vp-late">{inr(p.overBy)} over the stage limit{p.note ? `: ${p.note}` : '.'}</p>}
       {p.state && !p.over && p.note && <p className="vp-muted">{p.note}</p>}
@@ -298,10 +302,9 @@ function Stage({ s, stage, p, vendors, act, open, onToggle }) {
           <section className="fo-part"><h4>Stage activities</h4><ul className="fo-acts">{stage.tasks.map((t) => <Activity key={t.id} s={s} t={t} />)}</ul></section>
           {vendors && s.role === 'supervisor' && (
             <label className="vp-field fo-part" htmlFor={`fo-vendor-${stage.id}`}>Vendor for this stage
-              <select id={`fo-vendor-${stage.id}`} className="vp-input" disabled={stage.done || Boolean(p.state)} value={s.vendorIds[stage.id]}
-                onChange={(e) => act('setVendor', { stage: stage.id, vendorId: e.target.value })}>
+              <select id={`fo-vendor-${stage.id}`} className="vp-input" value={s.vendorIds[stage.id]} onChange={(e) => act('setVendor', { stages: [stage.id], vendorId: e.target.value })}>
                 <Options list={vendors} now={{ id: s.vendorIds[stage.id], name: s.vendors[stage.id] }} /></select>
-              {(stage.done || p.state) && <span className="vp-muted">It cannot change once the stage is finished or a payment is asked for.</span>}</label>)}
+              {(p.state || p.paidBefore > 0) && <span className="vp-muted">{STAYS}</span>}</label>)}
           {approved(s) && <Payment s={s} p={p} act={act} />}
         </div>)}
     </li>

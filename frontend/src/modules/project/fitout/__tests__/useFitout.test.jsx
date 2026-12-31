@@ -13,7 +13,7 @@ const { default: FitoutTab } = await import('../FitoutTab.jsx');
 
 const SITE = {
   id: 'one', caCode: 'T-1', name: 'Test Road', city: 'Pune', siteType: 'mall', brand: 'BTC', budget: 1000000, gfcOn: '2026-01-01', startDate: '2026-01-05', startStatus: 'approved',
-  po: { id: 'p', status: 'pending', issuedOn: '2026-01-02', issuedBy: 'Kabir', template: 1 }, sentBack: null, executiveId: 'k', executive: 'Kabir',
+  po: { id: 'p', number: 'T-1/1', status: 'pending', issuedOn: '2026-01-02', issuedBy: 'Kabir', template: 1 }, sentBack: null, executiveId: 'k', executive: 'Kabir',
   vendorIds: { 1: 'v', 2: 'v', 3: 'v', 4: 'v', 5: 'v' }, signoff: {}, payments: {}, checks: {}, notices: [], reports: [], log: [],
 };
 const DATA = { me: { id: 'n', name: 'Neha' }, today: '2026-01-06', earlier: { count: 0, waiting: 0 }, sites: [SITE], vendors: [{ id: 'v', name: 'Alpha', removed: false }], executives: [{ id: 'k', name: 'Kabir' }], templates: [{ ...DEFAULTS, version: 1 }] };

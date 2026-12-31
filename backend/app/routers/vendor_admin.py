@@ -202,8 +202,9 @@ async def approve_po(project_id: str, user: BusinessAdmin, db: DbDep) -> dict:
 
 
 @router.post("/projects/{project_id}/close")
-async def close_po(project_id: str, body: PoCloseIn, user: BusinessAdmin, db: DbDep) -> dict:
-    """Send a waiting PO back to Project, or roll back one the vendor has."""
+async def close_po(project_id: str, body: PoCloseIn, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
+    """Send a waiting PO back to Project, or roll back one the vendor has. The
+    project supervisor may too, to issue the site's PO on the template instead."""
     return await projects.close_po(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, reason=body.reason)
 
 

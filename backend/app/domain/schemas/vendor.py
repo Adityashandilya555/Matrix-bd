@@ -190,6 +190,7 @@ class FitoutPoIn(BaseModel):
     """A PO for a site, with a vendor for each stage of template ``template``.
     A supervisor names the executive; an executive is their own."""
 
+    number: str = Field(min_length=1, max_length=40)
     template: int
     site_type: Literal["mall", "non_mall"]
     brand: Literal["BTC", "GOT"]
@@ -203,9 +204,16 @@ class FitoutExecutiveIn(BaseModel):
     executive_id: UUID
 
 
-class FitoutStageVendorIn(BaseModel):
-    """The vendor of one stage."""
+class FitoutNumberIn(BaseModel):
+    """The number of a PO."""
 
+    number: str = Field(min_length=1, max_length=40)
+
+
+class FitoutVendorIn(BaseModel):
+    """The vendor who takes these stages."""
+
+    stages: list[int] = Field(min_length=1, max_length=50)
     vendor_id: UUID
 
 

@@ -197,6 +197,23 @@ describe('the fit-out board', () => {
     expect(await screen.findByText(/Asked for by Meera/)).toBeInTheDocument();
     for (const name of [/Approve/, 'Change vendor', 'Send back']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
+
+  it('lets the project supervisor delete a PO from before the template, and nothing else', async () => {
+    const onDecided = vi.fn();
+    api.listVendorProjects.mockResolvedValue({ projects: [row()] });
+    api.getVendorProjectAdmin.mockResolvedValue(row());
+    render(<FitoutBoard canEdit onDecided={onDecided} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Indiranagar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete PO' }));
+    expect(screen.queryByRole('button', { name: 'Change vendor' })).toBeNull();
+    const ask = within(screen.getByRole('dialog', { name: 'Delete the PO for CA-508 Indiranagar?' }));
+    fireEvent.change(ask.getByLabelText('Reason'), { target: { value: 'Issue it on the template' } });
+    api.closePo.mockResolvedValue(row({ status: 'cancelled' }));
+    fireEvent.click(ask.getByRole('button', { name: 'Delete PO' }));
+    expect(await screen.findByText(/PO for CA-508 Indiranagar deleted/)).toBeInTheDocument();
+    expect(api.closePo).toHaveBeenLastCalledWith('p1', 'Issue it on the template');
+    expect(onDecided).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('lists POs and joining people together in Approvals, tagged and counted', async () => {

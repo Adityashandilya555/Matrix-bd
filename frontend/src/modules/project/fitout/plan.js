@@ -113,8 +113,11 @@ export const whole = (n) => (n >= 100 ? 100 : Math.min(99, Math.round(n)));
 export const behind = (s) => whole(s.actual) < whole(s.planned);
 // The vendors of a site, each once, in stage order.
 export const vendorsOf = (vendors) => [...new Set(Object.values(vendors || {}))].filter(Boolean);
-// What a vendor was paid on a site. The amount held back goes to whoever does the last stage.
-export const paidTo = ({ vendorIds, payments }, vendor) => sum(Object.entries(payments), ([id, p]) => (p.releasedOn && (vendorIds[id] || Object.values(vendorIds).at(-1)) === vendor ? p.amount : 0));
+// Every payment that was released, [{ id, ...payment }]. `before` holds those of a
+// stage to the vendors it was taken from.
+const paidOut = ({ payments }) => Object.entries(payments).flatMap(([id, p]) => [...(p.before || []), p].map((x) => ({ ...x, id }))).filter((p) => p.releasedOn);
+// What a vendor was paid on a site, also for a stage someone else has by now.
+export const paidTo = (site, vendor) => sum(paidOut(site), (p) => (p.vendorId === vendor ? p.amount : 0));
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 // How much of the project the baseline expects done by the end of `day`.
@@ -132,11 +135,11 @@ export function history({ plan, reports, startDate }) {
 }
 
 // A stage payment against the project budget. The limit is compared in whole
-// paise, not in rounded percentages, so "5.0% of 5%" is never wrongly over.
-export function payment(amount, budget, limit) {
-  const paid = Math.round((Number(amount) || 0) * 100);
-  const total = Math.round((Number(budget) || 0) * 100);
-  const excess = paid * 100 - total * limit;
+// paise, not in rounded percentages, so "5.0% of 5%" is never wrongly over. It is
+// for the whole stage: `before` is what earlier vendors were already paid on it.
+export function payment(amount, budget, limit, before = 0) {
+  const [paid, total, earlier] = [amount, budget, before].map((n) => Math.round((Number(n) || 0) * 100));
+  const excess = (earlier + paid) * 100 - total * limit;
   return {
     pct: total ? (paid / total) * 100 : 0,
     limitAmount: (total * limit) / 10000,
@@ -170,20 +173,23 @@ function missingDays(site, plan, today) {
 // Its site type comes with the PO, so before that there may be no dates to work out.
 // `data` is what useFitout.js answers. `role` is who is looking: executive, supervisor or admin.
 export function derive(saved, { me, today, templates, vendors }, role) {
-  const site = { ...saved, template: templates.find((t) => t.version === saved.po?.template) || templates.at(-1),
-    vendors: Object.fromEntries(Object.entries(saved.vendorIds).map(([stage, id]) => [stage, vendors.find((v) => v.id === id)?.name])) };
+  const called = (id) => vendors.find((v) => v.id === id)?.name;
+  const site = { ...saved, called, template: templates.find((t) => t.version === saved.po?.template) || templates.at(-1),
+    vendors: Object.fromEntries(Object.entries(saved.vendorIds).map(([stage, id]) => [stage, called(id)])) };
   const work = workOf(site.reports);
   const plan = site.startDate && site.siteType ? schedule(site, work) : null;
   const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.limit * doneOf(s)])) : {};
   const actual = plan?.stages.every((s) => s.done) ? 100 : sum(Object.values(progress), (x) => x);
-  const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
-    .map((s) => ({ stage: s, ...site.payments[s.id], ...payment(site.payments[s.id].amount, site.budget, s.limit) })) : [];
+  const out = paidOut(site);
+  // The stages something was paid on, each with all of it.
+  const released = plan ? plan.stages.map((stage) => [stage, sum(out, (p) => (p.id === String(stage.id) ? p.amount : 0))]).filter(([, amount]) => amount)
+    .map(([stage, amount]) => ({ stage, amount, ...payment(amount, site.budget, stage.limit) })) : [];
   const day = plan ? daysBetween(plan.start, today) + 1 : 0;
   const begun = site.po?.status === 'active' && day >= 1;
   const running = begun && actual < 100;
   const expected = begun ? forecast(site, work, today) : plan;
   const late = begun ? daysLate(expected) : 0;
-  const paid = sum(Object.values(site.payments), (p) => (p.releasedOn ? p.amount : 0));
+  const paid = sum(out, (p) => p.amount);
   return {
     ...site, me: me.name, role, mine: role === 'executive' && site.executiveId === me.id, today, plan, expected, progress, actual, day, released, running, late,
     lost: expected?.lost || 0, saved: expected?.saved || 0, vendorNames: vendorsOf(site.vendors),
@@ -198,7 +204,10 @@ export function derive(saved, { me, today, templates, vendors }, role) {
   };
 }
 
-export const matches = (s, q) => [s.caCode, s.name, s.city, s.executive, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
+// "PO CA-365/1". A number that already says PO is left as it is.
+export const named = ({ number }) => (/^po/i.test(number) ? number : `PO ${number}`);
+
+export const matches = (s, q) => [s.caCode, s.po && named(s.po), s.name, s.city, s.executive, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
 
 // A report's answers in words, the ones the template marks as warnings apart. A 0 is no warning.
 export function answersOf(fields, report) {

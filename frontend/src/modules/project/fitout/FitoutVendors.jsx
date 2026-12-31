@@ -49,7 +49,7 @@ export default function FitoutVendors({ vendors, saveVendor, removeVendor, deriv
   const [editing, setEditing] = React.useState(null);
   const [removing, setRemoving] = React.useState(null);
   const [said, setSaid] = React.useState('');
-  const all = vendors.map((v) => { const sites = derived.filter((s) => stagesOf(s, v.id).length); return { ...v, sites, paid: sum(sites, (s) => paidTo(s, v.id)) }; });
+  const all = vendors.map((v) => { const sites = derived.filter((s) => stagesOf(s, v.id).length || paidTo(s, v.id)); return { ...v, sites, paid: sum(sites, (s) => paidTo(s, v.id)) }; });
   const open = all.find((v) => v.id === vendor);
   const [listed, gone] = [all.filter((v) => !v.removed), all.filter((v) => v.removed)];
   // The last message goes once the next thing is started.
@@ -84,7 +84,7 @@ export default function FitoutVendors({ vendors, saveVendor, removeVendor, deriv
               const [ids, paid] = [stagesOf(s, open.id), paidTo(s, open.id)];
               return (
                 <li key={s.id}><button type="button" onClick={() => onOpen(s.id)}>
-                  <span><b>{s.name}</b><span className="vp-muted">{ids.length === s.plan.stages.length ? 'Every stage' : `${ids.length > 1 ? 'Stages' : 'Stage'} ${ids.join(', ')}`} · {paid ? `${money(paid)} paid` : 'nothing paid yet'}</span></span>
+                  <span><b>{s.name}</b><span className="vp-muted">{!ids.length ? 'No longer on this site' : ids.length === s.plan.stages.length ? 'Every stage' : `${ids.length > 1 ? 'Stages' : 'Stage'} ${ids.join(', ')}`} · {paid ? `${money(paid)} paid` : 'nothing paid yet'}</span></span>
                   <Icon name="chevron" size={17} /></button></li>);
             })}</ul></>)
             : <p className="vp-muted">Not on a site yet. The project team can choose them for any stage when they issue a PO.</p>}

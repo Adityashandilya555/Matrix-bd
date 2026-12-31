@@ -16,8 +16,8 @@ from fastapi import APIRouter, Depends
 
 from app.core.deps import DbDep
 from app.domain.schemas.vendor import (
-    FitoutAmountIn, FitoutAskIn, FitoutExecutiveIn, FitoutPoIn, FitoutReportIn, FitoutReturnPaymentIn, FitoutStageVendorIn,
-    FitoutTemplateIn, FitoutTickIn, ReasonIn,
+    FitoutAmountIn, FitoutAskIn, FitoutExecutiveIn, FitoutNumberIn, FitoutPoIn, FitoutReportIn, FitoutReturnPaymentIn,
+    FitoutTemplateIn, FitoutTickIn, FitoutVendorIn, ReasonIn,
 )
 from app.rbac.guards import require_module, require_role
 from app.rbac.roles import Role
@@ -63,16 +63,28 @@ async def return_po(site_id: UUID, body: ReasonIn, user: ProjectTeam, db: DbDep)
     return await svc.return_po(db, **_on(user, site_id), reason=body.reason)
 
 
+@router.post("/sites/{site_id}/po/delete")
+async def delete_po(site_id: UUID, body: ReasonIn, user: ProjectTeam, db: DbDep) -> dict:
+    """Delete an approved PO nothing was paid on (supervisor)."""
+    return await svc.delete_po(db, **_on(user, site_id), reason=body.reason)
+
+
+@router.put("/sites/{site_id}/po/number")
+async def set_number(site_id: UUID, body: FitoutNumberIn, user: ProjectTeam, db: DbDep) -> dict:
+    """Give the PO another number (supervisor)."""
+    return await svc.set_number(db, **_on(user, site_id), number=body.number)
+
+
 @router.put("/sites/{site_id}/executive")
 async def set_executive(site_id: UUID, body: FitoutExecutiveIn, user: ProjectTeam, db: DbDep) -> dict:
     """Allocate an executive to the site (supervisor)."""
     return await svc.set_executive(db, **_on(user, site_id), executive_id=body.executive_id)
 
 
-@router.put("/sites/{site_id}/stages/{stage}/vendor")
-async def set_vendor(site_id: UUID, stage: int, body: FitoutStageVendorIn, user: ProjectTeam, db: DbDep) -> dict:
-    """Give a stage to another vendor (supervisor)."""
-    return await svc.set_vendor(db, **_on(user, site_id), stage=stage, vendor_id=body.vendor_id)
+@router.put("/sites/{site_id}/vendor")
+async def set_vendor(site_id: UUID, body: FitoutVendorIn, user: ProjectTeam, db: DbDep) -> dict:
+    """Give stages to another vendor, at any time (supervisor)."""
+    return await svc.set_vendor(db, **_on(user, site_id), stages=body.stages, vendor_id=body.vendor_id)
 
 
 @router.post("/sites/{site_id}/stages/{stage}/send-back")

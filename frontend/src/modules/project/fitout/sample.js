@@ -3,15 +3,15 @@
 // same as the API: see useFitout.js.
 import React from 'react';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
-import { approvePayment, approvePo, approveStage, askPayment, HELD, heldShare, overText, overTitle, payables, resendStage, returnPayment, returnPo, returnStage } from './approvals.js';
+import { approvePayment, approvePo, approveStage, askPayment, deletePo, HELD, heldShare, overText, overTitle, payables, resendStage, returnPayment, returnPo, returnStage } from './approvals.js';
 import { check } from './DailyReport.jsx';
-import { addDays, daysBetween, daysLate, derive, lateText, localToday, payment, plural, schedule, vendorsOf, workOf } from './plan.js';
+import { addDays, daysBetween, daysLate, derive, lateText, localToday, named, payment, plural, schedule, vendorsOf, workOf } from './plan.js';
 import { DEFAULTS, numbered } from './template.js';
 
 const KEY = 'zm:fitout-sample';
 // Raise this when the shape of the sample changes. It is kept inside the data, so a
 // tab that was open during the change cannot pass old data off as new.
-const VERSION = 10;
+const VERSION = 11;
 // Made up, like everything here: never put a real vendor's phone, email, GST number or PAN in this file.
 const vendor = (name, vendorCode, zone, contactName, n, address) => ({ id: `v${n}`, name, vendorCode, zone, contactName, contactPhone: `00000 0000${n}`, contactEmail: `vendor${n}@example.com`,
   gstin: `${zone === 'North' ? '07' : '29'}AAAAA000${n}A1Z${n}`, pan: `AAAAA000${n}A`, address });
@@ -93,17 +93,19 @@ function seed() {
   const site = ({ po, status = 'active', pay = {}, signed = 0, returned = {}, executive = null, vendors = {}, ...s }) => {
     const [payments, notices, log] = [{}, [], []];
     const approved = po && status === 'active' && { approvedOn: d(-po), approvedBy: BY };
-    if (po) log.unshift({ on: d(-po), by: executive, text: `PO for ${vendorsOf(vendors).join(' and ')} sent for approval` });
+    const number = `${s.caCode}/1`;
+    if (po) log.unshift({ on: d(-po), by: executive, text: `PO ${number} for ${vendorsOf(vendors).join(' and ')} sent for approval` });
     if (approved) log.unshift({ on: d(-po), by: BY, text: 'PO approved' });
     Object.entries(pay).forEach(([id, [amount, ago, { note = '', at, back, closed } = {}]]) => {
       const step = (n, by) => ({ by, on: d(-ago - n) });
       const held = id === HELD;
       const { over, overBy } = payment(amount, s.budget, held ? heldShare(DEFAULTS) : DEFAULTS.stages[id - 1].limit);
-      payments[id] = { amount, note, asked: step(at === 'supervisor' ? 0 : at ? 1 : 2, executive), ...(at !== 'supervisor' && { checked: step(at ? 0 : 1, BY) }),
+      const vendor = vendors[id] || Object.values(vendors).at(-1);
+      payments[id] = { vendorId: idOf(VENDORS, vendor), amount, note, asked: step(at === 'supervisor' ? 0 : at ? 1 : 2, executive), ...(at !== 'supervisor' && { checked: step(at ? 0 : 1, BY) }),
         ...(back ? { back: { ...step(0, ADMIN), reason: back } } : !at && { releasedOn: d(-ago), by: ADMIN }) };
       const { asked, checked, releasedOn } = payments[id];
       const what = held ? 'the amount held back' : `stage ${id}`;
-      if (over && checked) notices.unshift({ id: `pay-${id}-${amount}`, ...checked, title: overTitle(id, overBy), vendor: vendors[id], stage: Number(id), text: overText(id, amount, vendors[id], overBy, note), ...(closed && { closedOn: d(-closed) }) });
+      if (over && checked) notices.unshift({ id: `pay-${id}-${idOf(VENDORS, vendor)}-${amount}`, ...checked, title: overTitle(id, overBy), vendor, stage: Number(id), text: overText(id, { amount, vendor, overBy, note }), ...(closed && { closedOn: d(-closed) }) });
       log.unshift({ ...asked, text: `${inr(amount)} asked for ${what}` });
       if (checked) log.unshift({ ...checked, text: `Payment of ${inr(amount)} for ${what} approved, now with the business admin` });
       if (releasedOn) log.unshift({ on: releasedOn, by: ADMIN, text: `Payment of ${inr(amount)} for ${what} approved and released` });
@@ -117,8 +119,8 @@ function seed() {
     });
     log.sort((x, y) => (x.on < y.on ? 1 : x.on > y.on ? -1 : 0));
     return { brand: 'BTC', startStatus: 'approved', checks: {}, reports: [], ...s, executive, executiveId: idOf(EXECUTIVES, executive) || null,
-      vendorIds: Object.fromEntries(Object.entries(vendors).map(([stage, name]) => [stage, idOf(VENDORS, name)])), signoff, payments, notices, log,
-      po: po ? { issuedOn: d(-po), issuedBy: executive, status, template: 1, ...(approved || {}) } : null };
+      vendorIds: Object.fromEntries(Object.entries(vendors).map(([stage, name]) => [stage, idOf(VENDORS, name)])), signoff, payments, notices, log, nextNumber: po ? '' : number,
+      po: po ? { number, issuedOn: d(-po), issuedBy: executive, status, template: 1, ...(approved || {}) } : null };
   };
   const sites = [
     // Before a PO
@@ -182,18 +184,24 @@ const STEPS = {
     const to = vendorsOf(f.vendorIds).map((id) => vendors.find((v) => v.id === id).name).join(' and ');
     const approves = s.role === 'supervisor';
     const who = EXECUTIVES.find((e) => e.id === (approves ? f.executiveId : me.id));
-    return [() => ({ siteType: f.siteType, brand: f.brand, vendorIds: f.vendorIds, sentBack: null, executive: who.name, executiveId: who.id,
-      po: { issuedOn: s.today, issuedBy: s.me, template: f.template, ...(approves ? { status: 'active', approvedOn: s.today, approvedBy: s.me } : { status: 'pending' }) } }),
-    approves ? `PO issued to ${to} and approved` : `PO for ${to} sent for approval`];
+    return [(x) => ({ siteType: f.siteType, brand: f.brand, vendorIds: f.vendorIds, sentBack: null, nextNumber: '', executive: who.name, executiveId: who.id,
+      ...(x.kept?.siteType === f.siteType && x.kept.template === f.template && { reports: x.kept.reports }),
+      po: { number: f.number, issuedOn: s.today, issuedBy: s.me, template: f.template, ...(approves ? { status: 'active', approvedOn: s.today, approvedBy: s.me } : { status: 'pending' }) } }),
+    approves ? `${named(f)} issued to ${to} and approved` : `${named(f)} for ${to} sent for approval`];
   },
   approvePo,
   returnPo: (s, { reason }) => returnPo(s, reason),
+  deletePo: (s, { reason }) => deletePo(s, reason),
+  setNumber: (s, { number }) => [(x) => ({ po: { ...x.po, number } }), `PO number changed from ${s.po.number} to ${number}`],
   setExecutive: (s, { executiveId }) => {
     const { name } = EXECUTIVES.find((e) => e.id === executiveId);
     return [() => ({ executiveId, executive: name }), `${name} now fills in the daily updates`];
   },
-  setVendor: (s, { stage, vendorId }, { vendors }) => [(x) => ({ vendorIds: { ...x.vendorIds, [stage]: vendorId } }),
-    `Stage ${stage} vendor changed from ${s.vendors[stage]} to ${vendors.find((v) => v.id === vendorId).name}`],
+  setVendor: (s, { stages, vendorId }) => {
+    const moving = stages.filter((id) => s.vendorIds[id] !== vendorId);
+    return [(x) => ({ vendorIds: { ...x.vendorIds, ...Object.fromEntries(moving.map((id) => [id, vendorId])) } }),
+      `Vendor of ${moving.length === 1 ? 'stage' : 'stages'} ${moving.join(', ')} changed from ${[...new Set(moving.map((id) => s.vendors[id]))].join(', ')} to ${s.called(vendorId)}`];
+  },
   approveStage: (s, { stage }) => approveStage(s, { id: stage }),
   returnStage: (s, { stage, reason }) => returnStage(s, { id: stage }, reason),
   resendStage: (s, { stage }) => resendStage(s, { id: stage }),

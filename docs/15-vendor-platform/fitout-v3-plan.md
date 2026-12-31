@@ -13,6 +13,8 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
 3. **Issue PO.** The project team picks the site type, the brand and a vendor for each stage; one choice can fill all five. Vendors come from the list the business admin keeps. Dates and budget are filled in from the Project module.
    - The **project supervisor** approves every PO. A project executive can prepare one and send it for approval. A PO the supervisor issues is approved as it is issued.
    - The supervisor can send a PO back with a reason. The site returns to the ones ready for a PO, with the reason beside it.
+   - **Every PO has a number.** It starts as the site's CA code and a count, `CA-100/1` and then `/2`, and can be typed over when the PO is issued or later. No two open POs of a workspace share a number. The CA code and the PO number show on the site wherever it is listed or opened, and the search finds both.
+   - **The supervisor can delete an approved PO**, with a reason, as long as nothing was paid on it. The site is then ready for a PO again. Its daily updates carry over to the next PO if the site type and initiation date are the same, and its checklist ticks if the template version is the same. Stage approvals and payments still being asked for do not. Once money was paid the PO stays, and only its vendors can change.
    - The supervisor allocates a project executive to the site when approving or issuing, and can change it later. Their name is on the site everywhere it is listed or opened, for the project team and the business admin, and searching it shows all their sites.
    - Daily updates and payments open once the PO is approved.
    - GFC and initiation dates come from the project's own records. Nothing here can change them.
@@ -26,7 +28,8 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
    - The template's own questions follow: people on site, material received, blockers, comments, supervisor present, safety gear.
    - Days without an update show as gaps and can be filled in later, as things stood on that day. Today's can be changed until the day ends.
 6. **Finished stage.** Once every activity is at 100%, the stage goes to the project supervisor, who approves it or sends it back with a reason. The executive puts it right and sends it again. The next stage's work does not wait.
-7. **Payment.** One payment per stage, to that stage's vendor. The vendor cannot change once the stage is finished or a payment is asked for.
+7. **Payment.** One payment per stage, to that stage's vendor.
+   - **The supervisor can change a vendor at any time**, for one stage or for every unfinished stage together. Money already asked for or paid stays with the vendor it was for. If a payment is sent back and asked for again, it goes to the new vendor. If the stage was already paid, the new vendor can be paid for their part too, and both payments count towards the same stage limit.
    - The **executive** types the amount and asks. The **project supervisor** approves it, then the **business admin** approves and releases it. Nothing counts as paid before that.
    - Either of them can send it back with a reason. The executive changes it and asks again, and it starts from the supervisor.
    - A stage's Progress % is also the most its payment may take of the budget. Above it, the executive must say why, and a notification goes to the business admin when the supervisor approves. It stays open until the business admin closes it. Extra days and late finishes send the same kind of notification, one per update.
@@ -49,7 +52,7 @@ Vendor fit-out in the business admin's portal opens on **Sites**. Payments the p
 
 Until a report says how many days late work needs, the dates shown count each overdue day, so a site's dates always agree with its "days late".
 
-Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js` hides the vendor login, and the join codes and owner invite on the admin's Vendors page. The portal code stays. This applies to production once merged: Blue Tokai staff who only have a vendor portal account will need a Matrix account first.
+Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js` hides the vendor login, and the join codes and owner invite on the admin's Vendors page. The portal code stays. Blue Tokai staff work in the Project module.
 
 ## Decided, 30 December 2026
 
@@ -63,6 +66,14 @@ Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js
 | 6 | The supervisor allocates an executive to each site, who fills in its daily updates. The business admin reads them from the site. | Yes |
 | 7 | GFC and initiation dates come from the existing system and cannot be edited here. | Yes |
 
+Added 31 December 2026:
+
+| # | Rule | Built |
+| --- | --- | --- |
+| 8 | Every PO has a number, shown with the site's CA code. | Yes |
+| 9 | The project supervisor can delete a PO. | Yes, until something is paid on it. Also a PO from before the template |
+| 10 | A vendor can be changed at any time. | Yes, by the project supervisor |
+
 ## How it is built
 
 **Where.** `backend/app/routers/vendor_fitout.py` (`/vendor-admin/fitout`) and `services/vendor_fitout_service.py`. The rules on dates, limits and daily updates are in `domain/fitout_plan.py`, and the sheet in `domain/fitout_template.json`. The screens work out the same dates in `frontend/src/modules/project/fitout/plan.js`, so a form can show what saving will do. `backend/tests/fixtures/fitout_plan.json` holds cases both must answer alike. The frontend's `server.test.js` checks it, and writes it again with `WRITE=1`.
@@ -72,29 +83,29 @@ Vendors do not sign in. `VENDOR_LOGIN_VISIBLE` in `frontend/src/router/routes.js
 | Table | What it holds |
 | --- | --- |
 | `vendor_fitout_templates` | One row per saved version, never edited. Version 1 is the sheet. |
-| `vendor_projects.template_version`, `executive_id` | The version the PO follows, and who fills in its daily updates. A PO on a template has no `vendor_id`. A site can have one open PO on a template. |
+| `vendor_projects.template_version`, `executive_id`, `completion_before` | The version the PO follows, who fills in its daily updates, and the project's expected completion date before the PO moved it. A PO on a template has a `po_number` and no `vendor_id`. A site can have one open PO on a template. |
 | `vendor_project_stages` | The vendor of each stage, and the supervisor's answer once it is finished. |
-| `vendor_stage_payments` | One payment per stage and one for the part held back, with who asked, checked, released or sent it back, and when. |
+| `vendor_stage_payments` | One payment per stage and one for the part held back, with its vendor, who asked, checked, released or sent it back, and when. Payments made before another vendor took the stage over stay, marked `earlier`. |
 | `vendor_fitout_checks` | The checklist ticks. |
 | `vendor_notices` | The business admin's notifications, until closed and after. |
 | `vendor_daily_updates.activities`, `answers` | What a daily update says about each activity, and the answers to the template's questions. Current dates are worked out from these and the baseline, and stored nowhere. |
 
-**Endpoints.** `GET /vendor-admin/fitout` returns everything both pages show. Every other call takes one step on one site and answers with that site: `po`, `po/approve`, `po/send-back`, `executive`, `stages/{stage}/vendor`, `stages/{stage}/approve`, `/send-back` and `/resend`, `payments/{stage or held}`, `/approve` and `/send-back`, `reports/{date}`, `checklist/{item}`, `notices/{id}/close`. `POST /template` saves a version.
+**Endpoints.** `GET /vendor-admin/fitout` returns everything both pages show. Every other call takes one step on one site and answers with that site: `po`, `po/approve`, `po/send-back`, `po/delete`, `po/number`, `executive`, `vendor`, `stages/{stage}/approve`, `/send-back` and `/resend`, `payments/{stage or held}`, `/approve` and `/send-back`, `reports/{date}`, `checklist/{item}`, `notices/{id}/close`. `POST /template` saves a version.
 
 - The server decides who may take a step, checks its order and works out percentages and limits from its own budget. The site's row is locked meanwhile, so two people cannot take the same step. The second is told, and sees what the first did.
 - Every step leaves a row in `audit_logs`, which is the site's History.
-- When a daily update moves the handover, `project_reviews.expected_completion_date` moves with it, so Project and NSO see the same date.
+- When a daily update moves the handover, `project_reviews.expected_completion_date` moves with it, so Project and NSO see the same date. Issuing a PO fills that date in only when the project has not approved one. Deleting the PO puts the earlier date back, unless someone changed it since.
 - Contacts, tax numbers and addresses of vendors go to the business admin only.
 
-**POs from before the template.** They keep their one vendor, their plan and their daily updates, in the pages they always had: "Earlier POs" on the project team's list, and "Earlier POs and portal settings" in the "..." menu of the business admin's page. Those that wait for approval show at the top of the business admin's page. No new ones can be issued from the screens.
+**POs from before the template.** They keep their one vendor, their plan and their daily updates, in the pages they always had: "Earlier POs" on the project team's list, and "Earlier POs and portal settings" in the "..." menu of the business admin's page. Those that wait for approval show at the top of the business admin's page. The project supervisor can delete an approved one, and the site is then ready for a PO on the template. No new ones can be issued from the screens.
 
 ## What it does not do
 
-- An approved PO on a template cannot be cancelled from the screens.
+- A PO that something was paid on cannot be deleted.
 - The email job for missed updates and the bell in the header cover earlier POs only. On the new screens missed days show on the site and in the list.
-- A stage has one payment.
+- A vendor gets one payment for a stage.
 - A finished activity cannot be reopened after its day has ended.
-- Changing a stage's vendor after the PO is approved takes effect at once. Only the project supervisor can, and only until the stage is finished or a payment is asked for.
+- The part held back is paid once, to the vendor of the last stage.
 - The page loads every daily update of every site. With 64 sites and 50 updates on each of 60, that is 1.3 MB, answered in under 0.1 s on one computer. If it gets slow, leave out those of launched sites until one is opened.
 - The checklist's wording is lightly cleaned up from the sheet. "Rostary ordering" is read as "Roastery ordering", and items 62 to 65, which name NSO Ops but no owner, are given to NSO.
 

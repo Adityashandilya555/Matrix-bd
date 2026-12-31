@@ -6,11 +6,12 @@
 // updates, the checklist and the history open on request (`panel`, kept in the URL).
 import React from 'react';
 import Icon from '../../shared/primitives/Icon.jsx';
-import { fmtDate } from '../../vendor-portal/format.js';
+import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { UpdatePopup, Updates } from './DailyReport.jsx';
-import { history, plural, whole } from './plan.js';
-import { approved, Dates, Latest, Lead, Money, Options, place, Stages, Status, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
-import { Drawer, StatusPill } from './ui.jsx';
+import { payables } from './approvals.js';
+import { history, named, plural, whole } from './plan.js';
+import { approved, Boxes, Dates, Latest, Lead, Money, Options, place, Reason, Stages, Status, STAYS, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
+import { Drawer, FormPopup, StatusPill } from './ui.jsx';
 
 // Work done against the plan, day by day. The range input on top of it is the
 // pointer: it follows the mouse, a finger or the arrow keys.
@@ -73,6 +74,44 @@ function Progress({ s, executives, act, onUpdates, onAdd }) {
   );
 }
 
+// The PO and what the supervisor can do with it: another number, or delete it while
+// nothing is paid on it. `onDeleted` gets what was done in words.
+function Po({ s, act, onSaid, onDeleted }) {
+  const [ask, setAsk] = React.useState(null);
+  const { number, issuedOn, issuedBy, approvedOn, approvedBy } = s.po;
+  const asked = payables(s).filter((p) => p.state && p.state !== 'paid').length;
+  const close = () => setAsk(null);
+  return (
+    <section className="fo-panel" aria-label="PO">
+      <div className="fo-panel-top"><h3><Icon name="document" size={19} />{named(s.po)}</h3>
+        {s.role === 'supervisor' && <button type="button" className="vp-btn big" onClick={() => setAsk('number')}>Change number</button>}
+        {s.role === 'supervisor' && approved(s) && !s.paid && <button type="button" className="vp-btn big danger" onClick={() => setAsk('delete')}>Delete PO</button>}</div>
+      <Boxes className="dates" items={[['CA code', s.caCode || 'Not set'], ['PO number', number], ['Issued', fmtDate(issuedOn, true), `by ${issuedBy}`], approvedOn && ['Approved', fmtDate(approvedOn, true), `by ${approvedBy}`]]} />
+      {s.role === 'supervisor' && s.paid > 0 && <p className="vp-muted">{inr(s.paid)} was paid on this PO, so it cannot be deleted. Its vendors can still change.</p>}
+      {ask === 'number' && <FormPopup title="Change PO number" yes="Save number" fields={[{ key: 'number', label: 'PO number', required: true, maxLength: 40 }]} value={{ number }} onClose={close}
+        onSave={(f) => act('setNumber', f, (text) => { close(); onSaid(`${text}.`); })} />}
+      {ask === 'delete' && <Reason title={`Delete ${named(s.po)}?`} yes="Delete PO" onClose={close} onSend={(reason) => act('deletePo', { reason }, onDeleted)}
+        text={`${s.name} goes back to the sites ready for a PO, with your reason beside it. The daily updates and checklist ticks are kept for its next PO, if that has the same site type and template. Finished stages need your approval again${asked ? `, and ${plural(asked, 'payment that is', 'payments that are')} not paid yet must be asked for again` : ''}.`} />}
+    </section>
+  );
+}
+
+// One vendor takes stages over, at any time. The unfinished ones go together.
+function ChangeVendor({ s, vendors, act, onClose, onSaid }) {
+  const all = s.plan.stages;
+  const left = all.filter((st) => !st.done).map((st) => st.id);
+  const together = left.length > 1 ? [[left.join(), left.length === all.length ? 'Every stage' : `Stages not finished: ${left.join(', ')}`]] : [];
+  const stages = [...together, ...all.map((st) => [String(st.id), `Stage ${st.id}, ${st.name}`])];
+  const ids = (v) => v.stages.split(',').map(Number);
+  const from = (v) => [...new Set(ids(v).map((id) => s.vendors[id]))].join(' and ');
+  return (
+    <FormPopup title="Change vendor" onClose={onClose} value={{ stages: stages[0][0], vendorId: '' }}
+      fields={[{ key: 'stages', label: 'Stages', type: 'select', options: stages }, { key: 'vendorId', label: 'New vendor', type: 'select', required: true, options: [['', 'Choose'], ...vendors.map((v) => [v.id, v.name])] }]}
+      hint={(v) => `With ${from(v)} now. ${STAYS}`} wrong={(v) => v.vendorId && ids(v).every((id) => s.vendorIds[id] === v.vendorId) && ['vendorId', `${s.called(v.vendorId)} already has ${ids(v).length > 1 ? 'these stages' : 'this stage'}.`]}
+      onSave={(v) => act('setVendor', { stages: ids(v), vendorId: v.vendorId }, (text) => { onClose(); onSaid(`${text}.`); })} />
+  );
+}
+
 function Checklist({ s, act, onStage }) {
   const canEdit = s.mine || s.role === 'supervisor';
   const [owner, setOwner] = React.useState('all');
@@ -114,9 +153,10 @@ const History = ({ s }) => (s.log.length
   ? <ul className="fo-log">{s.log.map((l, i) => <li key={`${l.on}-${s.log.length - i}`}><span className="vp-num vp-muted">{fmtDate(l.on, true)}</span><span>{l.text}<span className="vp-small vp-muted">{l.by}</span></span></li>)}</ul>
   : <p className="vp-muted">Nothing recorded yet.</p>);
 
-export default function FitoutSite({ s, vendors, executives, panel, onPanel, onBack, act }) {
+export default function FitoutSite({ s, vendors, executives, panel, onPanel, onBack, onDeleted, act }) {
   const [open, setOpen, toStage] = useOpenStage();
   const [adding, setAdding] = React.useState(null);
+  const [changing, setChanging] = React.useState(false);
   const [said, setSaid] = React.useState('');
   const heading = React.useRef(null);
   React.useEffect(() => { heading.current?.focus({ preventScroll: true }); heading.current?.scrollIntoView?.({ block: 'center' }); }, []);
@@ -131,17 +171,20 @@ export default function FitoutSite({ s, vendors, executives, panel, onPanel, onB
       <ToDo s={s} act={act} onStage={toStage} />
       {!approved(s) && s.role !== 'supervisor' && <p className="fo-note">This PO is with the project supervisor. Daily updates and payments open once it is approved.</p>}
       {approved(s) && <Progress s={s} executives={executives} act={act} onUpdates={() => onPanel('report')} onAdd={(day) => { setSaid(''); setAdding(day); }} />}
+      <Po s={s} act={act} onSaid={setSaid} onDeleted={onDeleted} />
       <section className="fo-panel" aria-label="Project dates"><div className="fo-panel-top"><h3><Icon name="calendar" size={19} />Project dates</h3></div><Dates s={s} />
         <p className="vp-muted">GFC and initiation dates come from the project&#39;s own records and cannot be changed here.</p></section>
       <section className="fo-panel" aria-label="Stages and payments"><Money s={s} />
         <div className="fo-panel-top"><h3>Construction stages</h3><StatusPill>{plural(s.plan.stages.length, 'stage')}</StatusPill></div>
         <Stages s={s} vendors={vendors} act={act} open={open} setOpen={setOpen} />
-        <div className="fo-part"><h4>{s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'}</h4><Vendors s={s} /></div></section>
+        <div className="fo-part"><h4>{s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'}</h4><Vendors s={s} />
+          {s.role === 'supervisor' && <div><button type="button" className="vp-btn big" onClick={() => setChanging(true)}>Change vendor</button></div>}</div></section>
       <ul className="fo-more-rows">{[['checklist', 'Checklist', <StatusPill key="n" tone="info">{Object.keys(s.checks).length} of {items} done</StatusPill>], ['history', 'History', <StatusPill key="n">{plural(s.log.length, 'entry', 'entries')}</StatusPill>]].map(([k, l, note]) => (
         <li key={k}><button type="button" onClick={() => onPanel(k)}><b>{l}</b>{note}<Icon name="chevron" size={17} /></button></li>))}</ul>
       {panel === 'report' && approved(s) && <Updates s={s} onClose={close} onFill={s.mine ? (day) => { setSaid(''); setAdding(day); } : undefined} />}
       {panel === 'checklist' && <Drawer title="Checklist" onClose={close}><Checklist s={s} act={act} onStage={(id) => { close(); toStage(id); }} /></Drawer>}
       {panel === 'history' && <Drawer title="History" onClose={close}><History s={s} /></Drawer>}
+      {changing && <ChangeVendor s={s} vendors={vendors} act={act} onClose={() => setChanging(false)} onSaid={setSaid} />}
       {adding && <UpdatePopup s={s} day={adding} act={act} onClose={() => setAdding(null)} onSaved={(text) => { setAdding(null); setSaid(text); }} />}
     </div>
   );

@@ -14,11 +14,13 @@ const paying = (id) => `payments/${id === 'held' ? 0 : id}`;
 
 // Each step the screens can take: [method, path, body].
 const STEPS = {
-  issuePo: (f) => ['post', 'po', { template: f.template, site_type: f.siteType, brand: f.brand, vendor_ids: f.vendorIds, executive_id: f.executiveId || null }],
+  issuePo: (f) => ['post', 'po', { number: f.number, template: f.template, site_type: f.siteType, brand: f.brand, vendor_ids: f.vendorIds, executive_id: f.executiveId || null }],
   approvePo: () => ['post', 'po/approve'],
   returnPo: ({ reason }) => ['post', 'po/send-back', { reason }],
+  deletePo: ({ reason }) => ['post', 'po/delete', { reason }],
+  setNumber: ({ number }) => ['put', 'po/number', { number }],
   setExecutive: ({ executiveId }) => ['put', 'executive', { executive_id: executiveId }],
-  setVendor: ({ stage, vendorId }) => ['put', `stages/${stage}/vendor`, { vendor_id: vendorId }],
+  setVendor: ({ stages, vendorId }) => ['put', 'vendor', { stages, vendor_id: vendorId }],
   approveStage: ({ stage }) => ['post', `stages/${stage}/approve`],
   returnStage: ({ stage, reason }) => ['post', `stages/${stage}/send-back`, { reason }],
   resendStage: ({ stage }) => ['post', `stages/${stage}/resend`],

@@ -12,6 +12,7 @@ const KABIR = { role: 'exec', user: { name: 'Kabir Sethi' } };
 let session;
 vi.mock('../../../../state/SessionContext.jsx', () => ({ useSession: () => session }));
 vi.stubEnv('VITE_USE_MOCK', 'true'); // the sample
+vi.setConfig({ testTimeout: 20000 }); // whole visits by several people, slow on a busy machine
 const { default: FitoutTab } = await import('../FitoutTab.jsx');
 const { default: FitoutAdmin } = await import('../FitoutAdmin.jsx');
 
@@ -143,7 +144,7 @@ describe('fit-out tab', () => {
     page = renderAt();
     await user.click(screen.getByRole('button', { name: 'Review the PO for Baner Road' }));
     expect(screen.queryByRole('region', { name: 'Progress' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: /^Send back: PO for/ }));
+    await user.click(screen.getByRole('button', { name: 'Send back: PO S-201/1 for ₹26,50,000' }));
     await user.type(screen.getByLabelText('Reason'), 'Use one vendor');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send back' }));
     expect(screen.getByText('Sent back by Riya Sharma: Use one vendor')).toBeInTheDocument();
@@ -155,10 +156,88 @@ describe('fit-out tab', () => {
     page.unmount();
     session = RIYA;
     renderAt('?fitout=s1');
-    await user.click(screen.getByRole('button', { name: 'Approve PO: PO for ₹26,50,000' }));
+    await user.click(screen.getByRole('button', { name: 'Approve PO: PO S-201/2 for ₹26,50,000' }));
     expect(screen.getByLabelText('Executive who fills in the daily updates')).toHaveDisplayValue('Kabir Sethi');
     await user.click(stageButton(/Equipment, fixtures/));
     expect(screen.getByLabelText('Vendor for this stage')).toHaveDisplayValue('Northline Fitouts');
+  });
+
+  it('gives a PO a number, and lets the supervisor change it or delete the PO while nothing is paid', async () => {
+    const user = userEvent.setup();
+    let page = renderAt();
+    await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
+    const form = within(screen.getByRole('dialog'));
+    expect(form.getByText('S-201')).toBeInTheDocument();
+    expect(form.getByLabelText('PO number')).toHaveValue('S-201/1');
+    fireEvent.change(form.getByLabelText('PO number'), { target: { value: ' PO-9001 ' } });
+    await user.selectOptions(form.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
+    await user.selectOptions(form.getByLabelText('Executive for the daily updates'), 'Kabir Sethi');
+    await user.click(form.getByRole('button', { name: 'Issue PO' }));
+    expect(screen.getByText('PO-9001 for Baner Road issued to Kaveri Contracts.')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'po-9001' } });
+    expect(screen.getAllByRole('button', { name: /^Details of/ })).toHaveLength(1);
+    page.unmount();
+
+    page = renderAt('?fitout=s3'); // ₹1,42,000 was paid on this one
+    const po = () => within(screen.getByRole('region', { name: 'PO' }));
+    expect(po().queryByRole('button', { name: 'Delete PO' })).toBeNull();
+    expect(po().getByText(/^₹1,42,000 was paid on this PO, so it cannot be deleted/)).toBeInTheDocument();
+    await user.click(po().getByRole('button', { name: 'Change number' }));
+    fireEvent.change(screen.getByLabelText('PO number'), { target: { value: 'BT/77' } });
+    await user.click(screen.getByRole('button', { name: 'Save number' }));
+    expect(po().getByRole('heading', { name: 'PO BT/77' })).toBeInTheDocument();
+    page.unmount();
+
+    session = KABIR;
+    page = renderAt('?fitout=s1');
+    expect(po().queryByRole('button')).toBeNull();
+    page.unmount();
+    session = RIYA;
+    page = renderAt('?fitout=s1');
+    await user.click(po().getByRole('button', { name: 'Delete PO' }));
+    const ask = within(screen.getByRole('dialog', { name: 'Delete PO-9001?' }));
+    expect(ask.getByRole('button', { name: 'Delete PO' })).toBeDisabled();
+    fireEvent.change(ask.getByLabelText('Reason'), { target: { value: 'Wrong vendor' } });
+    await user.click(ask.getByRole('button', { name: 'Delete PO' }));
+    expect(screen.getByText('PO-9001 deleted: Wrong vendor. Baner Road is ready for a PO again.')).toBeInTheDocument();
+    expect(screen.getByText('PO deleted by Riya Sharma: Wrong vendor')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
+    expect(screen.getByLabelText('PO number')).toHaveValue('PO-9002');
+    page.unmount();
+  });
+
+  it('changes the vendor of a stage that is finished and paid, and pays the new one inside the same limit', async () => {
+    const user = userEvent.setup();
+    let page = renderAt('?fitout=s4'); // stage 1 was paid ₹9,30,000, with a limit of ₹1,55,000
+    const paid = 'Kaveri Contracts';
+    await user.click(screen.getByRole('button', { name: 'Change vendor' }));
+    const form = within(screen.getByRole('dialog', { name: 'Change vendor' }));
+    expect(form.getByLabelText('Stages')).toHaveDisplayValue('Every stage');
+    await user.selectOptions(form.getByLabelText('Stages'), 'Stage 1, Site mobilisation and demolition');
+    expect(form.getByText(new RegExp(`^With ${paid} now`))).toBeInTheDocument();
+    await user.selectOptions(form.getByLabelText('New vendor'), paid);
+    expect(form.getByText(`${paid} already has this stage.`)).toBeInTheDocument();
+    await user.selectOptions(form.getByLabelText('New vendor'), 'Northline Fitouts');
+    await user.click(form.getByRole('button', { name: 'Change vendor' }));
+    expect(screen.getByText(`Vendor of stage 1 changed from ${paid} to Northline Fitouts.`)).toBeInTheDocument();
+    page.unmount();
+
+    session = KABIR;
+    page = renderAt('?fitout=s4');
+    await user.click(stageButton(/Site mobilisation/));
+    expect(screen.getByText(new RegExp(`^paid to ${paid} on .*, before Northline Fitouts took the stage over$`))).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Amount for Northline Fitouts/), { target: { value: '10000' } });
+    expect(screen.getByText(/₹7,85,000 over this stage's limit of ₹1,55,000/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Why it is over the limit/), { target: { value: 'Second round of debris' } });
+    await user.click(screen.getByRole('button', { name: 'Ask for ₹10,000' }));
+    page.unmount();
+    session = RIYA;
+    page = renderAt('?fitout=s4');
+    await user.click(screen.getByRole('button', { name: 'Approve: ₹10,000 for stage 1' }));
+    page.unmount();
+    renderAdmin('vendors');
+    await user.click(screen.getByRole('button', { name: paid }));
+    expect(within(screen.getByRole('dialog', { name: paid })).getByText(/Jubilee Hills Road 36/).closest('li')).toHaveTextContent('₹9.3 L paid');
   });
 
   it('shows the business admin the figures of all sites, filters by them, and opens a site', async () => {
@@ -191,7 +270,7 @@ describe('fit-out tab', () => {
     await user.click(screen.getByRole('button', { name: 'Late 3' }));
     expect(cards()).toHaveLength(3);
     await user.click(screen.getByRole('button', { name: 'Table' }));
-    expect(screen.getByRole('row', { name: /Saket Citywalk\s?Kabir Sethi Late · 6 days 58% 32% / })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Saket Citywalk\s?S-174 · PO S-174\/1 · New Delhi · Mall\s?Kabir Sethi Late · 6 days 58% 32% / })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Jubilee Hills Road 36' }));
     const drawer = within(screen.getByRole('dialog', { name: 'Jubilee Hills Road 36' }));
     ['₹31 L', '₹21.7 L', '1 day past its date', 'Waiting for stage 1', '₹9.3 L paid · over limit'].forEach((t) => expect(drawer.getByText(t)).toBeInTheDocument());
