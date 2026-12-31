@@ -9,7 +9,7 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { UpdatePopup, Updates } from './DailyReport.jsx';
 import { payables } from './approvals.js';
-import { history, named, plural, whole } from './plan.js';
+import { BRANDS, history, named, plural, schedule, SITE_TYPE, whole, workOf } from './plan.js';
 import { approved, Boxes, Dates, Latest, Lead, Money, Options, place, Reason, Stages, Status, STAYS, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
 import { Drawer, FormPopup, StatusPill } from './ui.jsx';
 
@@ -52,6 +52,13 @@ function WorkChart({ s }) {
 
 const Bar = ({ label, tone, value }) => (<><span>{label}</span><span className="fo-meter"><i className={tone} style={{ width: `${Math.min(100, value)}%` }} /></span><b>{whole(value)}%</b></>);
 
+// The supervisor can put someone else on the site at any time.
+const Executive = ({ s, executives, act }) => (
+  <label className="vp-field" htmlFor="fo-executive">Executive who fills in the daily updates
+    <select id="fo-executive" className="vp-input" value={s.executiveId || ''} onChange={(e) => act('setExecutive', { executiveId: e.target.value })}>
+      <Options list={executives} now={s.executiveId ? { id: s.executiveId, name: s.executive } : { id: '', name: 'Choose' }} /></select></label>
+);
+
 function Progress({ s, executives, act, onUpdates, onAdd }) {
   const begun = s.day >= 1;
   const today = s.reports.some((r) => r.on === s.today);
@@ -65,31 +72,38 @@ function Progress({ s, executives, act, onUpdates, onAdd }) {
       {!begun ? <p className="vp-muted">Daily updates start on {fmtDate(s.startDate, true)}, the initiation date.</p> : (<>
         {s.reports.length > 0 && <div className="fo-part"><h4>Work done over time</h4><WorkChart s={s} /></div>}
         <div className="fo-part"><h4>Latest daily update{s.missing.length > 0 && <StatusPill tone="warn">{plural(s.missing.length, 'day')} missed</StatusPill>}</h4><Latest s={s} /></div></>)}
-      <div className={s.role === 'supervisor' ? 'fo-part fo-allocate' : undefined}>{s.role === 'supervisor' ? (
-        <label className="vp-field" htmlFor="fo-executive">Executive who fills in the daily updates
-          <select id="fo-executive" className="vp-input" value={s.executiveId || ''} onChange={(e) => act('setExecutive', { executiveId: e.target.value })}>
-            <Options list={executives} now={s.executiveId ? { id: s.executiveId, name: s.executive } : { id: '', name: 'Choose' }} /></select></label>)
+      <div className={s.role === 'supervisor' ? 'fo-part fo-allocate' : undefined}>{s.role === 'supervisor' ? <Executive s={s} executives={executives} act={act} />
         : s.reports[0]?.by !== s.executive && <p><span className="vp-muted">Daily updates are filled in by</span> <b>{s.mine ? 'you' : s.executive}</b></p>}</div>
     </section>
   );
 }
 
-// The PO and what the supervisor can do with it: another number, or delete it while
+// The PO and what the supervisor can do with it: change its details, or delete it while
 // nothing is paid on it. `onDeleted` gets what was done in words.
-function Po({ s, act, onSaid, onDeleted }) {
+function Po({ s, executives, act, onSaid, onDeleted }) {
   const [ask, setAsk] = React.useState(null);
   const { number, issuedOn, issuedBy, approvedOn, approvedBy } = s.po;
   const asked = payables(s).filter((p) => p.state && p.state !== 'paid').length;
   const close = () => setAsk(null);
+  const details = { number, siteType: s.siteType, brand: s.brand };
+  const moves = ({ siteType }) => {
+    if (siteType === s.siteType) return '';
+    const { handover, launch } = schedule({ ...s, siteType }, workOf(s.reports));
+    return `Every date follows the site type. Handover becomes ${fmtDate(handover, true)} and launch ${fmtDate(launch, true)}.`;
+  };
   return (
     <section className="fo-panel" aria-label="PO">
       <div className="fo-panel-top"><h3><Icon name="document" size={19} />{named(s.po)}</h3>
-        {s.role === 'supervisor' && <button type="button" className="vp-btn big" onClick={() => setAsk('number')}>Change number</button>}
+        {s.role === 'supervisor' && <button type="button" className="vp-btn big" onClick={() => setAsk('details')}>Change details</button>}
         {s.role === 'supervisor' && approved(s) && !s.paid && <button type="button" className="vp-btn big danger" onClick={() => setAsk('delete')}>Delete PO</button>}</div>
-      <Boxes className="dates" items={[['CA code', s.caCode || 'Not set'], ['PO number', number], ['Issued', fmtDate(issuedOn, true), `by ${issuedBy}`], approvedOn && ['Approved', fmtDate(approvedOn, true), `by ${approvedBy}`]]} />
+      <Boxes className="dates" items={[['CA code', s.caCode || 'Not set'], ['PO number', number], ['Site type', SITE_TYPE[s.siteType]], ['Brand', s.brand], ['Issued', fmtDate(issuedOn, true), `by ${issuedBy}`], approvedOn && ['Approved', fmtDate(approvedOn, true), `by ${approvedBy}`]]} />
       {s.role === 'supervisor' && s.paid > 0 && <p className="vp-muted">{inr(s.paid)} was paid on this PO, so it cannot be deleted. Its vendors can still change.</p>}
-      {ask === 'number' && <FormPopup title="Change PO number" yes="Save number" fields={[{ key: 'number', label: 'PO number', required: true, maxLength: 40 }]} value={{ number }} onClose={close}
-        onSave={(f) => act('setNumber', f, (text) => { close(); onSaid(`${text}.`); })} />}
+      {s.role === 'supervisor' && !approved(s) && <Executive s={s} executives={executives} act={act} />}
+      {ask === 'details' && <FormPopup title="Change PO details" yes="Save" value={details} onClose={close} hint={moves}
+        fields={[{ key: 'number', label: 'PO number', required: true, maxLength: 40 }, { key: 'siteType', label: 'Site type', type: 'select', half: true, options: Object.entries(SITE_TYPE) },
+          { key: 'brand', label: 'Brand', type: 'select', half: true, options: BRANDS.map((b) => [b, b]) }]}
+        wrong={(v) => Object.keys(details).every((k) => v[k].trim() === details[k]) && ['nothing changed']}
+        onSave={(v) => act('changePo', v, (text) => { close(); onSaid(`${text}.`); })} />}
       {ask === 'delete' && <Reason title={`Delete ${named(s.po)}?`} yes="Delete PO" onClose={close} onSend={(reason) => act('deletePo', { reason }, onDeleted)}
         text={`${s.name} goes back to the sites ready for a PO, with your reason beside it. The daily updates and checklist ticks are kept for its next PO, if that has the same site type and template. Finished stages need your approval again${asked ? `, and ${plural(asked, 'payment that is', 'payments that are')} not paid yet must be asked for again` : ''}.`} />}
     </section>
@@ -171,7 +185,7 @@ export default function FitoutSite({ s, vendors, executives, panel, onPanel, onB
       <ToDo s={s} act={act} onStage={toStage} />
       {!approved(s) && s.role !== 'supervisor' && <p className="fo-note">This PO is with the project supervisor. Daily updates and payments open once it is approved.</p>}
       {approved(s) && <Progress s={s} executives={executives} act={act} onUpdates={() => onPanel('report')} onAdd={(day) => { setSaid(''); setAdding(day); }} />}
-      <Po s={s} act={act} onSaid={setSaid} onDeleted={onDeleted} />
+      <Po s={s} executives={executives} act={act} onSaid={setSaid} onDeleted={onDeleted} />
       <section className="fo-panel" aria-label="Project dates"><div className="fo-panel-top"><h3><Icon name="calendar" size={19} />Project dates</h3></div><Dates s={s} />
         <p className="vp-muted">GFC and initiation dates come from the project&#39;s own records and cannot be changed here.</p></section>
       <section className="fo-panel" aria-label="Stages and payments"><Money s={s} />

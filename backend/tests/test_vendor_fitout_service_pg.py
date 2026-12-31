@@ -310,10 +310,11 @@ async def test_every_po_has_its_own_number(engine, maker):  # noqa: F811
         await _refused(f.issue(number="  "), 422, "a number")
         site = await f.issue(f.kabir, number=" BT/4512 ")
         assert (site["po"]["number"], site["caCode"], site["nextNumber"]) == ("BT/4512", "S-1", "")
-        await _refused(f.do("set_number", f.kabir, number="1"), 403)
-        site = await f.do("set_number", f.sup, number="PO-77")
+        same = {"site_type": "non_mall", "brand": "BTC"}
+        await _refused(f.do("change_po", f.kabir, number="1", **same), 403)
+        site = await f.do("change_po", f.sup, number="PO-77", **same)
         assert (site["po"]["number"], site["log"][0]["text"]) == ("PO-77", "PO number changed from BT/4512 to PO-77")
-        await f.do("set_number", f.sup, number="po-77")                                 # its own number is not taken
+        await f.do("change_po", f.sup, number="po-77", **same)                           # its own number is not taken
 
         # Another site of the workspace cannot have it, until this PO is deleted.
         sid = (await s.execute(text("insert into sites (tenant_id, code, name, city, model, design_status, design_approved_at, status, submitted_by) "
@@ -326,6 +327,59 @@ async def test_every_po_has_its_own_number(engine, maker):  # noqa: F811
         await f.do("approve_po", f.sup)
         await f.do("delete_po", f.sup, reason="Wrong site")
         assert (await fitout.issue_po(s, **second, body=f.po(number="PO-77")))["site"]["po"]["number"] == "PO-77"
+        await s.rollback()
+
+
+async def test_a_po_starts_with_what_the_site_already_says(engine, maker):  # noqa: F811
+    w = await _world(engine)
+    async with maker() as s:
+        f = await Fitout.ready(s, w)
+
+        async def starts(model, person):
+            await s.execute(text("update sites set model = :m where id = :s"), {"m": model, "s": w["sid"]})
+            await s.execute(text("update project_reviews set allocated_to = :p where site_id = :s"), {"p": person and person["sub"], "s": w["sid"]})
+            site = await f.site()
+            return site["siteType"], site["brand"], site["executiveId"]
+        assert await starts("GotTea", f.meera) == (None, "GOT", f.meera["sub"])            # mall or not is nowhere in the system
+        assert await starts("BTC Cafe+", f.sup) == (None, "BTC", None)                     # kept by the supervisor
+        assert await starts("Others", None) == (None, None, None)
+        # The supervisor's own choice counts from then on, and is there for the next PO.
+        await starts("GotTea", f.meera)
+        site = await f.issue(brand="BTC", site_type="mall")
+        assert (site["siteType"], site["brand"], site["executiveId"]) == ("mall", "BTC", f.kabir["sub"])
+        site = await f.do("delete_po", f.sup, reason="Again")
+        assert (site["siteType"], site["brand"], site["executiveId"]) == ("mall", "BTC", f.meera["sub"])
+        await s.rollback()
+
+
+async def test_the_supervisor_changes_a_po_before_and_after_it_is_approved(engine, maker):  # noqa: F811
+    w = await _world(engine)
+    async with maker() as s:
+        f = await Fitout.ready(s, w)
+        non_mall, mall = (rules.schedule(rules.SHEET, k, w["start"])["handover"] for k in ("non_mall", "mall"))
+        await f.issue(f.kabir)
+        site = await f.do("change_po", f.sup, number="S-1/1", site_type="mall", brand="GOT")
+        assert (site["siteType"], site["brand"], site["log"][0]["text"]) == ("mall", "GOT", "Site type changed from Non-mall to Mall. Brand changed from BTC to GOT")
+        assert await _completion(s, w) == (None, "pending")
+        assert (await f.do("set_executive", f.sup, executive_id=uuid.UUID(f.meera["sub"])))["executiveId"] == f.meera["sub"]
+        await f.do("set_executive", f.sup, executive_id=uuid.UUID(f.kabir["sub"]))
+        await f.do("approve_po", f.sup)
+        assert await _completion(s, w) == (mall, "approved")
+        await _refused(f.do("change_po", f.sup, number="S-1/1", site_type="mall", brand="GOT"), 409, "Nothing was changed")
+
+        # Also once money was paid, when the PO can no longer be deleted. What was reported stays.
+        await f.report(1, {"1.1": 100})
+        await f.do("ask_payment", f.kabir, stage=1, amount=10_000, note="")
+        await f.do("approve_payment", f.sup, stage=1, amount=10_000)
+        await f.do("approve_payment", f.admin, stage=1, amount=10_000)
+        site = await f.do("change_po", f.sup, number="S-1/1", site_type="non_mall", brand="GOT")
+        assert (site["siteType"], len(site["reports"]), site["payments"][1]["amount"]) == ("non_mall", 1, 10_000)
+        moved = rules.schedule(rules.SHEET, "non_mall", w["start"], rules.work_of(site["reports"]))["handover"]
+        assert await _completion(s, w) == (moved, "approved") and moved <= non_mall
+        # A date the project set itself stays.
+        await s.execute(text("update project_reviews set expected_completion_date = :d where site_id = :s"), {"d": TODAY, "s": w["sid"]})
+        await f.do("change_po", f.sup, number="S-1/1", site_type="mall", brand="GOT")
+        assert await _completion(s, w) == (TODAY, "approved")
         await s.rollback()
 
 

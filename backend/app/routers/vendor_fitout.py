@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends
 
 from app.core.deps import DbDep
 from app.domain.schemas.vendor import (
-    FitoutAmountIn, FitoutAskIn, FitoutExecutiveIn, FitoutNumberIn, FitoutPoIn, FitoutReportIn, FitoutReturnPaymentIn,
+    FitoutAmountIn, FitoutAskIn, FitoutExecutiveIn, FitoutPoChangeIn, FitoutPoIn, FitoutReportIn, FitoutReturnPaymentIn,
     FitoutTemplateIn, FitoutTickIn, FitoutVendorIn, ReasonIn,
 )
 from app.rbac.guards import require_module, require_role
@@ -69,10 +69,10 @@ async def delete_po(site_id: UUID, body: ReasonIn, user: ProjectTeam, db: DbDep)
     return await svc.delete_po(db, **_on(user, site_id), reason=body.reason)
 
 
-@router.put("/sites/{site_id}/po/number")
-async def set_number(site_id: UUID, body: FitoutNumberIn, user: ProjectTeam, db: DbDep) -> dict:
-    """Give the PO another number (supervisor)."""
-    return await svc.set_number(db, **_on(user, site_id), number=body.number)
+@router.put("/sites/{site_id}/po")
+async def change_po(site_id: UUID, body: FitoutPoChangeIn, user: ProjectTeam, db: DbDep) -> dict:
+    """Change the PO's number, site type or brand (supervisor)."""
+    return await svc.change_po(db, **_on(user, site_id), **body.model_dump())
 
 
 @router.put("/sites/{site_id}/executive")

@@ -10,10 +10,13 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
    - Every save is a new version. A PO keeps the version it was issued with, so an edit never moves the dates or limits of a site under way.
    - It cannot be saved unless the progress limits total 100% and every stage has dates for both site types.
 2. **Ready for a PO.** A site appears once its GFC is approved and its initiation date is accepted. GFC approved, initiation, handover and launch dates show on the list before anything is opened.
-3. **Issue PO.** The project team picks the site type, the brand and a vendor for each stage; one choice can fill all five. Vendors come from the list the business admin keeps. Dates and budget are filled in from the Project module.
+3. **Issue PO.** The project team picks a vendor for each stage; one choice can fill all five. Vendors come from the list the business admin keeps. Dates and budget are filled in from the Project module.
+   - **The brand and the executive are filled in** from the site's store model (GotTea is GOT, the others BTC) and from the executive the Project module allocated. Both can be changed.
+   - **Mall or non-mall must be chosen.** Nothing in the system says which a site is, and it decides every date, so the form does not guess.
+   - **The supervisor can change the PO number, site type and brand at any time** with "Change details", also on a PO an executive prepared, before approving it. Another site type gives every stage other dates. What was reported and paid stays.
    - The **project supervisor** approves every PO. A project executive can prepare one and send it for approval. A PO the supervisor issues is approved as it is issued.
    - The supervisor can send a PO back with a reason. The site returns to the ones ready for a PO, with the reason beside it.
-   - **Every PO has a number.** It starts as the site's CA code and a count, `CA-100/1` and then `/2`, and can be typed over when the PO is issued or later. No two open POs of a workspace share a number. The CA code and the PO number show on the site wherever it is listed or opened, and the search finds both.
+   - **Every PO has a number.** It starts as the site's CA code and a count, `CA-100/1` and then `/2`, and can be typed over. No two open POs of a workspace share a number. The CA code and the PO number show on the site wherever it is listed or opened, and the search finds both.
    - **The supervisor can delete an approved PO**, with a reason, as long as nothing was paid on it. The site is then ready for a PO again. Its daily updates carry over to the next PO if the site type and initiation date are the same, and its checklist ticks if the template version is the same. Stage approvals and payments still being asked for do not. Once money was paid the PO stays, and only its vendors can change.
    - The supervisor allocates a project executive to the site when approving or issuing, and can change it later. Their name is on the site everywhere it is listed or opened, for the project team and the business admin, and searching it shows all their sites.
    - Daily updates and payments open once the PO is approved.
@@ -73,6 +76,7 @@ Added 31 December 2026:
 | 8 | Every PO has a number, shown with the site's CA code. | Yes |
 | 9 | The project supervisor can delete a PO. | Yes, until something is paid on it. Also a PO from before the template |
 | 10 | A vendor can be changed at any time. | Yes, by the project supervisor |
+| 11 | The supervisor chooses mall or non-mall, and can change what is filled in for them. | Yes |
 
 ## How it is built
 
@@ -90,7 +94,7 @@ Added 31 December 2026:
 | `vendor_notices` | The business admin's notifications, until closed and after. |
 | `vendor_daily_updates.activities`, `answers` | What a daily update says about each activity, and the answers to the template's questions. Current dates are worked out from these and the baseline, and stored nowhere. |
 
-**Endpoints.** `GET /vendor-admin/fitout` returns everything both pages show. Every other call takes one step on one site and answers with that site: `po`, `po/approve`, `po/send-back`, `po/delete`, `po/number`, `executive`, `vendor`, `stages/{stage}/approve`, `/send-back` and `/resend`, `payments/{stage or held}`, `/approve` and `/send-back`, `reports/{date}`, `checklist/{item}`, `notices/{id}/close`. `POST /template` saves a version.
+**Endpoints.** `GET /vendor-admin/fitout` returns everything both pages show. Every other call takes one step on one site and answers with that site: `po` (issue it, or change its details), `po/approve`, `po/send-back`, `po/delete`, `executive`, `vendor`, `stages/{stage}/approve`, `/send-back` and `/resend`, `payments/{stage or held}`, `/approve` and `/send-back`, `reports/{date}`, `checklist/{item}`, `notices/{id}/close`. `POST /template` saves a version.
 
 - The server decides who may take a step, checks its order and works out percentages and limits from its own budget. The site's row is locked meanwhile, so two people cannot take the same step. The second is told, and sees what the first did.
 - Every step leaves a row in `audit_logs`, which is the site's History.

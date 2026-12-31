@@ -45,6 +45,7 @@ from app.services.auth_repo import IN_PROJECT
 
 HELD = "held"           # the amount held back until handover: stage 0 in the database
 _LOG = "vendor_fitout"  # audit_logs.entity_type of the lines that make up a site's history
+_TYPE = {"non_mall": "Non-mall", "mall": "Mall"}
 _ONLY = {"executive": "Only a project executive does this.", "supervisor": "Only the project supervisor does this.",
          "business_admin": "Only the business admin does this."}
 
@@ -69,6 +70,12 @@ def _need(actor: dict, *roles: str) -> None:
 def _need_executive_of(actor: dict, site: dict) -> None:
     if actor.get("role") != "executive" or str(actor["sub"]) != site["executiveId"]:
         raise _refuse(status.HTTP_403_FORBIDDEN, "Only the executive allocated to this site does this.")
+
+
+def _brand(model: Optional[str]) -> Optional[str]:
+    """The brand of a site's model: GotTea is GOT, any other named one BTC."""
+    name = (model or "").strip().lower()
+    return "GOT" if name.startswith("got") else "BTC" if name and name != "others" else None
 
 
 def _reason(value: Any, ask: str = "Say why it goes back.") -> str:
@@ -104,10 +111,10 @@ async def _zone(session: AsyncSession, tenant_id: str | UUID) -> ZoneInfo:
 # Sites with a PO, and those on the way to one: GFC in review or approved, not
 # done or launched, and without a PO of the earlier kind.
 _SITES = """
-    SELECT s.id, s.ca_code, s.name, s.city, COALESCE(d.gfc_decided_at, s.design_approved_at) AS gfc_at, s.design_status,
+    SELECT s.id, s.ca_code, s.name, s.city, s.model, COALESCE(d.gfc_decided_at, s.design_approved_at) AS gfc_at, s.design_status,
            r.initialization_date, r.initialization_status, b.budget_total,
            p.id AS po_id, p.status, p.po_number, p.site_type, p.brand, p.budget_amount, p.po_date, p.start_date, p.template_version,
-           p.approved_at, p.closed_at, p.closed_note, p.executive_id, ex.name AS executive, ex.email AS executive_email,
+           p.approved_at, p.closed_at, p.closed_note, ex.id AS executive_id, ex.name AS executive, ex.email AS executive_email,
            (SELECT count(*) FROM vendor_projects n WHERE n.site_id = s.id AND n.tenant_id = s.tenant_id AND n.template_version IS NOT NULL) AS pos,
            COALESCE(asker.name, asker.email) AS issued_by, COALESCE(ok.name, ok.email) AS approved_by, COALESCE(no.name, no.email) AS closed_by
       FROM sites s
@@ -118,7 +125,9 @@ _SITES = """
             SELECT * FROM vendor_projects vp
              WHERE vp.site_id = s.id AND vp.tenant_id = s.tenant_id AND vp.template_version IS NOT NULL
              ORDER BY (vp.status = 'cancelled'), vp.created_at DESC LIMIT 1) p ON true
-      LEFT JOIN users ex ON ex.id = p.executive_id
+      -- The executive on the PO. Before there is one, whoever the Project module gave the site to.
+      LEFT JOIN users ex ON ex.id = CASE WHEN p.status <> 'cancelled' THEN p.executive_id ELSE r.allocated_to END
+                        AND (p.status <> 'cancelled' OR (ex.role = 'executive' AND ex.is_active))
       LEFT JOIN users asker ON asker.id = p.created_by
       LEFT JOIN users ok ON ok.id = p.approved_by
       LEFT JOIN users no ON no.id = p.closed_by
@@ -218,7 +227,7 @@ async def _sites(session: AsyncSession, tenant_id: str | UUID, zone: ZoneInfo, *
         budget = r["budget_amount"] if po and r["budget_amount"] is not None else r["budget_total"]
         return {
             "id": str(r["id"]), "caCode": r["ca_code"] or None, "name": r["name"], "city": r["city"],
-            "siteType": r["site_type"], "brand": r["brand"], "budget": float(budget) if budget else None,
+            "siteType": r["site_type"], "brand": r["brand"] or _brand(r["model"]), "budget": float(budget) if budget else None,
             "gfcOn": on(r["gfc_at"]) if po or r["design_status"] == "approved" else None,
             "startDate": r["start_date"] if po else r["initialization_date"],
             "startStatus": "approved" if po else r["initialization_status"] or "pending",
@@ -227,8 +236,8 @@ async def _sites(session: AsyncSession, tenant_id: str | UUID, zone: ZoneInfo, *
             # What the next PO is called unless they type another number.
             "nextNumber": f"{r['ca_code']}/{r['pos'] + 1}" if r["ca_code"] and not po else "",
             "sentBack": None if po or not r["po_id"] else {**step(r["closed_by"], r["closed_at"]), "reason": r["closed_note"], "deleted": bool(r["approved_at"])},
-            "executiveId": str(r["executive_id"]) if po and r["executive_id"] else None,
-            "executive": (r["executive"] or r["executive_email"]) if po else None,
+            "executiveId": str(r["executive_id"]) if r["executive_id"] else None,
+            "executive": r["executive"] or r["executive_email"],
             "vendorIds": {g["stage"]: str(g["vendor_id"]) for g in of["stages"]},
             "signoff": {g["stage"]: {"status": g["status"], **step(g["decided_by"], g["decided_at"]), "reason": g["reason"]}
                         for g in of["stages"] if g["status"]},
@@ -541,14 +550,24 @@ async def delete_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict
         return await c.done("po", f"{_named(c.site['po']['number'])} deleted: {why}")
 
 
-async def set_number(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, site_id: UUID, number: str) -> dict:
-    """The supervisor gives the PO another number."""
+async def change_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, site_id: UUID, number: str, site_type: str, brand: str) -> dict:
+    """The supervisor puts the PO's number, site type or brand right, at any time.
+    Another site type gives every stage other dates; what was reported stays."""
     _need(actor, "supervisor")
     async with transaction(session):
         c = await _Change.on(session, tenant_id, actor, site_id, po="open")
-        was, number = c.site["po"]["number"], await c.number(number)
-        await c.run("UPDATE vendor_projects SET po_number = :number, updated_at = now() WHERE id = :po", number=number)
-        return await c.done("po", f"PO number changed from {was} to {number}")
+        site, number, before = c.site, await c.number(number), c.plan()["handover"]
+        said = [f"{what} changed from {was} to {now}" for what, was, now in (
+            ("PO number", site["po"]["number"], number), ("Site type", _TYPE[site["siteType"]], _TYPE[site_type]), ("Brand", site["brand"], brand)) if was != now]
+        if not said:
+            raise _conflict("Nothing was changed.")
+        await c.run("UPDATE vendor_projects SET po_number = :number, site_type = :type, brand = :brand, updated_at = now() WHERE id = :po",
+                    number=number, type=site_type, brand=brand)
+        if site["siteType"] != site_type and site["po"]["status"] == "active":
+            site["siteType"], review = site_type, await c._review()
+            # A completion date the project set itself stays, as when the PO was issued.
+            await c.move_handover(c.plan()["handover"], issued=not review or review.expected_completion_date != before)
+        return await c.done("po", ". ".join(said))
 
 
 async def set_executive(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, site_id: UUID, executive_id: UUID) -> dict:
