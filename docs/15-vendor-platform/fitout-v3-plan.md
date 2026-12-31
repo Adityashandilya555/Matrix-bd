@@ -37,7 +37,7 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
 
 Vendor fit-out in the business admin's portal opens on **Sites**. Payments the project supervisor has approved wait for the business admin there, with **Approve and release** or **Send back**. POs and finished stages stay with the project supervisor.
 
-- **Four figures.** Paid to vendors against the budget of the approved POs, the budget left, how much went over stage limits, and how many of the sites at work are late. The last two filter the list.
+- **Four figures.** Paid to vendors against the budget of the approved POs, the budget left, how much went over stage limits, and how many of the sites at work are late. The first two open what they are made of: every payment under its vendor, or paid and left for each site, each line leading to the site. The last two filter the list.
 - **One card per site**, latest first: its status, how far each stage is, work done, paid, any amount over a limit, and the handover date. A site without an approved PO shows its budget and the steps GFC drawings, initiation date and PO instead. The same list is there as a table, with filters and a search.
 - **Site status** compares work done with what was paid, site by site.
 - **A site opens in a drawer** with its money, dates, stages and latest update. `&site=` in the address opens it directly. **Open site** leads to its page (`view=site`), with work done over time against the plan, the daily updates, checklist and history, all to read.

@@ -172,6 +172,17 @@ describe('fit-out tab', () => {
     ['Late · 1 day', '4% done', '30% paid', '₹7.75 L over limit'].forEach((t) => expect(card('Jubilee Hills Road 36').getByText(t)).toBeInTheDocument());
     expect(card('Jubilee Hills Road 36').getByRole('img', { name: 'Stage 1 of 5' })).toBeInTheDocument();
     expect(card('Park Street').getByText('PO waiting for approval')).toBeInTheDocument();
+    // The two totals show what they are made of; their lines add up to them.
+    const rupees = (name) => within(screen.getByRole('dialog', { name })).getAllByRole('button', { name: /₹/ })
+      .reduce((n, b) => n + Number(b.lastElementChild.previousElementSibling.textContent.replace(/\D/g, '')), 0);
+    await user.click(all.getByRole('button', { name: /^Budget left/ }));
+    expect(rupees('Budget left')).toBe(25590000 - 10836000);
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await user.click(all.getByRole('button', { name: /^Paid to vendors/ }));
+    expect(rupees('Paid to vendors')).toBe(10836000);
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^Jubilee Hills Road 36Stage 1/ }));
+    expect(within(screen.getByRole('dialog', { name: 'Jubilee Hills Road 36' })).getByRole('button', { name: /^1?Site mobilisation/, expanded: true })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Close' }));
     await user.click(all.getByRole('button', { name: /^Over stage limits/ }));
     expect(cards()).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Over stage limits, clear this filter' }));

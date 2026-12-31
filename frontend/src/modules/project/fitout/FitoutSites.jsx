@@ -1,13 +1,14 @@
 // skipcq: JS-0833
 // The business admin's view of every fit-out site: four figures across all of
-// them, then a card or a table row per site. Two figures are filters. A site's
+// them, then a card or a table row per site. Two figures show what they are made
+// of, the other two are filters. A site's
 // own stages, dates and money are in its drawer.
 import React from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../../shared/primitives/Icon.jsx';
-import { fmtDate } from '../../vendor-portal/format.js';
+import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { matches, money, plural, SITE_TYPE, sum, whole } from './plan.js';
-import { todo } from './approvals.js';
+import { HELD, payables, todo } from './approvals.js';
 import { approved, Dates, Latest, Money, place, Stages, Status, ToDo, useOpenStage, Vendors, Waiting } from './SiteParts.jsx';
 import { Drawer, Popup, StageBar, StatusPill } from './ui.jsx';
 
@@ -17,10 +18,11 @@ const inGroup = (s, k) => k === 'all' || (k === 'over' ? s.overBy > 0 : groupOf(
 const order = (s) => [GROUPS.findIndex(([k]) => k === groupOf(s)), s.po ? 0 : s.canIssue ? 1 : 2, -s.late];
 const byOrder = (a, b) => { const [x, y] = [order(a), order(b)]; const i = x.findIndex((v, k) => v !== y[k]); return i < 0 ? 0 : x[i] - y[i]; };
 
+// It filters the list, `pressed` or not, or without `pressed` opens a popup.
 function Figure({ tone, icon, label, value, note, pressed, onClick }) {
   const Tag = onClick ? 'button' : 'div';
   return (
-    <Tag className={`fo-figure ${tone}`} {...(onClick && { type: 'button', 'aria-pressed': pressed, onClick })}>
+    <Tag className={`fo-figure ${tone}`} {...(onClick && { type: 'button', 'aria-pressed': pressed, 'aria-haspopup': pressed === undefined ? 'dialog' : undefined, onClick })}>
       <span className="fo-figure-label">{label}</span><span className="fo-figure-icon" aria-hidden="true"><Icon name={icon} size={18} /></span>
       <b>{value}</b>
       <span className="fo-figure-note"><span>{note}</span>{onClick && <Icon name={pressed ? 'x' : 'arrow'} size={18} />}</span>
@@ -29,15 +31,15 @@ function Figure({ tone, icon, label, value, note, pressed, onClick }) {
 }
 
 // Only sites with an approved PO count: the others have spent nothing yet.
-function Figures({ all, group, setGroup }) {
+function Figures({ all, group, setGroup, onMoney }) {
   const sites = all.filter(approved);
   const [budget, paid, over] = [sum(sites, (s) => s.budget), sum(sites, (s) => s.paid), sum(sites, (s) => s.overBy)];
   const [atWork, late] = [sites.filter((s) => s.running).length, sites.filter((s) => groupOf(s) === 'late').length];
   const filter = (k, on) => (on ? { pressed: group === k, onClick: () => setGroup(group === k ? 'all' : k) } : {});
   return (
     <section className="fo-figures" aria-label="All sites">
-      <Figure tone="paid" icon="card" label="Paid to vendors" value={money(paid)} note={`of ${money(budget)}`} />
-      <Figure tone="left" icon="rupee" label="Budget left" value={money(budget - paid)} note={plural(sites.length, 'approved PO')} />
+      <Figure tone="paid" icon="card" label="Paid to vendors" value={money(paid)} note={`of ${money(budget)}`} onClick={paid ? () => onMoney('paid') : undefined} />
+      <Figure tone="left" icon="rupee" label="Budget left" value={money(budget - paid)} note={plural(sites.length, 'approved PO')} onClick={sites.length ? () => onMoney('left') : undefined} />
       <Figure tone="over" icon="alertTriangle" label="Over stage limits" value={over ? money(over) : 'None'} note={plural(sites.filter((s) => s.overBy > 0).length, 'site')} {...filter('over', over > 0)} />
       <Figure tone="late" icon="clock" label="Running late" value={late ? `${late} of ${atWork}` : 'None'} note={late ? 'Sites at work' : `${plural(atWork, 'site')} at work`} {...filter('late', late > 0)} />
     </section>
@@ -118,6 +120,33 @@ function StatusPopup({ all, onOpen, onClose }) {
   );
 }
 
+// What "Paid to vendors" is made of, payment by payment under each vendor, or what
+// "Budget left" is, site by site. The lines add up to the figure.
+function MoneyPopup({ kind, all, onOpen, onClose }) {
+  const sites = all.filter(approved);
+  const total = { po: { status: 'active' }, budget: sum(sites, (s) => s.budget), paid: sum(sites, (s) => s.paid), overBy: sum(sites, (s) => s.overBy) };
+  const paid = sites.flatMap((s) => payables(s).filter((p) => p.state === 'paid').map((p) => ({ ...p, s }))).sort((a, b) => (a.releasedOn < b.releasedOn ? 1 : -1));
+  const vendors = [...new Set(paid.map((p) => p.vendor))].map((name) => ({ name, rows: paid.filter((p) => p.vendor === name) }))
+    .map((v) => ({ ...v, amount: sum(v.rows, (p) => p.amount) })).sort((a, b) => b.amount - a.amount);
+  return (
+    <Popup title={kind === 'paid' ? 'Paid to vendors' : 'Budget left'} onClose={onClose}>
+      <Money s={total} />
+      {kind === 'paid' ? vendors.map((v) => (
+        <section key={v.name} className="fo-part line"><h3>{v.name}<StatusPill tone="paid">{inr(v.amount)}</StatusPill></h3>
+          <ul className="fo-list-rows">{v.rows.map((p) => (
+            <li key={`${p.s.id}-${p.id}`}><button type="button" onClick={() => onOpen(p.s.id, p.id)}>
+              <span><b>{p.s.name}</b><span className="vp-muted">{p.id === HELD ? p.name : `Stage ${p.id}, ${p.name}`} · {fmtDate(p.releasedOn, true)}</span>
+                {p.over && <span className="vp-late">{money(p.overBy)} over the stage limit</span>}</span>
+              <b className="vp-num">{inr(p.amount)}</b><Icon name="chevron" size={17} /></button></li>))}</ul></section>))
+        : <section className="fo-part line"><h3>By site</h3>
+          <ul className="fo-list-rows">{[...sites].sort((a, b) => (b.budget - b.paid) - (a.budget - a.paid)).map((s) => (
+            <li key={s.id}><button type="button" onClick={() => onOpen(s.id)}>
+              <span><b>{s.name}</b><span className="vp-muted">{s.paid ? `${inr(s.paid)} paid` : 'Nothing paid yet'} of {inr(s.budget)}</span>{s.overBy > 0 && <span className="vp-late">{money(s.overBy)} over stage limits</span>}<Bar tone={s.overBy > 0 ? 'over' : 'paid'} value={paidPct(s)} /></span>
+              <StatusPill tone="ok">{inr(s.budget - s.paid)} left</StatusPill><Icon name="chevron" size={17} /></button></li>))}</ul></section>}
+    </Popup>
+  );
+}
+
 // What comes before the work, in order. Each step says who has it.
 export function Before({ s }) {
   const accepted = s.startStatus === 'approved';
@@ -159,11 +188,12 @@ export default function FitoutSites({ derived, onOpen, update }) {
   const [q, setQ] = React.useState('');
   const [layout, setLayout] = React.useState('cards');
   const [comparing, setComparing] = React.useState(false);
+  const [figure, setFigure] = React.useState(null);
   const found = derived.filter((s) => matches(s, q.trim().toLowerCase())).sort(byOrder);
   const shown = found.filter((s) => inGroup(s, group));
   return (
     <div className="vp-stack fo-admin">
-      <Figures all={derived} group={group} setGroup={setGroup} />
+      <Figures all={derived} group={group} setGroup={setGroup} onMoney={setFigure} />
       <Waiting sites={derived} update={update} onOpen={onOpen} />
       <div className="fo-section">
         <h2>Sites</h2><StatusPill>{plural(shown.length, 'site')}</StatusPill>
@@ -180,6 +210,7 @@ export default function FitoutSites({ derived, onOpen, update }) {
       {!shown.length ? <p className="fo-none">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setGroup('all'); }}>Show all sites</button></p>
         : layout === 'table' ? <SiteTable sites={shown} onOpen={onOpen} />
           : <ul className="fo-cards">{shown.map((s) => <SiteCard key={s.id} s={s} onOpen={onOpen} />)}</ul>}
+      {figure && <MoneyPopup kind={figure} all={derived} onClose={() => setFigure(null)} onOpen={(id, stage) => { setFigure(null); onOpen(id, stage); }} />}
       {comparing && <StatusPopup all={[...derived].sort(byOrder)} onClose={() => setComparing(false)} onOpen={(id) => { setComparing(false); onOpen(id); }} />}
     </div>
   );
