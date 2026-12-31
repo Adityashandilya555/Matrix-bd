@@ -22,6 +22,7 @@ from app.domain.schemas.vendor import (
 from app.rbac.guards import require_module, require_role
 from app.rbac.roles import Role
 from app.services import vendor_allocation_service as allocation
+from app.services import vendor_fitout_service as fitout
 from app.services import vendor_project_service as projects
 from app.services import vendor_service as svc
 from app.services.storage_service import safe_object_name, upload_bytes
@@ -109,7 +110,7 @@ async def create_vendor(body: VendorCreateIn, user: BusinessAdmin, db: DbDep) ->
 @router.patch("/vendors/{vendor_id}")
 async def update_vendor(vendor_id: str, body: VendorUpdateIn, user: BusinessAdmin, db: DbDep) -> dict:
     """Edit, suspend or reactivate a vendor company."""
-    return await svc.update_vendor(db, tenant_id=user["tenant_id"], actor=user, vendor_id=vendor_id, body=body.model_dump())
+    return await svc.update_vendor(db, tenant_id=user["tenant_id"], actor=user, vendor_id=vendor_id, body=body.model_dump(exclude_unset=True))
 
 
 @router.post("/vendors/{vendor_id}/codes/{kind}/rotate")
@@ -153,8 +154,10 @@ async def put_handler_choice(vendor_id: UUID, body: HandlerChoiceIn, user: Busin
 
 @router.get("/pending")
 async def list_pending(user: BusinessAdmin, db: DbDep) -> dict:
-    """What waits for approval: people joining a vendor workspace, and POs."""
-    return {"pending": await svc.list_pending(db, user["tenant_id"]), "pos": await projects.waiting_pos(db, user["tenant_id"])}
+    """What waits for the business admin: people joining a vendor workspace, POs
+    from before the template, and how many payments and notifications of the others."""
+    return {"pending": await svc.list_pending(db, user["tenant_id"]), "pos": await projects.waiting_pos(db, user["tenant_id"]),
+            "fitout": await fitout.waiting_for_admin(db, user["tenant_id"])}
 
 
 @router.post("/pending/{user_id}/approve")
@@ -199,8 +202,9 @@ async def approve_po(project_id: str, user: BusinessAdmin, db: DbDep) -> dict:
 
 
 @router.post("/projects/{project_id}/close")
-async def close_po(project_id: str, body: PoCloseIn, user: BusinessAdmin, db: DbDep) -> dict:
-    """Send a waiting PO back to Project, or roll back one the vendor has."""
+async def close_po(project_id: str, body: PoCloseIn, user: ProjectSupervisor, _m: InProjectModule, db: DbDep) -> dict:
+    """Send a waiting PO back to Project, or roll back one the vendor has. The
+    project supervisor may too, to issue the site's PO on the template instead."""
     return await projects.close_po(db, tenant_id=user["tenant_id"], actor=user, project_id=project_id, reason=body.reason)
 
 

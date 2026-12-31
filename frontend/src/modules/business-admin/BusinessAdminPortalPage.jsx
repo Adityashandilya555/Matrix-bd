@@ -1,5 +1,5 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { clearAuthToken } from '../../services/api/authToken.js';
 import { PRODUCT_NAME } from '../../router/routes.js';
 import { useAuthToken } from '../../state/useAuthToken.js';
@@ -64,6 +64,7 @@ export default function BusinessAdminPortalPage() {
   // call 401s until a manual reload. (#129)
   const token = useAuthToken();
   const role = decodeJwtPayload(token).role;
+  const [query, setQuery] = useSearchParams();
   const logout = React.useCallback(() => {
     clearAuthToken(); // useAuthToken flips to null → redirect to /welcome
   }, []);
@@ -78,7 +79,7 @@ export default function BusinessAdminPortalPage() {
   }
   return (
     <BusinessAdminErrorBoundary key={token} onLogout={logout}>
-      <TeamDashboard onLogout={logout}/>
+      <TeamDashboard onLogout={logout} initialTab={query.get('tab')} onTab={(tab) => setQuery({ tab })}/>
     </BusinessAdminErrorBoundary>
   );
 }

@@ -68,6 +68,11 @@ export const ROUTES = {
   PROJECT_VENDOR_FITOUT:  '/project/vendor-fitout',
 };
 
+// Vendors do not sign in: Blue Tokai staff run fit-outs from Project → Vendor
+// fit-out. The vendor login and portal are kept, only hidden. `true` brings back
+// the Retail / Vendor choice on the login page and the bell's portal link.
+export const VENDOR_LOGIN_VISIBLE = false;
+
 export function loiTimelineRoute(code) {
   return ROUTES.LOI_TIMELINE.replace(':code', code);
 }

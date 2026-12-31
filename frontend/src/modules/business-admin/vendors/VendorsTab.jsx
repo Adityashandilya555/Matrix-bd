@@ -1,7 +1,8 @@
 // skipcq: JS-0833
-// Business-admin portal → Vendors. Everything about the vendor platform a
-// workspace can customise lives here:
-//   Vendors    — vendor companies, their details, two join codes, owner invites
+// Business-admin portal → Vendors → Earlier POs and portal settings. The vendor
+// platform from before the fit-out template (project/fitout), for the POs issued then:
+//   Vendors    — vendor companies, their details, two join codes, owner invites;
+//                only while vendors can sign in (VENDOR_LOGIN_VISIBLE)
 //   Ongoing    — every allocated site with progress, late ones highlighted; who
 //                handles each (Allocation), changing its vendor, rolling a PO back
 //   Approvals  — POs waiting for the business admin, and people waiting to join
@@ -20,6 +21,7 @@ import FitoutBoard from '../../vendor-portal/FitoutBoard.jsx';
 import PoActions from '../../vendor-portal/PoActions.jsx';
 import { Dialog, SITE_TYPE_LABEL, VISIBILITY_LABEL } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, fmtDateTime, inr, waitingOnAdmin } from '../../vendor-portal/format.js';
+import { VENDOR_LOGIN_VISIBLE } from '../../../router/routes.js';
 
 const SUB_TABS = [
   { key: 'vendors', label: 'Vendors', icon: Icon.box },
@@ -27,7 +29,7 @@ const SUB_TABS = [
   { key: 'approvals', label: 'Approvals', icon: Icon.check },
   { key: 'settings', label: 'Settings', icon: Icon.wrench },
   { key: 'templates', label: 'Templates', icon: Icon.layers },
-];
+].filter((t) => t.key !== 'vendors' || VENDOR_LOGIN_VISIBLE);
 
 const inputStyle = {
   width: '100%', boxSizing: 'border-box', height: 36, padding: '0 10px', borderRadius: 8,
@@ -107,11 +109,11 @@ function VendorDetails({ v, onClose }) {
 }
 
 const NEW_VENDOR = { name: '', legalName: '', vendorCode: '', zone: '', gstin: '', pan: '', contactName: '', contactPhone: '', contactEmail: '', ownerEmail: '', address: '' };
-// Key, label, the longest value the API takes (VendorCreateIn), input type.
+// Key, label, the longest value the API takes (VendorCreateIn), input type. All are needed but the optional ones.
 const VENDOR_FIELDS = [
-  ['name', 'Company name (required)', 120], ['legalName', 'Legal name', 160], ['vendorCode', 'Vendor code', 40], ['zone', 'Zone', 40],
+  ['name', 'Company name', 120], ['legalName', 'Legal name (optional)', 160], ['vendorCode', 'Vendor code', 40], ['zone', 'Zone', 40],
   ['gstin', 'GSTIN', 20], ['pan', 'PAN', 20], ['contactName', 'Contact person', 120], ['contactPhone', 'Contact phone', 40, 'tel'],
-  ['contactEmail', 'Contact email', 254, 'email'], ['ownerEmail', 'Owner email, creates their login', 254, 'email'],
+  ['contactEmail', 'Contact email', 254, 'email'], ['ownerEmail', 'Owner email, creates their login (optional)', 254, 'email'],
 ];
 
 function VendorsPanel() {
@@ -138,7 +140,7 @@ function VendorsPanel() {
   const create = (e) => {
     e.preventDefault();
     if (!form.name.trim()) { setMsg({ tone: 'bad', text: 'Enter the vendor company name.' }); return; }
-    run('create', () => createVendor(form), `${form.name} added with its two join codes. Invite its owner next.`)
+    run('create', () => createVendor(form), VENDOR_LOGIN_VISIBLE ? `${form.name} added with its two join codes. Invite its owner next.` : `${form.name} added. Project can now issue it a PO.`)
       .then((ok) => { if (ok) setForm(NEW_VENDOR); });
   };
 
@@ -147,12 +149,12 @@ function VendorsPanel() {
       <Notice msg={msg} />
       <Card style={{ padding: 18 }}>
         <SectionHeader icon={Icon.box} title="Add a vendor company"
-          description="Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)." />
+          description={!VENDOR_LOGIN_VISIBLE ? 'Project picks from these companies when it issues a PO. Vendors do not sign in.' : "Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)."} />
         <form onSubmit={create} style={grid(200)}>
-          {VENDOR_FIELDS.map(([k, label, max, type]) => (
-            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={k === 'name'} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
+          {VENDOR_FIELDS.filter(([k]) => VENDOR_LOGIN_VISIBLE || k !== 'ownerEmail').map(([k, label, max, type]) => (
+            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={!label.endsWith('(optional)')} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
           ))}
-          <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
+          <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" required maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
           <div style={{ alignSelf: 'end' }}><Button type="submit" variant="solid" loading={busy === 'create'}>Add vendor</Button></div>
         </form>
       </Card>
@@ -175,7 +177,7 @@ function VendorsPanel() {
                     {v.status === 'active' ? 'Suspend' : 'Reactivate'}</Button></div>
                 </div>
                 {v.status !== 'active' && <div style={{ fontSize: 12.5, color: T.dangerText }}>Suspended: sign-in and joining are blocked.</div>}
-                <div style={grid(220)}>
+                {VENDOR_LOGIN_VISIBLE && <div style={grid(220)}>
                   <CodeCell label="Vendor team code" code={v.staffCode} busy={busy === `t-${v.id}`}
                     onRotate={() => run(`t-${v.id}`, () => rotateVendorCode(v.id, 'staff'), `New vendor team code for ${v.name}.`)} />
                   <CodeCell label="Blue Tokai team code" code={v.clientCode} busy={busy === `c-${v.id}`}
@@ -185,7 +187,7 @@ function VendorsPanel() {
                     <div style={{ display: 'flex', gap: 6 }}><input id={`va-inv-${v.id}`} type="email" placeholder="owner@vendor.com" style={inputStyle} value={invite[v.id] || ''} onChange={(e) => setInvite({ ...invite, [v.id]: e.target.value })} />
                       <Button type="submit" size="sm" loading={busy === `i-${v.id}`}>Invite</Button></div>
                   </form>
-                </div>
+                </div>}
               </div>
             ))}
           </div>
@@ -450,17 +452,17 @@ function TemplatesPanel() {
 }
 
 export default function VendorsTab({ onDecided }) {
-  const [sub, setSub] = React.useState('vendors');
+  const [sub, setSub] = React.useState(SUB_TABS[0].key);
   const [waiting, loadWaiting] = useLoad(listVendorPending);
   // The count on the sub-tab, and the portal's own badge.
   const decided = () => { loadWaiting(); onDecided?.(); };
-  const count = waitingOnAdmin(waiting.data);
+  const count = waitingOnAdmin({ ...waiting.data, fitout: 0 });
   const tabs = SUB_TABS.map((t) => (t.key === 'approvals' && count ? { ...t, count } : t));
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: T.text }}>Vendor platform</h1>
-        <p style={{ margin: '4px 0 0', fontSize: 13, color: T.textMuted }}>Fit-out vendor companies, who can join them, and how their portal works.</p>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: T.text }}>Earlier POs and portal settings</h1>
+        <p style={{ margin: '4px 0 0', fontSize: 13, color: T.textMuted }}>Sites given to one vendor before the template. They keep their own plan, templates and daily updates.</p>
       </div>
       <SegmentedNav tabs={tabs} active={sub} onChange={setSub} />
       {sub === 'vendors' && <VendorsPanel />}

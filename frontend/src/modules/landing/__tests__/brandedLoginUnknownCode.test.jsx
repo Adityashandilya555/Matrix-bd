@@ -40,12 +40,9 @@ describe('BrandedLoginPage — the workspace code', () => {
     expect(screen.queryByRole('tab', { name: /^join$/i })).toBeNull();
   });
 
-  it('shows the Retail/Vendor choice for a code that exists, then the sign-in page', async () => {
+  it('goes straight to the sign-in page for a code that exists', async () => {
     getWorkspaceBranding.mockResolvedValue({ found: true, name: 'Acme', logo_url: null });
     renderAt('ACME-0000');
-    expect(await screen.findByRole('button', { name: 'Retail login' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Vendor login' })).toBeInTheDocument();
-    renderAt('ACME-0000/retail');
     expect(await screen.findByRole('tab', { name: /^join$/i })).toBeInTheDocument();
     expect(screen.queryByText('Workspace not found')).toBeNull();
   });

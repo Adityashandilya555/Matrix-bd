@@ -46,6 +46,14 @@ CODE_ROLE = {"staff": "site_supervisor", "client": "client_staff"}
 # What the brand's vendor list keeps on a company, and each field's length.
 VENDOR_DETAILS = {"vendor_code": 40, "zone": 40, "contact_name": 120, "contact_phone": 40, "contact_email": 254,
                   "pan": 20, "address": 500}
+_GSTIN = r"\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[\dA-Z]"
+_FORMATS = {
+    "gstin": (_GSTIN, "Enter the 15 characters of the GST number, such as 29ABCDE1234F1Z5."),
+    "pan": (r"[A-Z]{5}\d{4}[A-Z]", "Enter the 10 characters of the PAN, such as ABCDE1234F."),
+    "contact_phone": (r"\+?(\s*\d){10,13}", "Enter a phone number of 10 digits or more."),
+}
+_FIELD_NAMES = {"gstin": "GST number", "vendor_code": "code", "contact_name": "contact person", "contact_phone": "phone number",
+                "contact_email": "email", "pan": "PAN"}
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _DEFAULTS: dict[str, Any] = {
     "admission_mode": "owner_approves_staff",
@@ -462,7 +470,7 @@ async def fetch_vendor(session: AsyncSession, tenant_id, vendor_id) -> dict:
     except ValueError:
         raise _not_found() from None
     row = (await session.execute(
-        text("SELECT id, name, status FROM vendors WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid"),
+        text("SELECT id, name, status, gstin, pan FROM vendors WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid"),
         {"vid": str(vendor_id), "tid": tenant_id},
     )).mappings().first()
     if not row:
@@ -496,26 +504,53 @@ async def _create_owner(session: AsyncSession, *, tenant_id, vendor_id, email: s
     )
 
 
+async def _vendor_fields(session: AsyncSession, tenant_id, given: dict, *, current: Optional[dict] = None) -> dict:
+    """The fields given for a vendor, tidied. Refused when one is empty or in the
+    wrong format, does not fit what is stored of the vendor (``current``), or
+    another vendor has the same name, code or GST number."""
+    vendor_id = current["id"] if current else None
+    limits = {"name": 120, "legal_name": 160, "gstin": 20, **VENDOR_DETAILS}
+    out = {k: clean_text(given[k], limit) for k, limit in limits.items() if k in given}
+    for k in ("gstin", "pan"):
+        if out.get(k):
+            out[k] = re.sub(r"\s", "", out[k]).upper()
+    for k, value in out.items():
+        if not value and k != "legal_name":
+            raise _unprocessable(f"Enter the vendor's {_FIELD_NAMES.get(k, k)}.")
+    for k, (pattern, why) in _FORMATS.items():
+        if out.get(k) and not re.fullmatch(pattern, out[k], re.ASCII):
+            raise _unprocessable(why)
+    gstin, pan = (re.sub(r"\s", "", out.get(k) or (current or {}).get(k) or "").upper() for k in ("gstin", "pan"))
+    if ("gstin" in out or "pan" in out) and gstin and pan and gstin[2:12] != pan:
+        raise _unprocessable(f"The PAN does not match the GST number, which contains {gstin[2:12]}.")
+    for k, what in (("name", "is already in the vendor list"), ("vendor_code", "already has this vendor code"), ("gstin", "already has this GST number")):
+        # k is one of three constants above, never request data.
+        same = out.get(k) and (await session.execute(
+            text(f"SELECT name FROM vendors WHERE tenant_id = :tid AND lower({k}) = lower(:v) AND (CAST(:vid AS uuid) IS NULL OR id <> CAST(:vid AS uuid)) LIMIT 1"),  # skipcq: BAN-B608
+            {"tid": tenant_id, "v": out[k], "vid": str(vendor_id) if vendor_id else None},
+        )).scalar()
+        if same:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{same} {what}.")
+    return out
+
+
 async def create_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, body: dict) -> dict:
     """Add a vendor company with both join codes (and optionally its owner)."""
-    name = clean_text(body.get("name"), 120)
-    if not name:
-        raise _unprocessable("Enter the vendor company name.")
     owner = clean_text(body.get("owner_email"), 254)
     if owner and "@" not in owner:
         raise _unprocessable("The owner email looks invalid.")
     vendor_id = uuid.uuid4()
     async with transaction(session):
+        fields = await _vendor_fields(session, tenant_id, {"name": None, **body})
+        name = fields["name"]
         await session.execute(
             text("""
                 INSERT INTO vendors (id, tenant_id, name, legal_name, gstin, created_by,
                     vendor_code, zone, contact_name, contact_phone, contact_email, pan, address)
-                VALUES (:id, :tid, :name, :legal, :gstin, :uid,
+                VALUES (:id, :tid, :name, :legal_name, :gstin, :uid,
                     :vendor_code, :zone, :contact_name, :contact_phone, :contact_email, :pan, :address)
             """),
-            {"id": vendor_id, "tid": tenant_id, "name": name, "legal": clean_text(body.get("legal_name"), 160),
-             "gstin": clean_text(body.get("gstin"), 20), "uid": actor["sub"],
-             **{k: clean_text(body.get(k), limit) for k, limit in VENDOR_DETAILS.items()}},
+            {"id": vendor_id, "tid": tenant_id, "uid": actor["sub"], "legal_name": None, "gstin": None, **dict.fromkeys(VENDOR_DETAILS), **fields},
         )
         for kind in CODE_KINDS:
             await _insert_code(session, tenant_id=tenant_id, vendor_id=vendor_id, kind=kind, actor_id=actor["sub"], vendor_name=name)
@@ -529,26 +564,24 @@ async def create_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: 
 
 
 async def update_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: dict, vendor_id: str, body: dict) -> dict:
-    """Edit a vendor's details or suspend/reactivate it. Suspension blocks
-    sign-in and joining on the next request (app/core/deps.py)."""
+    """Edit a vendor's details or suspend/reactivate it; only what is in ``body``
+    changes. Suspension blocks sign-in and joining on the next request
+    (app/core/deps.py), and takes the vendor off the list Project picks from."""
     current = await fetch_vendor(session, tenant_id, vendor_id)
     new_status = body.get("status") or current["status"]
     if new_status not in ("active", "suspended"):
         raise _unprocessable("Unknown vendor status.")
     async with transaction(session):
+        fields = {**await _vendor_fields(session, tenant_id, body, current=current), "status": new_status}
+        # The column names come from the constants in _vendor_fields, never request data.
         await session.execute(
-            text("""
-                UPDATE vendors SET name = COALESCE(:name, name), legal_name = :legal, gstin = :gstin,
-                       status = :status, updated_at = now()
-                 WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid
-            """),
-            {"name": clean_text(body.get("name"), 120), "legal": clean_text(body.get("legal_name"), 160),
-             "gstin": clean_text(body.get("gstin"), 20), "status": new_status, "vid": str(vendor_id), "tid": tenant_id},
+            text(f"UPDATE vendors SET {', '.join(f'{k} = :{k}' for k in fields)}, updated_at = now() WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid"),  # skipcq: BAN-B608
+            {**fields, "vid": str(vendor_id), "tid": tenant_id},
         )
         await write_audit_event(
             session, tenant_id=tenant_id, site_id=None, actor_id=actor["sub"], actor_name=actor.get("name"),
             action="vendor_updated", entity_type="vendor", entity_id=vendor_id,
-            from_value=current["status"], to_value=new_status,
+            from_value=current["status"], to_value=new_status, detail=", ".join(k for k in fields if k != "status") or None,
         )
     return {"ok": True}
 

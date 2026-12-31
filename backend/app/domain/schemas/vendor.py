@@ -5,10 +5,12 @@ tenant's settings (durations, admission mode) happens in the services.
 """
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, StringConstraints
+
+from app.domain.money import Rupees
 
 
 class VendorSettingsIn(BaseModel):
@@ -65,9 +67,26 @@ class ChecklistIn(BaseModel):
 
 
 class VendorCreateIn(BaseModel):
-    """A new vendor company."""
+    """A new vendor company, with every column of Blue Tokai's vendor list. The
+    formats and whether another vendor has the same are checked in the service."""
 
     name: str = Field(min_length=1, max_length=120)
+    legal_name: Optional[str] = Field(default=None, max_length=160)
+    gstin: str = Field(min_length=1, max_length=20)
+    vendor_code: str = Field(min_length=1, max_length=40)
+    zone: str = Field(min_length=1, max_length=40)
+    contact_name: str = Field(min_length=1, max_length=120)
+    contact_phone: str = Field(min_length=1, max_length=40)
+    contact_email: EmailStr
+    pan: str = Field(min_length=1, max_length=20)
+    address: str = Field(min_length=1, max_length=500)
+    owner_email: Optional[EmailStr] = None
+
+
+class VendorUpdateIn(BaseModel):
+    """Edit or suspend a vendor company. A field left out stays as it is."""
+
+    name: Optional[str] = Field(default=None, max_length=120)
     legal_name: Optional[str] = Field(default=None, max_length=160)
     gstin: Optional[str] = Field(default=None, max_length=20)
     vendor_code: Optional[str] = Field(default=None, max_length=40)
@@ -77,15 +96,6 @@ class VendorCreateIn(BaseModel):
     contact_email: Optional[EmailStr] = None
     pan: Optional[str] = Field(default=None, max_length=20)
     address: Optional[str] = Field(default=None, max_length=500)
-    owner_email: Optional[EmailStr] = None
-
-
-class VendorUpdateIn(BaseModel):
-    """Edit or suspend a vendor company."""
-
-    name: Optional[str] = Field(default=None, max_length=120)
-    legal_name: Optional[str] = Field(default=None, max_length=160)
-    gstin: Optional[str] = Field(default=None, max_length=20)
     status: Optional[Literal["active", "suspended"]] = None
 
 
@@ -166,3 +176,132 @@ class DailyUpdateIn(BaseModel):
     material: Optional[str] = Field(default=None, max_length=300)
     note: Optional[str] = Field(default=None, max_length=1000)
     hindrance_text: Optional[str] = Field(default=None, max_length=1000)
+
+
+# ── Fit-out on a template (/vendor-admin/fitout) ─────────────────────────────
+
+class ReasonIn(BaseModel):
+    """Why something is sent back."""
+
+    reason: str = Field(min_length=1, max_length=500)
+
+
+class FitoutPoIn(BaseModel):
+    """A PO for a site, with a vendor for each stage of template ``template``.
+    A supervisor names the executive; an executive is their own."""
+
+    number: str = Field(min_length=1, max_length=40)
+    template: int
+    site_type: Literal["mall", "non_mall"]
+    brand: Literal["BTC", "GOT"]
+    vendor_ids: dict[int, UUID] = Field(max_length=50)
+    executive_id: Optional[UUID] = None
+
+
+class FitoutExecutiveIn(BaseModel):
+    """The project executive allocated to a site."""
+
+    executive_id: UUID
+
+
+class FitoutNumberIn(BaseModel):
+    """The number of a PO."""
+
+    number: str = Field(min_length=1, max_length=40)
+
+
+class FitoutVendorIn(BaseModel):
+    """The vendor who takes these stages."""
+
+    stages: list[int] = Field(min_length=1, max_length=50)
+    vendor_id: UUID
+
+
+class FitoutAmountIn(BaseModel):
+    """The amount of a payment: what is asked for, or what the person deciding it saw."""
+
+    amount: Rupees = Field(gt=0, lt=1e12, allow_inf_nan=False)
+
+
+class FitoutAskIn(FitoutAmountIn):
+    """A payment to ask for."""
+
+    note: str = Field(default="", max_length=500)
+
+
+class FitoutReturnPaymentIn(FitoutAmountIn, ReasonIn):
+    """A payment to send back."""
+
+
+class FitoutTickIn(BaseModel):
+    """Whether a checklist item is done."""
+
+    done: bool
+
+
+class FitoutTaskIn(BaseModel):
+    """What a daily update says about one activity."""
+
+    id: str = Field(max_length=12)
+    pct: int = Field(ge=0, le=100)
+    extra: Optional[int] = Field(default=None, ge=0, le=3650)
+    comment: str = Field(default="", max_length=500)
+
+
+class FitoutReportIn(BaseModel):
+    """A daily update: how much of each activity is done, and the answers to the template's questions."""
+
+    tasks: list[FitoutTaskIn] = Field(max_length=500)
+    answers: dict[str, Any] = Field(default_factory=dict, max_length=100)
+
+
+_Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)]
+
+
+class _TemplateDays(BaseModel):
+    non_mall: Optional[int] = None
+    mall: Optional[int] = None
+
+
+class _TemplateTask(BaseModel):
+    name: _Text
+    boq: _Text = ""
+    days: _TemplateDays
+    weight: int = 1
+
+
+class _TemplateStage(BaseModel):
+    id: int
+    name: _Text
+    limit: int
+    planned: int
+    tasks: list[_TemplateTask] = Field(max_length=100)
+
+
+class _TemplateItem(BaseModel):
+    label: _Text
+    withWhom: _Text = ""  # noqa: N815 (the screens' own name for it)
+    owners: list[Literal["Projects", "NSO"]] = Field(max_length=2)
+    stage: Optional[int] = None
+
+
+class _TemplateGroup(BaseModel):
+    title: _Text
+    items: list[_TemplateItem] = Field(max_length=300)
+
+
+class _TemplateField(BaseModel):
+    id: str = Field(min_length=1, max_length=60)
+    label: _Text
+    type: Literal["number", "text", "long", "tick"]
+    required: bool = False
+    warn: bool = False
+
+
+class FitoutTemplateIn(BaseModel):
+    """The whole template as a new version, made from version ``base``."""
+
+    base: int
+    stages: list[_TemplateStage] = Field(max_length=50)
+    checklist: list[_TemplateGroup] = Field(max_length=50)
+    fields: list[_TemplateField] = Field(max_length=50)

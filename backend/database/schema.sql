@@ -266,6 +266,7 @@ CREATE TABLE public.audit_logs (
 CREATE INDEX idx_audit_logs_site_id_created_at ON public.audit_logs(site_id, created_at);
 CREATE INDEX idx_audit_logs_tenant_id_created_at ON public.audit_logs(tenant_id, created_at);
 CREATE INDEX idx_audit_logs_vendor_initiation ON public.audit_logs(entity_id, created_at) WHERE action = 'vendor_initiation_changed';
+CREATE INDEX idx_audit_logs_vendor_fitout ON public.audit_logs(entity_id, created_at) WHERE entity_type = 'vendor_fitout';
 
 -- ── reversible_actions ───────────────────────────────────────────────────────
 -- Before-value snapshots for the whitelisted undoable actions (20260812).
@@ -1173,13 +1174,25 @@ CREATE TABLE IF NOT EXISTS public.vendor_checklist_items (
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_checklist_items_tenant ON public.vendor_checklist_items (tenant_id);
 
+-- One row per saved version, never edited. Version 1 is the Projects Tracker sheet.
+CREATE TABLE IF NOT EXISTS public.vendor_fitout_templates (
+    tenant_id  uuid NOT NULL,
+    version    integer NOT NULL,
+    body       jsonb NOT NULL,
+    saved_by   uuid,
+    saved_at   timestamp with time zone,
+    CONSTRAINT vendor_fitout_templates_pkey PRIMARY KEY (tenant_id, version),
+    CONSTRAINT vendor_fitout_templates_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_fitout_templates_saved_by_fkey FOREIGN KEY (saved_by) REFERENCES public.users(id) ON DELETE SET NULL
+);
+
 -- A fit-out PO issued to a vendor company. site_id links a Matrix site where
 -- one exists; it is optional so a PO can be raised before the site record is
 -- complete.
 CREATE TABLE IF NOT EXISTS public.vendor_projects (
     id                uuid NOT NULL DEFAULT uuid_generate_v4(),
     tenant_id         uuid NOT NULL,
-    vendor_id         uuid NOT NULL,
+    vendor_id         uuid,                 -- empty on a PO with a template: see vendor_project_stages
     site_id           uuid,
     ca_code           text,
     name              text NOT NULL,
@@ -1205,6 +1218,9 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     closed_at         timestamp with time zone,
     closed_by         uuid,
     closed_note       text,
+    template_version  integer,              -- the template it was issued with; empty on an earlier PO
+    executive_id      uuid,
+    completion_before jsonb,                -- the project's completion date before this PO moved it
     created_by        uuid,
     created_at        timestamp with time zone NOT NULL DEFAULT now(),
     updated_at        timestamp with time zone NOT NULL DEFAULT now(),
@@ -1218,10 +1234,91 @@ CREATE TABLE IF NOT EXISTS public.vendor_projects (
     CONSTRAINT vendor_projects_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES public.users(id) ON DELETE SET NULL,
     CONSTRAINT chk_vendor_projects_site_type CHECK (site_type IN ('mall', 'non_mall')),
     CONSTRAINT chk_vendor_projects_status CHECK (status IN ('pending', 'active', 'handed_over', 'cancelled')),
-    CONSTRAINT chk_vendor_projects_po_value CHECK (po_value > 0)
+    CONSTRAINT chk_vendor_projects_po_value CHECK (po_value > 0),
+    CONSTRAINT vendor_projects_executive_id_fkey FOREIGN KEY (executive_id) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_projects_template_fkey FOREIGN KEY (tenant_id, template_version) REFERENCES public.vendor_fitout_templates (tenant_id, version),
+    CONSTRAINT chk_vendor_projects_kind CHECK ((vendor_id IS NULL) = (template_version IS NOT NULL) AND (template_version IS NULL OR po_number IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_tenant_vendor ON public.vendor_projects (tenant_id, vendor_id);
 CREATE INDEX IF NOT EXISTS idx_vendor_projects_site ON public.vendor_projects (site_id);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_projects_open_fitout
+    ON public.vendor_projects (site_id) WHERE template_version IS NOT NULL AND status IN ('pending', 'active');
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_projects_po_number
+    ON public.vendor_projects (tenant_id, lower(po_number)) WHERE template_version IS NOT NULL AND status <> 'cancelled';
+
+-- Vendor fit-out v3 (20261231): the vendors, payments, ticks and notifications of a PO with a template.
+CREATE TABLE IF NOT EXISTS public.vendor_project_stages (
+    project_id  uuid NOT NULL,
+    stage       integer NOT NULL,
+    vendor_id   uuid NOT NULL,
+    status      text,
+    decided_by  uuid,
+    decided_at  timestamp with time zone,
+    reason      text,
+    CONSTRAINT vendor_project_stages_pkey PRIMARY KEY (project_id, stage),
+    CONSTRAINT vendor_project_stages_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_project_stages_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE RESTRICT,
+    CONSTRAINT vendor_project_stages_decided_by_fkey FOREIGN KEY (decided_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT chk_vendor_project_stages_status CHECK (status IN ('approved', 'back'))
+);
+CREATE INDEX IF NOT EXISTS idx_vendor_project_stages_vendor ON public.vendor_project_stages (vendor_id);
+CREATE TABLE IF NOT EXISTS public.vendor_stage_payments (
+    id           uuid NOT NULL DEFAULT uuid_generate_v4(),
+    project_id   uuid NOT NULL,
+    stage        integer NOT NULL,
+    vendor_id    uuid NOT NULL,
+    earlier      boolean NOT NULL DEFAULT false,
+    amount       numeric(14,2) NOT NULL,
+    note         text,
+    asked_by     uuid,
+    asked_at     timestamp with time zone NOT NULL DEFAULT now(),
+    checked_by   uuid,
+    checked_at   timestamp with time zone,
+    released_by  uuid,
+    released_at  timestamp with time zone,
+    back_by      uuid,
+    back_at      timestamp with time zone,
+    back_reason  text,
+    CONSTRAINT vendor_stage_payments_pkey PRIMARY KEY (id),
+    CONSTRAINT vendor_stage_payments_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_stage_payments_vendor_id_fkey FOREIGN KEY (vendor_id) REFERENCES public.vendors(id) ON DELETE RESTRICT,
+    CONSTRAINT vendor_stage_payments_asked_by_fkey FOREIGN KEY (asked_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_stage_payments_checked_by_fkey FOREIGN KEY (checked_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_stage_payments_released_by_fkey FOREIGN KEY (released_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_stage_payments_back_by_fkey FOREIGN KEY (back_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT chk_vendor_stage_payments_amount CHECK (amount > 0),
+    CONSTRAINT chk_vendor_stage_payments_order CHECK (
+        (released_at IS NULL OR checked_at IS NOT NULL) AND (released_at IS NULL OR back_at IS NULL) AND (released_at IS NOT NULL OR NOT earlier))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_vendor_stage_payments_now ON public.vendor_stage_payments (project_id, stage) WHERE NOT earlier;
+CREATE INDEX IF NOT EXISTS idx_vendor_stage_payments_vendor ON public.vendor_stage_payments (vendor_id);
+CREATE TABLE IF NOT EXISTS public.vendor_fitout_checks (
+    project_id  uuid NOT NULL,
+    item        integer NOT NULL,
+    checked_by  uuid,
+    checked_at  timestamp with time zone NOT NULL DEFAULT now(),
+    CONSTRAINT vendor_fitout_checks_pkey PRIMARY KEY (project_id, item),
+    CONSTRAINT vendor_fitout_checks_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_fitout_checks_checked_by_fkey FOREIGN KEY (checked_by) REFERENCES public.users(id) ON DELETE SET NULL
+);
+CREATE TABLE IF NOT EXISTS public.vendor_notices (
+    id          uuid NOT NULL DEFAULT uuid_generate_v4(),
+    project_id  uuid NOT NULL,
+    source      text NOT NULL,
+    title       text NOT NULL,
+    vendor      text,
+    stage       integer,
+    body        text NOT NULL,
+    sent_by     uuid,
+    sent_at     timestamp with time zone NOT NULL DEFAULT now(),
+    closed_by   uuid,
+    closed_at   timestamp with time zone,
+    CONSTRAINT vendor_notices_pkey PRIMARY KEY (id),
+    CONSTRAINT vendor_notices_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
+    CONSTRAINT vendor_notices_sent_by_fkey FOREIGN KEY (sent_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT vendor_notices_closed_by_fkey FOREIGN KEY (closed_by) REFERENCES public.users(id) ON DELETE SET NULL,
+    CONSTRAINT uq_vendor_notices_source UNIQUE (project_id, source)
+);
 
 -- Who works on which vendor site: Blue Tokai people (from any vendor's sites)
 -- and the vendor's own staff. The vendor owner sees every site and has no rows.
@@ -1267,6 +1364,8 @@ CREATE TABLE IF NOT EXISTS public.vendor_daily_updates (
     submitted_by        uuid,
     submitted_late      boolean NOT NULL DEFAULT false,
     side                text NOT NULL DEFAULT 'client',   -- who filed it: 'client' (Blue Tokai) | 'vendor' (20261221)
+    activities          jsonb,  -- a PO with a template: what the report says of each activity
+    answers             jsonb,  -- and the answers to the template's questions
     CONSTRAINT vendor_daily_updates_pkey PRIMARY KEY (id),
     CONSTRAINT vendor_daily_updates_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES public.tenants(id) ON DELETE CASCADE,
     CONSTRAINT vendor_daily_updates_project_id_fkey FOREIGN KEY (project_id) REFERENCES public.vendor_projects(id) ON DELETE CASCADE,
@@ -1412,6 +1511,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_integration_deliveries_outbox
 CREATE INDEX IF NOT EXISTS idx_integration_deliveries_tenant
     ON public.integration_deliveries (tenant_id, attempted_at DESC);
 
+ALTER TABLE public.vendor_fitout_templates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendor_project_stages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendor_stage_payments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendor_fitout_checks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vendor_notices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.integration_endpoints ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.integration_outbox ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.integration_deliveries ENABLE ROW LEVEL SECURITY;

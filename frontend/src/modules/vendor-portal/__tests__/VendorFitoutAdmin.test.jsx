@@ -1,7 +1,6 @@
 // skipcq: JS-0833
-// Fit-out v2 on the Blue Tokai side: accepting a start date while allocating a
-// site, the list surviving a slow response, and forms that keep their input
-// when saving fails.
+// The vendor platform from before the fit-out template, on the Blue Tokai side: the
+// list surviving a slow response, and forms that keep their input when saving fails.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -14,67 +13,26 @@ const api = vi.hoisted(() => Object.fromEntries([
   'listSiteAllocations', 'allocateToSite', 'removeFromSite', 'setHandlerChoice', 'listMyVendorSites',
   'approvePo', 'closePo', 'changePoVendor',
 ].map((name) => [name, vi.fn()])));
-const respondInitialization = vi.hoisted(() => vi.fn());
 vi.mock('../../../services/api/vendorAdminApi.js', () => api);
-vi.mock('../../../services/api/projectApi.js', () => ({ respondInitialization }));
+// The vendor list with its codes is part of this page only while vendors can sign in.
+const login = vi.hoisted(() => ({ visible: true }));
+vi.mock('../../../router/routes.js', async (original) => Object.defineProperty({ ...(await original()) }, 'VENDOR_LOGIN_VISIBLE', { get: () => login.visible, enumerable: true }));
 vi.mock('../../../state/SessionContext.jsx', () => ({ useSession: () => ({ role: 'supervisor' }) }));
 
-const { default: VendorFitoutPage } = await import('../../project/VendorFitoutPage.jsx');
 const { default: FitoutBoard } = await import('../FitoutBoard.jsx');
 const { default: SiteAllocations } = await import('../SiteAllocations.jsx');
 const { default: VendorSitesBell } = await import('../../shared/chrome/VendorSitesBell.jsx');
 const { default: VendorsTab } = await import('../../business-admin/vendors/VendorsTab.jsx');
 
-const SITE = { siteId: 's1', caCode: 'CA-201', name: 'Indiranagar', city: 'Bengaluru', model: 'Kiosk', inPipeline: true,
-  startDate: '2026-12-20', startStatus: 'proposed', budget: null, openProjects: 0 };
 const project = (name) => ({ id: name, name, siteType: 'mall', scheduleStatus: 'ontrack', day: 1, duration: 70, actualPct: 0, plannedPct: 0 });
 
 beforeEach(() => {
+  login.visible = true;
   Object.values(api).forEach((f) => f.mockReset());
-  respondInitialization.mockReset();
   api.listVendors.mockResolvedValue({ vendors: [{ id: 'v1', name: 'Shreeji', status: 'active' }] });
   api.listVendorProjects.mockResolvedValue({ projects: [] });
   api.listSiteAllocations.mockResolvedValue({ people: [], vendors: [] });
   api.listVendorPending.mockResolvedValue({ pending: [], pos: [] });
-});
-
-const pickSite = async (site) => {
-  api.listSiteOptions.mockResolvedValue({ sites: [site] });
-  render(<VendorFitoutPage />);
-  fireEvent.focus(screen.getByLabelText(/Search sites by CA code/));
-  fireEvent.click(await screen.findByRole('option', { name: /Indiranagar/ }));
-};
-
-describe('allocating a site', () => {
-  it('unlocks the form from the accept response, without searching again', async () => {
-    respondInitialization.mockResolvedValue({ initializationStatus: 'approved', initializationDate: '2026-12-20' });
-    await pickSite(SITE);
-    const searches = api.listSiteOptions.mock.calls.length;
-    api.listSiteOptions.mockRejectedValue(new Error('offline'));
-    fireEvent.click(screen.getByRole('button', { name: /Accept start date/ }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Allocate site' })).toBeEnabled());
-    expect(screen.getByLabelText('Planned start')).toHaveValue('2026-12-20');
-    expect(api.listSiteOptions).toHaveBeenCalledTimes(searches);
-  });
-
-  it('offers Accept only for a proposed date, the one state the API accepts', async () => {
-    await pickSite({ ...SITE, startStatus: 'submitted' });
-    expect(await screen.findByText('No accepted project start date.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Accept start date/ })).toBeNull();
-  });
-
-  it('says the business admin has to approve it first', async () => {
-    await pickSite({ ...SITE, startStatus: 'approved' });
-    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'v1' } });
-    api.createVendorProject.mockResolvedValue({ id: 'p1', status: 'pending' });
-    fireEvent.click(screen.getByRole('button', { name: 'Allocate site' }));
-    expect(await screen.findByText(/Indiranagar sent to the business admin for approval/)).toBeInTheDocument();
-  });
-
-  it('keeps the search within the 80 characters the API allows', () => {
-    render(<VendorFitoutPage />);
-    expect(screen.getByLabelText(/Search sites by CA code/)).toHaveAttribute('maxlength', '80');
-  });
 });
 
 it('ignores a slow earlier list that arrives after a newer one', async () => {
@@ -89,11 +47,15 @@ it('ignores a slow earlier list that arrives after a newer one', async () => {
 
 it('keeps what was typed when adding a vendor fails, and clears it when it works', async () => {
   render(<VendorsTab />);
-  const name = await screen.findByLabelText('Company name (required)');
+  const name = await screen.findByLabelText('Company name');
   expect(name).toBeRequired();
-  expect(screen.getByLabelText('PAN')).not.toBeRequired();
+  expect(screen.getByLabelText('PAN')).toBeRequired();
+  expect(screen.getByLabelText('Legal name (optional)')).not.toBeRequired();
   expect(screen.getByLabelText('PAN')).toHaveAttribute('maxlength', '20');
-  fireEvent.change(name, { target: { value: 'Acme Interiors' } });
+  for (const [label, value] of Object.entries({ 'Company name': 'Acme Interiors', 'Vendor code': 'V/1', Zone: 'West', GSTIN: '27AAAAA0001A1Z5', PAN: 'AAAAA0001A',
+    'Contact person': 'Asha', 'Contact phone': '98000 00000', 'Contact email': 'asha@x.example', 'Registered address': '1 Main Road' })) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
   api.createVendor.mockRejectedValueOnce(new Error('Server is down'));
   fireEvent.click(screen.getByRole('button', { name: 'Add vendor' }));
   expect(await screen.findByText('Server is down')).toBeInTheDocument();
@@ -106,26 +68,26 @@ it('keeps what was typed when adding a vendor fails, and clears it when it works
 
 it('finds a vendor by name, GSTIN or team code', async () => {
   api.listVendors.mockResolvedValue({ vendors: [
-    { id: 'v1', name: 'Shreeji', gstin: '27AAUFR7926C1ZQ', staffCode: 'SHR-4827', status: 'active' },
-    { id: 'v2', name: 'Raygar', legalName: null, gstin: null, status: 'active' }] });
+    { id: 'v1', name: 'Shreeji', gstin: '27AAAAA0002B1Z5', staffCode: 'SHR-4827', status: 'active' },
+    { id: 'v2', name: 'Northline', legalName: null, gstin: null, status: 'active' }] });
   render(<VendorsTab />);
   const search = await screen.findByLabelText('Find a vendor');
-  const names = () => ['Shreeji', 'Raygar'].filter((n) => screen.queryByText(n));
+  const names = () => ['Shreeji', 'Northline'].filter((n) => screen.queryByText(n));
   const find = (value) => { fireEvent.change(search, { target: { value } }); return names(); };
-  expect(names()).toEqual(['Shreeji', 'Raygar']);
-  expect(find(' rayg ')).toEqual(['Raygar']);
-  expect(find('27aauf')).toEqual(['Shreeji']);
+  expect(names()).toEqual(['Shreeji', 'Northline']);
+  expect(find(' northl ')).toEqual(['Northline']);
+  expect(find('27aaaaa')).toEqual(['Shreeji']);
   expect(find('shr-48')).toEqual(['Shreeji']);
   expect(find('nobody')).toEqual([]);
   expect(screen.getByText('No vendor matches')).toBeInTheDocument();
-  expect(find('')).toEqual(['Shreeji', 'Raygar']);
+  expect(find('')).toEqual(['Shreeji', 'Northline']);
 });
 
 it("opens a vendor's details in a popup and closes it", async () => {
   api.listVendors.mockResolvedValue({ vendors: [
     { id: 'v1', name: 'Shreeji', status: 'active', userCount: 2, clientCount: 0, pendingCount: 1, projectCount: 3, vendorCode: 'V/7', zone: 'North',
       contactName: 'Asha', contactPhone: '98000 00000', contactEmail: 'asha@x.example', gstin: '07AAAAA0000A1Z5', pan: 'AAAAA0000A', address: '1 Main Road' },
-    { id: 'v2', name: 'Raygar', status: 'active' }] });
+    { id: 'v2', name: 'Northline', status: 'active' }] });
   render(<VendorsTab />);
   const details = await screen.findByRole('button', { name: 'Details of Shreeji' });
   expect(screen.queryByText('07AAAAA0000A1Z5')).toBeNull();                           // not on the card any more
@@ -235,6 +197,23 @@ describe('the fit-out board', () => {
     expect(await screen.findByText(/Asked for by Meera/)).toBeInTheDocument();
     for (const name of [/Approve/, 'Change vendor', 'Send back']) expect(screen.queryByRole('button', { name })).toBeNull();
   });
+
+  it('lets the project supervisor delete a PO from before the template, and nothing else', async () => {
+    const onDecided = vi.fn();
+    api.listVendorProjects.mockResolvedValue({ projects: [row()] });
+    api.getVendorProjectAdmin.mockResolvedValue(row());
+    render(<FitoutBoard canEdit onDecided={onDecided} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Indiranagar' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete PO' }));
+    expect(screen.queryByRole('button', { name: 'Change vendor' })).toBeNull();
+    const ask = within(screen.getByRole('dialog', { name: 'Delete the PO for CA-508 Indiranagar?' }));
+    fireEvent.change(ask.getByLabelText('Reason'), { target: { value: 'Issue it on the template' } });
+    api.closePo.mockResolvedValue(row({ status: 'cancelled' }));
+    fireEvent.click(ask.getByRole('button', { name: 'Delete PO' }));
+    expect(await screen.findByText(/PO for CA-508 Indiranagar deleted/)).toBeInTheDocument();
+    expect(api.closePo).toHaveBeenLastCalledWith('p1', 'Issue it on the template');
+    expect(onDecided).toHaveBeenCalledTimes(1);
+  });
 });
 
 it('lists POs and joining people together in Approvals, tagged and counted', async () => {
@@ -307,13 +286,14 @@ describe('the bell in the Matrix header', () => {
   });
 
   it('says where each site stands without asking anyone to file, and refreshes when the person comes back', async () => {
+    login.visible = false;
     api.listMyVendorSites.mockResolvedValue({ items: mine });
     render(<VendorSitesBell />);
     fireEvent.click(await screen.findByRole('button', { name: 'My vendor sites' }));
     expect(screen.getByText('No update for 2 days')).toBeInTheDocument();
     expect(screen.queryByText(/file/i)).toBeNull();
-    const link = screen.getByRole('link', { name: 'Open the vendor portal' });
-    expect(link).toHaveAttribute('rel', expect.stringContaining('noopener'));
+    // The vendor login is hidden (VENDOR_LOGIN_VISIBLE), so nothing leads there.
+    expect(screen.queryByRole('link')).toBeNull();
     api.listMyVendorSites.mockResolvedValue({ items: mine.map((s) => ({ ...s, missed: 0, updateDue: false, updatedToday: true })) });
     fireEvent.focus(window);
     await waitFor(() => expect(screen.getAllByText("Today's update is in")).toHaveLength(2));

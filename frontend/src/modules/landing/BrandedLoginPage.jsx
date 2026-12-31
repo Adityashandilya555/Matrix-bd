@@ -1,6 +1,6 @@
 import React from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router-dom';
-import { PRODUCT_NAME } from '../../router/routes.js';
+import { PRODUCT_NAME, VENDOR_LOGIN_VISIBLE } from '../../router/routes.js';
 import {
   signInWithWorkspaceCode,
   checkAccountState,
@@ -89,8 +89,9 @@ function LoginPanel({ code, onAuthed, platform, onSwitch }) {
         // flow — tell them plainly and point at the Join tab.
         say("This email isn't part of this workspace. If you're joining, switch to the Join tab or ask your admin for an invite.", 'error');
       } else if (state === 'vendor_account') {
-        say('This is a vendor account. Sign in on the Vendor side instead.', 'info');
-        setSwitchTo('vendor');
+        say(VENDOR_LOGIN_VISIBLE ? 'This is a vendor account. Sign in on the Vendor side instead.'
+          : 'This email is a vendor account, and vendors do not sign in here. Ask your business admin for a workspace account.', 'info');
+        if (VENDOR_LOGIN_VISIBLE) setSwitchTo('vendor');
       } else if (state === 'pending') {
         say('Your request is still pending admin approval. You can sign in once an admin approves you.', 'info');
       } else if (state === 'needs_password') {
@@ -299,6 +300,7 @@ function JoinPanel({ vendor = false, code }) {
 //   /login/:code          → choose Retail login or Vendor login
 //   /login/:code/retail   → today's Matrix sign-in, unchanged
 //   /login/:code/vendor   → the workspace's vendor platform (vendor accounts)
+// While VENDOR_LOGIN_VISIBLE is off, every one of these is the Matrix sign-in.
 const SIDES = new Set(['retail', 'vendor']);
 
 function SideChooser({ onPick }) {
@@ -349,6 +351,7 @@ export default function BrandedLoginPage() {
       </div>
     );
   }
+  if (!VENDOR_LOGIN_VISIBLE && side !== 'retail') return <Navigate to={`/login/${encodeURIComponent(code)}/retail`} replace />;
   // An unknown side segment (a typo'd or stale link) goes back to the chooser.
   if (side && !SIDES.has(side)) return <Navigate to={`/login/${encodeURIComponent(code)}`} replace />;
 
@@ -399,7 +402,7 @@ export default function BrandedLoginPage() {
               ? <img className="bl-logo" src={brand.logo} alt={brand.name} />
               : <div className="bl-logo bl-logo--ph" aria-hidden>{(brand.name || 'W').slice(0, 1).toUpperCase()}</div>}
             <div className="bl-head-text">
-              <span className="bl-eyebrow">{isVendor ? 'Vendor login' : side === 'retail' ? 'Retail login' : 'Workspace'}</span>
+              <span className="bl-eyebrow">{isVendor ? 'Vendor login' : VENDOR_LOGIN_VISIBLE && side === 'retail' ? 'Retail login' : 'Workspace'}</span>
               <h1 className="bl-brand">{brand.status === 'loading' ? '…' : brand.name}</h1>
             </div>
           </header>
@@ -416,9 +419,10 @@ export default function BrandedLoginPage() {
                     onAuthed={(token) => navigate(routeFromToken(token))} />
                 : <JoinPanel key={side} vendor={isVendor} code={code} />}
 
-              <button type="button" className="bl-link bl-link--center" onClick={() => go(null)}>
-                {isVendor ? 'Not a vendor? Choose Retail login' : 'Fit-out vendor? Choose Vendor login'}
-              </button>
+              {VENDOR_LOGIN_VISIBLE && (
+                <button type="button" className="bl-link bl-link--center" onClick={() => go(null)}>
+                  {isVendor ? 'Not a vendor? Choose Retail login' : 'Fit-out vendor? Choose Vendor login'}
+                </button>)}
             </>
           )}
         </div>

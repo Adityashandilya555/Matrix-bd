@@ -1,5 +1,6 @@
 // skipcq: JS-0833
-// What the business admin can do with a vendor PO. One that Project asked for:
+// What the business admin, and with `closeOnly` the project supervisor, can do with
+// a vendor PO from before the template. One that Project asked for:
 // approve it, change the vendor, or send it back with a reason. One the vendor
 // already has: change the vendor, or roll it back with a reason. Used on the
 // site page (Ongoing fit-outs) and in the Approvals list.
@@ -11,7 +12,7 @@ import { fmtDate, siteLabel } from './format.js';
 const errText = (err, fallback) => err?.detail || err?.message || fallback;
 const localToday = () => new Date().toLocaleDateString('en-CA');   // YYYY-MM-DD, as a date input wants it
 
-function CloseForm({ p, busy, error, onSubmit }) {
+function CloseForm({ p, end, busy, error, onSubmit }) {
   const [reason, setReason] = React.useState('');
   const waiting = p.status === 'pending';
   return (
@@ -22,7 +23,7 @@ function CloseForm({ p, busy, error, onSubmit }) {
       <label className="vp-field" htmlFor={`po-why-${p.id}`}>Reason
         <textarea id={`po-why-${p.id}`} className="vp-input" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} /></label>
       {error && <p className="vp-error" role="alert">{error}</p>}
-      <div><button type="submit" className="vp-btn danger" disabled={busy || !reason.trim()}>{waiting ? 'Send back' : 'Roll back PO'}</button></div>
+      <div><button type="submit" className="vp-btn danger" disabled={busy || !reason.trim()}>{waiting ? 'Send back' : end}</button></div>
     </form>
   );
 }
@@ -60,12 +61,14 @@ function VendorForm({ p, busy, error, onSubmit }) {
 
 // onDone(text, po) runs after a change; `po` is the site's PO now, which is a
 // new one when the vendor changed.
-export default function PoActions({ p, onDone }) {
+export default function PoActions({ p, onDone, closeOnly = false }) {
   const [ask, setAsk] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const waiting = p.status === 'pending';
-  if (!waiting && p.status !== 'active') return null;
+  // Project's own request waits for the business admin.
+  if (waiting ? closeOnly : p.status !== 'active') return null;
+  const end = closeOnly ? 'Delete PO' : 'Roll back PO';
   const label = siteLabel(p);
   const open = (what) => { setError(''); setAsk(what); };
   const run = async (fn, text) => {
@@ -79,14 +82,14 @@ export default function PoActions({ p, onDone }) {
       <div className="vp-row">
         {waiting && <button type="button" className="vp-btn primary" disabled={busy} aria-label={`Approve the PO for ${label}`}
           onClick={() => run(() => approvePo(p.id), `${label} approved. ${p.vendorName} sees it in their portal now.`)}>Approve PO</button>}
-        <button type="button" className="vp-btn" disabled={busy} onClick={() => open('vendor')}>Change vendor</button>
-        <button type="button" className="vp-btn danger" disabled={busy} onClick={() => open('close')}>{waiting ? 'Send back' : 'Roll back PO'}</button>
+        {!closeOnly && <button type="button" className="vp-btn" disabled={busy} onClick={() => open('vendor')}>Change vendor</button>}
+        <button type="button" className="vp-btn danger" disabled={busy} onClick={() => open('close')}>{waiting ? 'Send back' : end}</button>
       </div>
       {!ask && error && <p className="vp-error" role="alert">{error}</p>}
       {ask === 'close' && (
-        <Dialog title={waiting ? `Send ${label} back to Project?` : `Roll back the PO for ${label}?`} onClose={() => setAsk(null)}>
-          <CloseForm p={p} busy={busy} error={error} onSubmit={(reason) => run(() => closePo(p.id, reason), waiting
-            ? `${label} sent back to Project.` : `PO for ${label} rolled back. ${p.vendorName} no longer sees it.`)} />
+        <Dialog title={waiting ? `Send ${label} back to Project?` : `${closeOnly ? 'Delete' : 'Roll back'} the PO for ${label}?`} onClose={() => setAsk(null)}>
+          <CloseForm p={p} end={end} busy={busy} error={error} onSubmit={(reason) => run(() => closePo(p.id, reason), waiting
+            ? `${label} sent back to Project.` : `PO for ${label} ${closeOnly ? 'deleted' : 'rolled back'}. ${p.vendorName} no longer sees it.`)} />
         </Dialog>)}
       {ask === 'vendor' && (
         <Dialog title={`Change the vendor of ${label}`} onClose={() => setAsk(null)}>

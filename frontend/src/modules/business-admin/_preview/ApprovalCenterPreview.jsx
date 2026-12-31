@@ -7,11 +7,13 @@ import { mockFetchers } from './mockApprovalData.js';
 // Mounted on a DEV-only route (#/business-admin-preview) in AppRouter.jsx.
 export default function ApprovalCenterPreview() {
   // `?live` swaps to the real API (useful when a backend is running locally).
-  const live = new URLSearchParams(window.location.hash.split('?')[1] || '').get('live') === '1';
+  const query = new URLSearchParams(window.location.hash.split('?')[1] || '');
+  const live = query.get('live') === '1';
   return (
     <TeamDashboard
       workspaceName="Blue Tokai Coffee"
       fetchers={live ? REAL_FETCHERS : mockFetchers}
+      initialTab={query.get('tab')}
       onLogout={() => console.log('[preview] sign out triggered')}
     />
   );
