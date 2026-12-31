@@ -425,7 +425,7 @@ class _Change:
         await self._audit(action="project_expected_completion_moved", entity_type="project_review", entity_id=self.site["id"], detail=why,
                           from_value=str(was) if was else None, to_value=str(on) if on else None)
 
-    async def _review(self) -> Optional[models.ProjectReview]:
+    async def review(self) -> Optional[models.ProjectReview]:
         """The site's project, locked, unless it is done. Through the ORM, which is what the NSO webhook listens to."""
         review = (await self.session.execute(
             select(models.ProjectReview).where(models.ProjectReview.site_id == UUID(str(self.site["id"])), models.ProjectReview.tenant_id == self.tenant_id)
@@ -436,7 +436,7 @@ class _Change:
         """Keep the Project module's expected completion date the same as this
         site's handover. A PO just ``issued`` only fills it in: a date the project
         already approved stays until a daily update moves the handover."""
-        review = await self._review()
+        review = await self.review()
         now = (review.expected_completion_date, review.expected_completion_status) if review else None
         if not now or now == (handover, "approved") or (issued and now[0] and now[1] == "approved"):
             return
@@ -448,7 +448,7 @@ class _Change:
         """The expected completion date as it was before this PO moved it, unless
         someone has set another since."""
         was = _json((await _rows(self.session, "SELECT completion_before AS was FROM vendor_projects WHERE id = :po", po=UUID(self.site["po"]["id"])))[0]["was"])
-        review = await self._review() if was else None
+        review = await self.review() if was else None
         if review and (review.expected_completion_date, review.expected_completion_status) == (self.plan()["handover"], "approved"):
             await self._complete_by(review, date.fromisoformat(was["date"]) if was["date"] else None, was["status"], "The vendor fit-out PO was deleted")
 
@@ -564,7 +564,7 @@ async def change_po(session: AsyncSession, *, tenant_id: str | UUID, actor: dict
         await c.run("UPDATE vendor_projects SET po_number = :number, site_type = :type, brand = :brand, updated_at = now() WHERE id = :po",
                     number=number, type=site_type, brand=brand)
         if site["siteType"] != site_type and site["po"]["status"] == "active":
-            site["siteType"], review = site_type, await c._review()
+            site["siteType"], review = site_type, await c.review()
             # A completion date the project set itself stays, as when the PO was issued.
             await c.move_handover(c.plan()["handover"], issued=not review or review.expected_completion_date != before)
         return await c.done("po", ". ".join(said))

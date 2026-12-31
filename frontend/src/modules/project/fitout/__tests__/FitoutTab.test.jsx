@@ -224,6 +224,20 @@ describe('fit-out tab', () => {
     page.unmount();
   });
 
+  it('says beforehand which dates another site type gives, with overdue work counted', async () => {
+    const user = userEvent.setup();
+    renderAt('?fitout=s4'); // demolition is past its date, but only on the shorter plan of a non-mall
+    for (const type of ['Mall', 'Non-mall']) {
+      await user.click(screen.getByRole('button', { name: 'Change details' }));
+      await user.selectOptions(screen.getByLabelText('Site type'), type);
+      const [, handover, launch] = screen.getByText(/^Every date follows/).textContent.match(/becomes (.+) and launch (.+)\.$/);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      const dates = within(screen.getByRole('region', { name: 'Project dates' }));
+      expect(dates.getByText('Handover').nextElementSibling).toHaveTextContent(handover);
+      expect(dates.getByText('Launch').nextElementSibling).toHaveTextContent(launch);
+    }
+  });
+
   it('changes the vendor of a stage that is finished and paid, and pays the new one inside the same limit', async () => {
     const user = userEvent.setup();
     let page = renderAt('?fitout=s4'); // stage 1 was paid ₹9,30,000, with a limit of ₹1,55,000

@@ -9,7 +9,7 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { UpdatePopup, Updates } from './DailyReport.jsx';
 import { payables } from './approvals.js';
-import { BRANDS, history, named, plural, schedule, SITE_TYPE, whole, workOf } from './plan.js';
+import { BRANDS, forecast, history, named, plural, schedule, SITE_TYPE, whole, workOf } from './plan.js';
 import { approved, Boxes, Dates, Latest, Lead, Money, Options, place, Reason, Stages, Status, STAYS, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
 import { Drawer, FormPopup, StatusPill } from './ui.jsx';
 
@@ -88,7 +88,8 @@ function Po({ s, executives, act, onSaid, onDeleted }) {
   const details = { number, siteType: s.siteType, brand: s.brand };
   const moves = ({ siteType }) => {
     if (siteType === s.siteType) return '';
-    const { handover, launch } = schedule({ ...s, siteType }, workOf(s.reports));
+    const other = { ...s, siteType };
+    const { handover, launch } = approved(s) && s.day >= 1 ? forecast(other, workOf(s.reports), s.today) : schedule(other, workOf(s.reports)); // as derive() does
     return `Every date follows the site type. Handover becomes ${fmtDate(handover, true)} and launch ${fmtDate(launch, true)}.`;
   };
   return (
