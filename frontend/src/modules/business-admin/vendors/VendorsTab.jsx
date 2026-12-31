@@ -109,11 +109,11 @@ function VendorDetails({ v, onClose }) {
 }
 
 const NEW_VENDOR = { name: '', legalName: '', vendorCode: '', zone: '', gstin: '', pan: '', contactName: '', contactPhone: '', contactEmail: '', ownerEmail: '', address: '' };
-// Key, label, the longest value the API takes (VendorCreateIn), input type.
+// Key, label, the longest value the API takes (VendorCreateIn), input type. All are needed but the optional ones.
 const VENDOR_FIELDS = [
-  ['name', 'Company name (required)', 120], ['legalName', 'Legal name', 160], ['vendorCode', 'Vendor code', 40], ['zone', 'Zone', 40],
+  ['name', 'Company name', 120], ['legalName', 'Legal name (optional)', 160], ['vendorCode', 'Vendor code', 40], ['zone', 'Zone', 40],
   ['gstin', 'GSTIN', 20], ['pan', 'PAN', 20], ['contactName', 'Contact person', 120], ['contactPhone', 'Contact phone', 40, 'tel'],
-  ['contactEmail', 'Contact email', 254, 'email'], ['ownerEmail', 'Owner email, creates their login', 254, 'email'],
+  ['contactEmail', 'Contact email', 254, 'email'], ['ownerEmail', 'Owner email, creates their login (optional)', 254, 'email'],
 ];
 
 function VendorsPanel() {
@@ -152,9 +152,9 @@ function VendorsPanel() {
           description={!VENDOR_LOGIN_VISIBLE ? 'Project picks from these companies when it issues a PO. Vendors do not sign in.' : "Vendors sign in with this workspace's code, then choose Vendor login. Each company gets two join codes: the vendor team code (the owner shares it with their staff and approves them) and the Blue Tokai team code (for your site staff who have no Matrix account; you approve them)."} />
         <form onSubmit={create} style={grid(200)}>
           {VENDOR_FIELDS.filter(([k]) => VENDOR_LOGIN_VISIBLE || k !== 'ownerEmail').map(([k, label, max, type]) => (
-            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={k === 'name'} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
+            <label key={k} style={labelStyle} htmlFor={`va-${k}`}>{label}<input id={`va-${k}`} type={type || 'text'} required={!label.endsWith('(optional)')} maxLength={max} style={inputStyle} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
           ))}
-          <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
+          <label style={{ ...labelStyle, gridColumn: '1 / -1' }} htmlFor="va-address">Registered address<textarea id="va-address" required maxLength={500} style={{ ...inputStyle, height: 64, padding: 10 }} value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></label>
           <div style={{ alignSelf: 'end' }}><Button type="submit" variant="solid" loading={busy === 'create'}>Add vendor</Button></div>
         </form>
       </Card>

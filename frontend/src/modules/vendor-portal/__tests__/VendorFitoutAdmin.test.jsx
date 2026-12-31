@@ -47,11 +47,15 @@ it('ignores a slow earlier list that arrives after a newer one', async () => {
 
 it('keeps what was typed when adding a vendor fails, and clears it when it works', async () => {
   render(<VendorsTab />);
-  const name = await screen.findByLabelText('Company name (required)');
+  const name = await screen.findByLabelText('Company name');
   expect(name).toBeRequired();
-  expect(screen.getByLabelText('PAN')).not.toBeRequired();
+  expect(screen.getByLabelText('PAN')).toBeRequired();
+  expect(screen.getByLabelText('Legal name (optional)')).not.toBeRequired();
   expect(screen.getByLabelText('PAN')).toHaveAttribute('maxlength', '20');
-  fireEvent.change(name, { target: { value: 'Acme Interiors' } });
+  for (const [label, value] of Object.entries({ 'Company name': 'Acme Interiors', 'Vendor code': 'V/1', Zone: 'West', GSTIN: '27AAAAA0001A1Z5', PAN: 'AAAAA0001A',
+    'Contact person': 'Asha', 'Contact phone': '98000 00000', 'Contact email': 'asha@x.example', 'Registered address': '1 Main Road' })) {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  }
   api.createVendor.mockRejectedValueOnce(new Error('Server is down'));
   fireEvent.click(screen.getByRole('button', { name: 'Add vendor' }));
   expect(await screen.findByText('Server is down')).toBeInTheDocument();
@@ -64,26 +68,26 @@ it('keeps what was typed when adding a vendor fails, and clears it when it works
 
 it('finds a vendor by name, GSTIN or team code', async () => {
   api.listVendors.mockResolvedValue({ vendors: [
-    { id: 'v1', name: 'Shreeji', gstin: '27AAUFR7926C1ZQ', staffCode: 'SHR-4827', status: 'active' },
-    { id: 'v2', name: 'Raygar', legalName: null, gstin: null, status: 'active' }] });
+    { id: 'v1', name: 'Shreeji', gstin: '27AAAAA0002B1Z5', staffCode: 'SHR-4827', status: 'active' },
+    { id: 'v2', name: 'Northline', legalName: null, gstin: null, status: 'active' }] });
   render(<VendorsTab />);
   const search = await screen.findByLabelText('Find a vendor');
-  const names = () => ['Shreeji', 'Raygar'].filter((n) => screen.queryByText(n));
+  const names = () => ['Shreeji', 'Northline'].filter((n) => screen.queryByText(n));
   const find = (value) => { fireEvent.change(search, { target: { value } }); return names(); };
-  expect(names()).toEqual(['Shreeji', 'Raygar']);
-  expect(find(' rayg ')).toEqual(['Raygar']);
-  expect(find('27aauf')).toEqual(['Shreeji']);
+  expect(names()).toEqual(['Shreeji', 'Northline']);
+  expect(find(' northl ')).toEqual(['Northline']);
+  expect(find('27aaaaa')).toEqual(['Shreeji']);
   expect(find('shr-48')).toEqual(['Shreeji']);
   expect(find('nobody')).toEqual([]);
   expect(screen.getByText('No vendor matches')).toBeInTheDocument();
-  expect(find('')).toEqual(['Shreeji', 'Raygar']);
+  expect(find('')).toEqual(['Shreeji', 'Northline']);
 });
 
 it("opens a vendor's details in a popup and closes it", async () => {
   api.listVendors.mockResolvedValue({ vendors: [
     { id: 'v1', name: 'Shreeji', status: 'active', userCount: 2, clientCount: 0, pendingCount: 1, projectCount: 3, vendorCode: 'V/7', zone: 'North',
       contactName: 'Asha', contactPhone: '98000 00000', contactEmail: 'asha@x.example', gstin: '07AAAAA0000A1Z5', pan: 'AAAAA0000A', address: '1 Main Road' },
-    { id: 'v2', name: 'Raygar', status: 'active' }] });
+    { id: 'v2', name: 'Northline', status: 'active' }] });
   render(<VendorsTab />);
   const details = await screen.findByRole('button', { name: 'Details of Shreeji' });
   expect(screen.queryByText('07AAAAA0000A1Z5')).toBeNull();                           // not on the card any more

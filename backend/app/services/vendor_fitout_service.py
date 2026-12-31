@@ -313,7 +313,7 @@ class _Change:
         if not found:
             raise _refuse(status.HTTP_404_NOT_FOUND, "Site not found.")
         now = found[0]["po"]["status"] if found[0]["po"] else None
-        if po and (not now or (po != "open" and now != po)):
+        if po and (not now or po not in ("open", now)):
             raise _conflict("This site has no PO." if not now else "This PO is already approved." if now == "active"
                             else "The PO for this site is not approved yet.")
         return cls(session, tenant_id, actor, zone, found[0], await _templates(session, tenant_id, zone))

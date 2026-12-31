@@ -52,6 +52,8 @@ _FORMATS = {
     "pan": (r"[A-Z]{5}\d{4}[A-Z]", "Enter the 10 characters of the PAN, such as ABCDE1234F."),
     "contact_phone": (r"\+?(\s*\d){10,13}", "Enter a phone number of 10 digits or more."),
 }
+_FIELD_NAMES = {"gstin": "GST number", "vendor_code": "code", "contact_name": "contact person", "contact_phone": "phone number",
+                "contact_email": "email", "pan": "PAN"}
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 _DEFAULTS: dict[str, Any] = {
     "admission_mode": "owner_approves_staff",
@@ -468,7 +470,7 @@ async def fetch_vendor(session: AsyncSession, tenant_id, vendor_id) -> dict:
     except ValueError:
         raise _not_found() from None
     row = (await session.execute(
-        text("SELECT id, name, status FROM vendors WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid"),
+        text("SELECT id, name, status, gstin, pan FROM vendors WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid"),
         {"vid": str(vendor_id), "tid": tenant_id},
     )).mappings().first()
     if not row:
@@ -502,21 +504,25 @@ async def _create_owner(session: AsyncSession, *, tenant_id, vendor_id, email: s
     )
 
 
-async def _vendor_fields(session: AsyncSession, tenant_id, given: dict, *, vendor_id: Any = None) -> dict:
-    """The fields given for a vendor, tidied. Refused when one is in the wrong
-    format, or another vendor has the same name, code or GST number."""
+async def _vendor_fields(session: AsyncSession, tenant_id, given: dict, *, current: Optional[dict] = None) -> dict:
+    """The fields given for a vendor, tidied. Refused when one is empty or in the
+    wrong format, does not fit what is stored of the vendor (``current``), or
+    another vendor has the same name, code or GST number."""
+    vendor_id = current["id"] if current else None
     limits = {"name": 120, "legal_name": 160, "gstin": 20, **VENDOR_DETAILS}
     out = {k: clean_text(given[k], limit) for k, limit in limits.items() if k in given}
     for k in ("gstin", "pan"):
         if out.get(k):
             out[k] = re.sub(r"\s", "", out[k]).upper()
-    if "name" in out and not out["name"]:
-        raise _unprocessable("Enter the vendor company name.")
+    for k, value in out.items():
+        if not value and k != "legal_name":
+            raise _unprocessable(f"Enter the vendor's {_FIELD_NAMES.get(k, k)}.")
     for k, (pattern, why) in _FORMATS.items():
         if out.get(k) and not re.fullmatch(pattern, out[k], re.ASCII):
             raise _unprocessable(why)
-    if out.get("gstin") and out.get("pan") and out["gstin"][2:12] != out["pan"]:
-        raise _unprocessable(f"The PAN does not match the GST number, which contains {out['gstin'][2:12]}.")
+    gstin, pan = (re.sub(r"\s", "", out.get(k) or (current or {}).get(k) or "").upper() for k in ("gstin", "pan"))
+    if ("gstin" in out or "pan" in out) and gstin and pan and gstin[2:12] != pan:
+        raise _unprocessable(f"The PAN does not match the GST number, which contains {gstin[2:12]}.")
     for k, what in (("name", "is already in the vendor list"), ("vendor_code", "already has this vendor code"), ("gstin", "already has this GST number")):
         # k is one of three constants above, never request data.
         same = out.get(k) and (await session.execute(
@@ -566,7 +572,7 @@ async def update_vendor(session: AsyncSession, *, tenant_id: str | UUID, actor: 
     if new_status not in ("active", "suspended"):
         raise _unprocessable("Unknown vendor status.")
     async with transaction(session):
-        fields = {**await _vendor_fields(session, tenant_id, body, vendor_id=vendor_id), "status": new_status}
+        fields = {**await _vendor_fields(session, tenant_id, body, current=current), "status": new_status}
         # The column names come from the constants in _vendor_fields, never request data.
         await session.execute(
             text(f"UPDATE vendors SET {', '.join(f'{k} = :{k}' for k in fields)}, updated_at = now() WHERE id = CAST(:vid AS uuid) AND tenant_id = :tid"),  # skipcq: BAN-B608

@@ -11,7 +11,7 @@ import asyncio
 import copy
 import json
 import uuid
-from datetime import date, datetime, timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -353,6 +353,8 @@ async def test_the_details_of_a_vendor_go_to_the_business_admin_only(engine, mak
         acme = next(v for v in (await f.all(f.admin))["vendors"] if v["name"] == "Acme")
         assert (acme["gstin"], acme["vendorCode"], acme["removed"]) == ("29AAAAA0001A1Z1", "V/1", True)
         for bad, code in (({"gstin": "29ABC"}, 422), ({"pan": "123"}, 422), ({"contact_phone": "12345"}, 422), ({"name": " "}, 422),
+                          ({"pan": " "}, 422), ({"contact_phone": ""}, 422), ({"address": None}, 422),
+                          ({"pan": "BBBBB0001B"}, 422), ({"gstin": "29BBBBB0001B1Z1"}, 422),    # not those of the stored other
                           ({"gstin": "29AAAAA0001A1Z1", "pan": "BBBBB0001B"}, 422), ({"name": "SHREEJI"}, 409)):
             await _refused(vendor_service.update_vendor(s, **at, body=bad), code)
         for same in ({"vendor_code": "v/1"}, {"gstin": "29AAAAA0001A1Z1"}):
