@@ -190,7 +190,7 @@ describe('fit-out tab', () => {
     await user.click(screen.getByRole('button', { name: 'Late 3' }));
     expect(cards()).toHaveLength(3);
     await user.click(screen.getByRole('button', { name: 'Table' }));
-    expect(screen.getByRole('row', { name: /Saket Citywalk Late · 6 days 58% 32% / })).toBeInTheDocument();
+    expect(screen.getByRole('row', { name: /Saket Citywalk\s?Kabir Sethi Late · 6 days 58% 32% / })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Jubilee Hills Road 36' }));
     const drawer = within(screen.getByRole('dialog', { name: 'Jubilee Hills Road 36' }));
     ['₹31 L', '₹21.7 L', '1 day past its date', 'Waiting for stage 1', '₹9.3 L paid · over limit'].forEach((t) => expect(drawer.getByText(t)).toBeInTheDocument());
@@ -247,6 +247,10 @@ describe('fit-out tab', () => {
     const user = userEvent.setup();
     renderAt('');
     const site = (name) => within(screen.getByRole('button', { name: `Details of ${name}` }).closest('li'));
+    // The Blue Tokai executive of the site is one of them.
+    await user.click(site('Koramangala 5th Block').getByRole('button', { name: 'Meera Nair, executive' }));
+    expect(screen.queryByRole('button', { name: 'Details of Saket Citywalk' })).toBeNull();
+    await user.click(site('Koramangala 5th Block').getByRole('button', { name: 'Meera Nair, executive' }));
     await user.click(site('Saket Citywalk').getByRole('button', { name: 'New Delhi' }));
     expect(screen.queryByRole('button', { name: 'Details of Lower Parel Arcade' })).toBeNull();
     await user.click(site('Saket Citywalk').getByRole('button', { name: 'New Delhi' }));

@@ -16,7 +16,7 @@ import { behind, derive, matches, money, payment, plural, schedule, SITE_TYPE, s
 import { overTitle } from './approvals.js';
 import { EXECUTIVES, useSample } from './sample.js';
 import SiteDetails from './SiteDetails.jsx';
-import { approved, Waiting } from './SiteParts.jsx';
+import { approved, initials, Waiting } from './SiteParts.jsx';
 import { StatusPill, Tag } from './ui.jsx';
 import '../../vendor-portal/vendor-portal.css';
 import './fitout.css';
@@ -31,7 +31,8 @@ function Row({ s, only, go, details, children }) {
   return (
     <li className="fo-line">
       <div>
-        <h3>{s.po ? <button type="button" onClick={() => go(s.id)}>{s.name}</button> : s.name}{(begun || !s.canIssue) && s.po?.status !== 'pending' && <Tag dot tone={s.status[0]} {...toDetails}>{s.status[1]}</Tag>}</h3>
+        <h3>{s.po ? <button type="button" onClick={() => go(s.id)}>{s.name}</button> : s.name}{(begun || !s.canIssue) && s.po?.status !== 'pending' && <Tag dot tone={s.status[0]} {...toDetails}>{s.status[1]}</Tag>}
+          {s.executive ? <Tag tone="paid" {...same(s.executive)}><span className="fo-face" aria-hidden="true">{initials(s.executive)}</span>{s.executive}{s.mine ? ' (you)' : ''}, executive</Tag> : <span className="fo-lead vp-muted">No executive yet</span>}</h3>
         <div className="fo-tags" role="group" aria-label={`Show sites like ${s.name}`}>
           {[[s.caCode], [s.city, 'pin'], [SITE_TYPE[s.siteType], 'home'], ...s.vendorNames.map((v) => [v, 'users'])].map(([word, icon]) => <Tag key={word} icon={icon} {...same(word)}>{word}</Tag>)}</div>
         <div className="fo-tags" role="group" aria-label={`How ${s.name} stands`}>
@@ -161,7 +162,7 @@ export default function FitoutTab() {
         <header className="vp-row vp-between fo-top">
           <h1 className="vp-h1">Vendor fit-out</h1>
           <div className="vp-row">
-            <input type="search" className="vp-input fo-find" aria-label="Find a site by name, code, city or vendor" placeholder="Find a site or vendor" value={q} onChange={(e) => setQ(e.target.value)} />
+            <input type="search" className="vp-input fo-find" aria-label="Find a site by name, code, city, vendor or executive" placeholder="Site, vendor or executive" value={q} onChange={(e) => setQ(e.target.value)} />
             <div className="vp-chips" role="group" aria-label="Which sites">{FILTERS.map(([k, l]) => (
               <button key={k} type="button" className="vp-chip" aria-pressed={type === k} onClick={() => setType(k)}>{l}{k === 'late' && ` ${all.filter((s) => s.late > 0).length}`}</button>))}</div>
           </div>

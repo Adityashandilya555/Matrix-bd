@@ -14,6 +14,12 @@ import { Popup, StatusPill } from './ui.jsx';
 export const approved = (s) => s.po?.status === 'active';
 export const Status = ({ s }) => <StatusPill dot tone={s.status[0]}>{s.status[1]}</StatusPill>;
 export const place = (s) => [s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ');
+export const initials = (name) => name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+// Who runs the site for Blue Tokai: the supervisor allocates them with the PO.
+export const Lead = ({ s }) => (
+  <p className="fo-lead">{s.executive ? <><span className="fo-face" aria-hidden="true">{initials(s.executive)}</span><span><b>{s.executive}{s.mine && ' (you)'}</b><span className="vp-muted">Blue Tokai executive</span></span></>
+    : <span className="vp-muted">No Blue Tokai executive yet</span>}</p>
+);
 export const Boxes = ({ items, className = '' }) => (
   <dl className={`fo-boxes ${className}`}>{items.filter(Boolean).map(([label, value, note, tone]) => (
     <div key={label} className={tone || undefined}><dt>{label}</dt><dd>{value}</dd>{note && <dd className="fo-box-note">{note}</dd>}</div>))}</dl>

@@ -6,9 +6,9 @@
 import React from 'react';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { money, paidTo, plural, sum } from './plan.js';
+import { initials } from './SiteParts.jsx';
 import { Confirm, Drawer, FormPopup, Menu, StatusPill } from './ui.jsx';
 
-const initials = (v) => v.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 const stagesOf = (s, v) => Object.keys(s.vendors).filter((id) => s.vendors[id] === v);
 
 const code = (x) => x.toUpperCase().replace(/\s/g, '');

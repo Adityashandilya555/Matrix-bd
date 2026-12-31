@@ -7,7 +7,7 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
 import { Before } from './FitoutSites.jsx';
 import { behind, doneOf, movedOf, plural, whole } from './plan.js';
-import { approved, Dates, Money, place, span, Status, Vendors } from './SiteParts.jsx';
+import { approved, Dates, Lead, Money, place, span, Status, Vendors } from './SiteParts.jsx';
 import { Popup, StatusPill, Tag } from './ui.jsx';
 
 function launchText({ late, lost, saved, expected, running }) {
@@ -44,6 +44,7 @@ export default function SiteDetails({ s, go, onIssue, onClose }) {
   return (
     <Popup title={s.name} onClose={onClose}>
       <p className="vp-row"><Status s={s} /><span className="vp-muted">{place(s)}</span></p>
+      <Lead s={s} />
       {stage && <section className="fo-part"><h3>Where it is now</h3>
         <p><b>Stage {stage.id} of {s.plan.stages.length}, {stage.name}</b></p>
         <p className="fo-tags"><StatusPill tone="info">{whole(100 * doneOf(stage))}% of this stage done</StatusPill><StatusPill tone={behind(s) ? 'warn' : 'ok'}>{whole(s.actual)}% of the site done</StatusPill><StatusPill>{whole(s.planned)}% planned by today</StatusPill></p></section>}

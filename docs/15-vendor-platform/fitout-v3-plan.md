@@ -13,7 +13,7 @@ The source is the Projects Tracker template (sheets High Street, Mall, Checklist
 3. **Issue PO.** The project team picks the site type, the brand and a vendor for each stage; one choice can fill all five. Vendors come from the list the business admin keeps. Dates and budget are filled in from the Project module.
    - The **project supervisor** approves every PO. A project executive can prepare one and send it for approval. A PO the supervisor issues is approved as it is issued.
    - The supervisor can send a PO back with a reason. The site returns to the ones ready for a PO, with the reason beside it.
-   - The supervisor allocates a project executive to the site when approving or issuing, and can change it later.
+   - The supervisor allocates a project executive to the site when approving or issuing, and can change it later. Their name is on the site everywhere it is listed or opened, for the project team and the business admin, and searching it shows all their sites.
    - Daily updates and payments open once the PO is approved.
    - GFC and initiation dates come from the project's own records. Nothing here can change them.
 4. **Dates.** Every stage and activity has real dates, counted from the project initiation date. By default non-mall (the sheet calls it High Street) is 45 days and mall is 60. These are the baseline and never move. Activities without days share the dates of the timed row above them.

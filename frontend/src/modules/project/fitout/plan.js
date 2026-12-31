@@ -195,7 +195,7 @@ export function derive(saved, me, templates, role) {
   };
 }
 
-export const matches = (s, q) => [s.caCode, s.name, s.city, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
+export const matches = (s, q) => [s.caCode, s.name, s.city, s.executive, ...s.vendorNames].some((v) => (v || '').toLowerCase().includes(q));
 
 // A report's answers in words, the ones the template marks as warnings apart. A 0 is no warning.
 export function answersOf(fields, report) {

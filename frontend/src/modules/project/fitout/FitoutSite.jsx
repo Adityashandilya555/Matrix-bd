@@ -9,7 +9,7 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
 import { UpdatePopup, Updates } from './DailyReport.jsx';
 import { history, plural, whole } from './plan.js';
-import { approved, Dates, Latest, Money, place, Stages, Status, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
+import { approved, Dates, Latest, Lead, Money, place, Stages, Status, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
 import { Drawer, StatusPill } from './ui.jsx';
 
 // Work done against the plan, day by day. The range input on top of it is the
@@ -131,7 +131,7 @@ export default function FitoutSite({ s, vendors, executives, panel, onPanel, onB
   return (
     <div className="vp-stack fo-site">
       <div><button type="button" className="vp-btn big" onClick={onBack}><Icon name="arrow" size={17} style={{ transform: 'rotate(180deg)' }} />Back to sites</button></div>
-      <header><Heading ref={heading} tabIndex={-1}>{s.name}</Heading><Status s={s} /><p className="vp-muted">{place(s)} · {s.brand} · Template version {s.template.version}</p></header>
+      <header><Heading ref={heading} tabIndex={-1}>{s.name}</Heading><Status s={s} /><p className="vp-muted">{place(s)} · {s.brand} · Template version {s.template.version}</p><Lead s={s} /></header>
       <p role="status" className={said ? 'fo-said' : 'fo-sr'}>{said && <Icon name="check" size={16} stroke={2.4} />}{said}</p>
       <ToDo s={s} update={update} onStage={toStage} />
       {!approved(s) && s.role !== 'supervisor' && <p className="fo-note">This PO is with the project supervisor. Daily updates and payments open once it is approved.</p>}

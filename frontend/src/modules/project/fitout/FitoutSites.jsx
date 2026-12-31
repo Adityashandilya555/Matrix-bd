@@ -9,7 +9,7 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { matches, money, plural, SITE_TYPE, sum, whole } from './plan.js';
 import { HELD, payables, todo } from './approvals.js';
-import { approved, Dates, Latest, Money, place, Stages, Status, ToDo, useOpenStage, Vendors, Waiting } from './SiteParts.jsx';
+import { approved, Dates, Latest, Lead, Money, place, Stages, Status, ToDo, useOpenStage, Vendors, Waiting } from './SiteParts.jsx';
 import { Drawer, Popup, StageBar, StatusPill } from './ui.jsx';
 
 const groupOf = (s) => (!approved(s) ? 'nopo' : s.actual >= 100 ? 'done' : !s.running ? 'soon' : s.late > 0 ? 'late' : 'ontime');
@@ -69,6 +69,7 @@ function SiteCard({ s, onOpen }) {
     <li className="fo-card">
       <div className="fo-card-top"><h3><button type="button" onClick={() => onOpen(s.id)}>{s.name}</button></h3><Status s={s} /><Icon name="chevron" size={16} /></div>
       <div className="fo-card-foot"><p className="fo-place"><Icon name="pin" size={15} />{s.city} · {SITE_TYPE[s.siteType]}</p><Budget s={s} /></div>
+      <Lead s={s} />
       {approved(s) ? (<>
         <StageBar late={s.late > 0} parts={s.plan.stages.map((st) => s.progress[st.id] / st.limit)} />
         <div className="fo-card-foot"><Done s={s} /><Paid s={s} /><Over s={s} />
@@ -85,10 +86,10 @@ const Cell = ({ label, children }) => <td role="cell"><span className="fo-label"
 function SiteTable({ sites, onOpen }) {
   return (
     <table className="fo-list" role="table">
-      <thead role="rowgroup"><tr role="row">{['Site', 'Status', 'Done', 'Paid', 'Handover'].map((h) => <th key={h} role="columnheader" scope="col">{h}</th>)}</tr></thead>
+      <thead role="rowgroup"><tr role="row">{['Site and executive', 'Status', 'Done', 'Paid', 'Handover'].map((h) => <th key={h} role="columnheader" scope="col">{h}</th>)}</tr></thead>
       <tbody role="rowgroup">{sites.map((s) => (
         <tr key={s.id} role="row">
-          <th role="rowheader" scope="row"><button type="button" className="fo-open" onClick={() => onOpen(s.id)}>{s.name}</button></th>
+          <th role="rowheader" scope="row"><button type="button" className="fo-open" onClick={() => onOpen(s.id)}>{s.name}</button><span className="vp-muted">{s.executive || 'No executive yet'}</span></th>
           <td role="cell"><Status s={s} /><Over s={s} /><Budget s={s} /></td>
           {approved(s) ? <><Cell label="Done"><Done s={s} word="" /></Cell><Cell label="Paid"><Paid s={s} word="" /></Cell></> : <td role="cell" colSpan={2}>No work yet</td>}
           <Cell label="Handover">{s.expected ? fmtDate(s.expected.handover) : 'No date yet'}</Cell>
@@ -170,6 +171,7 @@ export function SiteDrawer({ s, from, update, onClose }) {
       {from && <div><button type="button" className="fo-link fo-back" onClick={onClose}><Icon name="arrow" size={16} />Back to {from}</button></div>}
       {s.po && <div><Link className={`vp-btn big${todo(s).length ? '' : ' primary'}`} to={`?tab=vendors&view=site&site=${s.id}`}>Open site<Icon name="arrow" size={18} /></Link></div>}
       <p className="vp-row"><Status s={s} /><span className="vp-muted">{place(s)}</span></p>
+      <Lead s={s} />
       <ToDo s={s} update={update} onStage={toStage} />
       <Money s={s} />
       <section className="fo-part line"><h3><Icon name="calendar" size={17} />Project dates</h3><Dates s={s} /></section>
@@ -203,7 +205,7 @@ export default function FitoutSites({ derived, onOpen, update }) {
       <div className="fo-filters">
         <div className="fo-chips" role="group" aria-label="Which sites">{GROUPS.map(([k, l, tone]) => (
           <button key={k} type="button" aria-pressed={group === k} onClick={() => setGroup(k)}>{l} <span className={`fo-pill ${tone}`}>{found.filter((s) => inGroup(s, k)).length}</span></button>))}</div>
-        <div className="fo-search"><Icon name="search" size={16} /><input type="search" aria-label="Search sites, cities or vendors" placeholder="Search sites, cities or vendors" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <div className="fo-search"><Icon name="search" size={16} /><input type="search" aria-label="Search sites, cities, vendors or executives" placeholder="Search sites, vendors, people" value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <div className="fo-segment" role="group" aria-label="Show sites as">{LAYOUTS.map(([k, l, icon]) => (
           <button key={k} type="button" aria-label={l} title={l} aria-pressed={layout === k} onClick={() => setLayout(k)}><Icon name={icon} size={18} /></button>))}</div>
       </div>
