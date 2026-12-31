@@ -15,7 +15,9 @@ import { Drawer, Popup, StatusPill } from './ui.jsx';
 // above it. Work that is due and not finished counts as running past the day, so
 // what follows it has not started and is left out, unless someone picked it
 // (`added`). `now` is where the site ends up with every other report counted.
-function check(s, on, rows) {
+// The server checks a saved report the same way: check_report in backend/app/domain/fitout_plan.py.
+// eslint-disable-next-line react-refresh/only-export-components
+export function check(s, on, rows) {
   const before = s.reports.filter((r) => r.on < on);
   const after = s.reports.filter((r) => r.on > on);
   const plan = (reports, tasks) => schedule(s, workOf([...reports, { on, by: s.me, tasks }]));
@@ -56,7 +58,7 @@ function Row({ s, on, r, set }) {
         <button type="button" className={`vp-btn${done ? ' fo-done' : ''}`} aria-label={`${done ? 'Finished' : 'Mark finished'}: ${t.name}`} onClick={() => set({ pct: done ? String(r.was) : '100' })}>{done ? <><Icon name="check" size={15} stroke={2.4} />Finished</> : 'Mark finished'}</button>
       </div>
       {ask && <label className="fo-days">Not finished, so how many more days does it need?
-        <input type="number" inputMode="numeric" className="vp-input vp-num" required min={least} max="180" value={r.extra} onChange={(e) => set({ extra: e.target.value })} /></label>}
+        <input type="number" inputMode="numeric" className="vp-input vp-num" required min={least} max={Math.max(180, least)} value={r.extra} onChange={(e) => set({ extra: e.target.value })} /></label>}
       <input className="vp-input" maxLength={500} required={why} pattern=".*\S.*" title="Write a few words" value={r.comment} onChange={(e) => set({ comment: e.target.value })}
         aria-label={`${why ? 'Reason for the extra days' : 'Comment'} on ${t.name}`} placeholder={ask ? 'Why does it need more days? (required)' : why ? 'Why did it take longer? (required)' : 'Comment (optional)'} />
       {(!ask || Number(r.extra) >= least) && r.moved !== 0 && <p role="status" className={`fo-moved${r.moved > 0 ? ' later' : ''}`}>Saving this moves later work {plural(Math.abs(r.moved), 'day')} {r.moved > 0 ? 'later' : 'earlier'}: handover <b>{fmtDate(r.now.handover, true)}</b>. The site is then <b>{lateText(daysLate(r.now))}</b>.</p>}

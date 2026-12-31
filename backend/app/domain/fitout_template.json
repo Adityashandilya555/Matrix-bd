@@ -1,0 +1,881 @@
+{
+ "stages": [
+  {
+   "name": "Site mobilisation and demolition",
+   "limit": 5,
+   "planned": 30,
+   "tasks": [
+    {
+     "name": "Site mobilisation, setup and protection",
+     "boq": "Civil misc",
+     "days": {
+      "non_mall": 1,
+      "mall": 1
+     },
+     "id": "1.1"
+    },
+    {
+     "name": "Demolition and malba removal",
+     "boq": "Demolition",
+     "days": {
+      "non_mall": 3,
+      "mall": 6
+     },
+     "id": "1.2"
+    }
+   ],
+   "id": 1
+  },
+  {
+   "name": "Civil and MEP first fix",
+   "limit": 40,
+   "planned": 10,
+   "tasks": [
+    {
+     "name": "Civil masonry, plaster and partition base",
+     "boq": "Civil works",
+     "days": {
+      "non_mall": 3,
+      "mall": 3
+     },
+     "id": "2.1"
+    },
+    {
+     "name": "Waterproofing",
+     "boq": "Civil works",
+     "days": {
+      "non_mall": 3,
+      "mall": 7
+     },
+     "id": "2.2"
+    },
+    {
+     "name": "Electrical first fix, conduiting (electrical and plumbing) and tray laying",
+     "boq": "Civil and MEP",
+     "days": {
+      "non_mall": 3,
+      "mall": 3
+     },
+     "id": "2.3"
+    },
+    {
+     "name": "Flooring tile works and sub-base prep",
+     "boq": "Civil works",
+     "days": {
+      "non_mall": 4,
+      "mall": 4
+     },
+     "id": "2.4"
+    },
+    {
+     "name": "Wall and dado tile works (kitchen, counters)",
+     "boq": "Wall and dado tile",
+     "days": {
+      "non_mall": 3,
+      "mall": 3
+     },
+     "id": "2.5"
+    },
+    {
+     "name": "MS structural framework and metal supports",
+     "boq": "MS works",
+     "days": {
+      "non_mall": 9,
+      "mall": 15
+     },
+     "id": "2.6"
+    },
+    {
+     "name": "HVAC provisions and readiness (HVAC cost excluded)",
+     "boq": "HVAC",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "2.7"
+    },
+    {
+     "name": "False ceiling framing and grid fixing",
+     "boq": "Ceiling works",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "2.8"
+    },
+    {
+     "name": "Fire alarm and sprinkler system laying",
+     "boq": "Fire alarm",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "2.9"
+    }
+   ],
+   "id": 2
+  },
+  {
+   "name": "Interior finishes and carpentry",
+   "limit": 25,
+   "planned": 20,
+   "tasks": [
+    {
+     "name": "Fixed furniture and panelling joinery",
+     "boq": "Fixed furniture",
+     "days": {
+      "non_mall": 4,
+      "mall": 4
+     },
+     "id": "3.1"
+    },
+    {
+     "name": "Doors and window framing, fitments",
+     "boq": "Doors and windows",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "3.2"
+    },
+    {
+     "name": "Painting and polishing (base and final coats)",
+     "boq": "Painting",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "3.3"
+    },
+    {
+     "name": "Real plants, planters and terracotta pots",
+     "boq": "Plants and planters",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "3.4"
+    },
+    {
+     "name": "Mid-stage quality audit (civil, finishes)",
+     "boq": "Quality audit",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "3.5"
+    }
+   ],
+   "id": 3
+  },
+  {
+   "name": "Equipment, fixtures and second fix",
+   "limit": 20,
+   "planned": 10,
+   "tasks": [
+    {
+     "name": "Plumbing fixtures and sanitary second fix",
+     "boq": "Plumbing",
+     "days": {
+      "non_mall": 5,
+      "mall": 7
+     },
+     "id": "4.1"
+    },
+    {
+     "name": "Electrical panel, switches and DB dressing",
+     "boq": "Electrical",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "4.2"
+    },
+    {
+     "name": "Lighting fixture fitting (COB, profile, pendant)",
+     "boq": "Lighting",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "4.3"
+    },
+    {
+     "name": "Signage, ACP bulkhead and peacock logo mounting",
+     "boq": "Signage",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "4.4"
+    },
+    {
+     "name": "Loose furniture delivery and placement",
+     "boq": "Loose furniture",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "4.5"
+    },
+    {
+     "name": "Kitchen and café equipment readiness and position layout",
+     "boq": "Kitchen café equipment",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "4.6"
+    },
+    {
+     "name": "Final ceiling closure with HVAC high-side installation",
+     "boq": "HVAC",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "4.7"
+    }
+   ],
+   "id": 4
+  },
+  {
+   "name": "Quality audits, handover and launch",
+   "limit": 10,
+   "planned": 20,
+   "tasks": [
+    {
+     "name": "Final pre-handover quality audit",
+     "boq": "Quality audit",
+     "days": {
+      "non_mall": 5,
+      "mall": 5
+     },
+     "id": "5.1"
+    },
+    {
+     "name": "Audit points completion and snag rectification",
+     "boq": "Quality audit",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "5.2"
+    },
+    {
+     "name": "Final quantity audit and joint measurement sign-off",
+     "boq": "Quantity audit",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "5.3"
+    },
+    {
+     "name": "Final deep cleaning and site scrubbing",
+     "boq": "Housekeeping",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "5.4"
+    },
+    {
+     "name": "Final handover docket signing and retention release",
+     "boq": "Management",
+     "days": {
+      "non_mall": null,
+      "mall": null
+     },
+     "id": "5.5"
+    },
+    {
+     "name": "Official launch, store opening",
+     "boq": "Milestone",
+     "days": {
+      "non_mall": 2,
+      "mall": 2
+     },
+     "id": "5.6"
+    }
+   ],
+   "id": 5
+  }
+ ],
+ "checklist": [
+  {
+   "title": "Before BD hands over the site",
+   "items": [
+    {
+     "id": 1,
+     "label": "Pre-visit for BD handover and feasibility",
+     "withWhom": "BD and onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 2,
+     "label": "Follow up on BOQ, drawings and vendor alignment",
+     "withWhom": "Design and vendor",
+     "owners": [
+      "Projects"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "After BD hands over the site",
+   "items": [
+    {
+     "id": 3,
+     "label": "Site handover and vendor visit",
+     "withWhom": "Vendor onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 4,
+     "label": "Check all dimensions against the GFC drawings, and tell the design team about any major variation",
+     "withWhom": "Projects and Design",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 5,
+     "label": "Review the complete GFC drawing set, and clear any discrepancy with the designer",
+     "withWhom": "Projects and Design",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 6,
+     "label": "Follow up with IT on Wi-Fi and internet wiring",
+     "withWhom": "IT",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 7,
+     "label": "Clear the vendor’s site queries, by phone or on site",
+     "withWhom": "Vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 8,
+     "label": "Material delivery schedule, within 5 to 7 days of drawings being confirmed",
+     "withWhom": "Design and vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 9,
+     "label": "New store opening mail to Ops, Maintenance, Legal, Marketing and related teams (location, drawings, ops)",
+     "withWhom": "All departments",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 10,
+     "label": "New SIM card and email ID",
+     "withWhom": "IT",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 11,
+     "label": "Opening indent material alignment",
+     "withWhom": "Warehouse (SCM)",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 12,
+     "label": "Follow up on launch collaterals",
+     "withWhom": "Warehouse (SCM)",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 13,
+     "label": "EDC requirements",
+     "withWhom": "Paytm and ICICI team",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 14,
+     "label": "Google Maps onboarding",
+     "withWhom": "Marketing",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 15,
+     "label": "Onsite anti-termite alignment",
+     "withWhom": "QA",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 16,
+     "label": "App credential activation",
+     "withWhom": "Backend management",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 17,
+     "label": "HDFC Happay account creation",
+     "withWhom": "Business Analytics",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 18,
+     "label": "Onboard the café on the NSO portal",
+     "withWhom": "NSO",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 19,
+     "label": "Ice cream delivery alignment, by the tentative handover date",
+     "withWhom": "SCM",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 20,
+     "label": "Follow up with the landlord on anything pending from their side",
+     "withWhom": "Landlord",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 21,
+     "label": "Follow up on material mobilisation with the civil interior vendor",
+     "withWhom": "Vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 22,
+     "label": "Follow up on the PO and advances to the vendor",
+     "withWhom": "Projects",
+     "owners": [
+      "Projects"
+     ],
+     "stage": 1
+    },
+    {
+     "id": 23,
+     "label": "Follow up with the HVAC team on the site visit to start work",
+     "withWhom": "Capex",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 24,
+     "label": "Follow up on artwork and signage recce vendor",
+     "withWhom": "Capex",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 25,
+     "label": "Follow up on artwork and signage mockup",
+     "withWhom": "Capex and vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 26,
+     "label": "Visit the site and check waterproofing pond testing",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 27,
+     "label": "Visit the site and check plumbing, drainage and electrical points against the drawing",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 28,
+     "label": "Follow up on phase 1 deliveries from SCM",
+     "withWhom": "Capex",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 29,
+     "label": "Approve the signage mockup",
+     "withWhom": "Capex and vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 30,
+     "label": "Start the RO installation process",
+     "withWhom": "Third party",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 31,
+     "label": "Follow up on mid-phase vendor payments",
+     "withWhom": "Projects",
+     "owners": [
+      "Projects"
+     ],
+     "stage": 3
+    },
+    {
+     "id": 32,
+     "label": "Visit to check carpentry, fire sprinklers, smoke detectors, CCTV, speakers and Wi-Fi",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 33,
+     "label": "Visit to check signage installation",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 34,
+     "label": "Follow up on artwork files",
+     "withWhom": "Marketing",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 35,
+     "label": "Follow up on artwork installation and align the vendor",
+     "withWhom": "Capex and vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 36,
+     "label": "Follow up with the artwork vendor",
+     "withWhom": "Capex and vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 37,
+     "label": "Pre-finishes site visit to check every scope is done properly",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 38,
+     "label": "Pre-completion visit before handover",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 39,
+     "label": "RO installation",
+     "withWhom": "Third party",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 40,
+     "label": "Water sample pickup",
+     "withWhom": "QA (Equinox)",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 41,
+     "label": "Follow up on phase 2 equipment until delivered",
+     "withWhom": "Capex and vendor",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 42,
+     "label": "Follow up on equipment installation until completed",
+     "withWhom": "Capex and third party",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 43,
+     "label": "Follow up on artwork installation until done",
+     "withWhom": "Capex",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 44,
+     "label": "Follow up on furniture until delivered on site",
+     "withWhom": "Capex",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 45,
+     "label": "Follow up on IT installations (cameras, POS, speakers, amps)",
+     "withWhom": "Capex and IT",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 46,
+     "label": "Coordinate mall or building audits if required, and share closure of the points raised",
+     "withWhom": "Mall or landlord team",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 47,
+     "label": "Planter alignment and delivery",
+     "withWhom": "Projects",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 48,
+     "label": "Post-completion points",
+     "withWhom": "Projects",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 49,
+     "label": "RDA and pest control visits, and points completion",
+     "withWhom": "QA",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 50,
+     "label": "Follow up on the FSSAI licence",
+     "withWhom": "Legal",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 51,
+     "label": "Post-completion visits to check store readiness",
+     "withWhom": "Onsite",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 52,
+     "label": "Align the pre-launch Ops visit for any fit-out points",
+     "withWhom": "Ops",
+     "owners": [
+      "Projects",
+      "NSO"
+     ]
+    },
+    {
+     "id": 53,
+     "label": "Align a third party for the quality audit and close its points",
+     "withWhom": "Project Excellence",
+     "owners": [
+      "Projects"
+     ]
+    },
+    {
+     "id": 54,
+     "label": "Align delivery of opening indent, ice cream and launch collaterals",
+     "withWhom": "Warehouse (SCM)",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 55,
+     "label": "POS configuration (Rista, BTC Music App, billing printer mapping, Barista View)",
+     "withWhom": "IT",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 56,
+     "label": "DMB configuration",
+     "withWhom": "Business Analytics",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 57,
+     "label": "KDS software installation and configuration",
+     "withWhom": "Business Analytics",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 58,
+     "label": "EDC integration with POS",
+     "withWhom": "Business Analytics",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 59,
+     "label": "Indent counting and short-supply fulfilment",
+     "withWhom": "Ops",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 60,
+     "label": "Café staff alignment and checklist after setup",
+     "withWhom": "Ops and Projects",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 61,
+     "label": "Render against actuals",
+     "withWhom": "NSO",
+     "owners": [
+      "NSO"
+     ]
+    }
+   ]
+  },
+  {
+   "title": "After handover to Ops",
+   "items": [
+    {
+     "id": 62,
+     "label": "QA visit",
+     "withWhom": "NSO Ops",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 63,
+     "label": "QA visit points closure",
+     "withWhom": "NSO Ops",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 64,
+     "label": "Suchali ordering",
+     "withWhom": "NSO Ops",
+     "owners": [
+      "NSO"
+     ]
+    },
+    {
+     "id": 65,
+     "label": "Roastery ordering",
+     "withWhom": "NSO Ops",
+     "owners": [
+      "NSO"
+     ]
+    }
+   ]
+  }
+ ],
+ "fields": [
+  {
+   "id": "people",
+   "label": "People on site",
+   "type": "number",
+   "required": true
+  },
+  {
+   "id": "material",
+   "label": "Material received",
+   "type": "text"
+  },
+  {
+   "id": "blocker",
+   "label": "Anything blocking work",
+   "type": "long",
+   "warn": true
+  },
+  {
+   "id": "note",
+   "label": "Other comments",
+   "type": "long"
+  },
+  {
+   "id": "supervisor",
+   "label": "The vendor’s supervisor was on site all day",
+   "type": "tick",
+   "warn": true
+  },
+  {
+   "id": "ppe",
+   "label": "Everyone wore safety gear",
+   "type": "tick",
+   "warn": true
+  }
+ ]
+}
