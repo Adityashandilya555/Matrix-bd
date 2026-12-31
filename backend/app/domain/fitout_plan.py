@@ -101,7 +101,7 @@ def _stage_problems(at: str, s: dict) -> list[str]:
         out.append(f"{at} has an activity without a name.")
     if any(d is not None and not 1 <= d <= 365 for t in s["tasks"] for d in t["days"].values()):
         out.append(f"{at} has days that are not a whole number from 1 to 365.")
-    if any(not 1 <= (t.get("weight") or 1) <= 100 for t in s["tasks"]):
+    if any(not 1 <= t.get("weight", 1) <= 100 for t in s["tasks"]):
         out.append(f"{at} has a weight that is not a whole number from 1 to 100.")
     if any(s["tasks"][0]["days"].get(k) is None for k in SITE_TYPES):
         out.append(f"{at}’s first activity needs days for both site types.")

@@ -101,6 +101,7 @@ def test_the_sheet_can_be_saved_and_a_broken_template_cannot():
     assert broken(lambda t: t["stages"][0].update(limit=4)) == ["Progress limits total 99%. They must total 100%."]
     assert broken(lambda t: t["stages"][1]["tasks"][0]["days"].update(mall=None)) == ["Stage 2’s first activity needs days for both site types."]
     assert broken(lambda t: t["stages"][4]["tasks"][-1]["days"].update(mall=None)) == ["The last activity is the launch, so it needs its own days."]
+    assert broken(lambda t: t["stages"][0]["tasks"][0].update(weight=0)) == ["Stage 1 has a weight that is not a whole number from 1 to 100."]
     assert broken(lambda t: t["stages"][3].update(tasks=[])) == ["Stage 4 needs at least one activity."]
     assert broken(lambda t: t.update(stages=[])) == ["Add at least one stage."]
     assert broken(lambda t: t["fields"].append(dict(t["fields"][0]))) == ["Two daily report fields have the same id."]
