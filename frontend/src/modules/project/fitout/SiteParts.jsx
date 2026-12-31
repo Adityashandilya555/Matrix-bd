@@ -116,7 +116,7 @@ export function Reason({ title, text, yes = 'Send back', onClose, onSend }) {
 // it does, and where it goes when it is sent back.
 function decision(s, { kind, stage, pay: p }) {
   const executive = s.executive;
-  if (kind === 'po') return { title: `${named(s.po)}${s.budget ? ` for ${inr(s.budget)}` : ', project budget not approved yet'}`, text: `${s.vendorNames.join(' and ')}, ${plural(s.plan.days, 'day')} from ${fmtDate(s.startDate, true)}. Sent by ${s.po.issuedBy} on ${fmtDate(s.po.issuedOn)}.`,
+  if (kind === 'po') return { title: `${named(s.po)}${s.budget ? ` for ${inr(s.budget)}` : ', project budget not approved yet'}`, text: `${s.vendorNames.join(' and ')}. ${SITE_TYPE[s.siteType]}, ${plural(s.plan.days, 'day')} from ${fmtDate(s.startDate, true)}, ${s.brand}. Sent by ${s.po.issuedBy} on ${fmtDate(s.po.issuedOn)}.`,
     yes: ['Approve PO', 'approvePo'], no: ['Send the PO back', `${s.name} goes back to the sites ready for a PO, with your reason beside it.`, 'returnPo'] };
   if (kind === 'stage') return s.role === 'executive'
     ? { title: `Stage ${stage.id} was sent back`, bad: `${s.signoff[stage.id].by}: ${s.signoff[stage.id].reason}`, text: `${stage.name}. Send it again once this is put right.`, args: { stage: stage.id }, yes: ['Send again', 'resendStage'] }

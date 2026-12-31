@@ -2,6 +2,7 @@
 // (template.js). Pure functions, no I/O. Dates are 'YYYY-MM-DD' strings.
 
 export const SITE_TYPE = { non_mall: 'Non-mall', mall: 'Mall' };
+export const BRANDS = ['BTC', 'GOT'];
 
 const DAY = 86400000;
 const utc = (iso) => Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`);

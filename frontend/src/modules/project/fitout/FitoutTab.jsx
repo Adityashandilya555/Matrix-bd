@@ -14,7 +14,7 @@ import { Dialog } from '../../vendor-portal/FitoutParts.jsx';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
 import Icon from '../../shared/primitives/Icon.jsx';
 import FitoutSite from './FitoutSite.jsx';
-import { behind, derive, matches, money, named, payment, plural, schedule, SITE_TYPE, sum, vendorsOf, whole } from './plan.js';
+import { behind, BRANDS, derive, matches, money, named, payment, plural, schedule, SITE_TYPE, sum, vendorsOf, whole } from './plan.js';
 import { overTitle } from './approvals.js';
 import SiteDetails from './SiteDetails.jsx';
 import { approved, initials, Options, Waiting, wentBack } from './SiteParts.jsx';
@@ -64,13 +64,15 @@ function Group({ title, hint, rows, children }) {
 }
 
 // The project supervisor's own PO is approved as it is issued. Anyone else's waits for them.
+// Filled in with what the site's own records say. Whether it is a mall is not among them, so that is asked.
 function IssuePo({ s, vendors, executives, approves, onClose, onIssue }) {
-  const [f, setF] = React.useState({ number: s.nextNumber || '', template: s.template.version, vendorIds: {}, siteType: s.siteType || 'non_mall', brand: s.brand || 'BTC', executiveId: '' });
+  const [f, setF] = React.useState({ number: s.nextNumber || '', template: s.template.version, vendorIds: {}, siteType: s.siteType || '', brand: s.brand || '', executiveId: executives.find((e) => e.id === s.executiveId)?.id || '' });
   const planFor = (siteType) => schedule({ ...s, siteType });
-  const plan = planFor(f.siteType);
+  const plan = f.siteType && planFor(f.siteType);
+  const { stages } = plan || s.template;
   const chosen = vendorsOf(f.vendorIds);
-  const everyStage = chosen.length === 1 && plan.stages.every((st) => f.vendorIds[st.id]) ? chosen[0] : '';
-  const setAll = (v) => setF({ ...f, vendorIds: Object.fromEntries(plan.stages.map((st) => [st.id, v])) });
+  const everyStage = chosen.length === 1 && stages.every((st) => f.vendorIds[st.id]) ? chosen[0] : '';
+  const setAll = (v) => setF({ ...f, vendorIds: Object.fromEntries(stages.map((st) => [st.id, v])) });
   return (
     <Dialog side title={`Issue PO for ${s.name}`} onClose={onClose}>
       <form className="vp-stack" onSubmit={(e) => { e.preventDefault(); onIssue({ ...f, number: f.number.trim() }); }}>
@@ -88,11 +90,11 @@ function IssuePo({ s, vendors, executives, approves, onClose, onIssue }) {
         {!vendors.length && <p className="vp-late">The vendor list is empty. The business admin adds vendors to it.</p>}
         <div className="vp-grid vp-g4">
           <label className="vp-field" htmlFor="fo-type">Site type
-            <select id="fo-type" className="vp-input" value={f.siteType} onChange={(e) => setF({ ...f, siteType: e.target.value })}>
-              {Object.entries(SITE_TYPE).map(([k, l]) => <option key={k} value={k}>{l}, {planFor(k).days} days</option>)}</select></label>
+            <select id="fo-type" className="vp-input" required value={f.siteType} onChange={(e) => setF({ ...f, siteType: e.target.value })}>
+              {!f.siteType && <option value="">Choose</option>}{Object.entries(SITE_TYPE).map(([k, l]) => <option key={k} value={k}>{l}, {planFor(k).days} days</option>)}</select></label>
           <label className="vp-field" htmlFor="fo-brand">Brand
-            <select id="fo-brand" className="vp-input" value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
-              <option>BTC</option><option>GOT</option></select></label>
+            <select id="fo-brand" className="vp-input" required value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })}>
+              {!f.brand && <option value="">Choose</option>}{BRANDS.map((b) => <option key={b}>{b}</option>)}</select></label>
           {approves && <label className="vp-field" htmlFor="fo-exec">Executive for the daily updates
             <select id="fo-exec" className="vp-input" required value={f.executiveId} onChange={(e) => setF({ ...f, executiveId: e.target.value })}>
               <option value="">{executives.length ? 'Choose' : 'No project executives yet'}</option><Options list={executives} /></select></label>}
@@ -101,13 +103,14 @@ function IssuePo({ s, vendors, executives, approves, onClose, onIssue }) {
           <h3>Baseline from the initiation date</h3>
           <div className="vp-tbl fo-plain"><table>
             <thead><tr><th>Stage</th><th className="fo-right">Payment limit</th><th>Vendor</th></tr></thead>
-            <tbody>{plan.stages.map((st) => (
-              <tr key={st.id}><td>{st.id}. {st.name}<span className="vp-small vp-muted vp-num fo-block">{fmtDate(st.start)} to {fmtDate(st.end)}</span></td>
+            <tbody>{stages.map((st) => (
+              <tr key={st.id}><td>{st.id}. {st.name}{plan && <span className="vp-small vp-muted vp-num fo-block">{fmtDate(st.start)} to {fmtDate(st.end)}</span>}</td>
                 <td className="vp-num fo-right fo-nowrap">{s.budget ? <>{inr(payment(0, s.budget, st.limit).limitAmount)}<span className="vp-small vp-muted fo-block">{st.limit}%</span></> : `${st.limit}%`}</td>
                 <td><select className="vp-input" required aria-label={`Vendor for stage ${st.id}, ${st.name}`} value={f.vendorIds[st.id] || ''} onChange={(e) => setF({ ...f, vendorIds: { ...f.vendorIds, [st.id]: e.target.value } })}>
                   <option value="">Choose</option><Options list={vendors} /></select></td></tr>))}</tbody>
           </table></div>
-          <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with {plural(plan.tasks.at(-1).base.days, 'day')} planned for the launch.</p>
+          {plan ? <p>Handover <b>{fmtDate(plan.handover, true)}</b>, launch <b>{fmtDate(plan.launch, true)}</b>, with {plural(plan.tasks.at(-1).base.days, 'day')} planned for the launch.</p>
+            : <p className="vp-muted">Choose the site type to see the dates.</p>}
         </div>
         <p className="vp-small vp-muted">{approves ? 'Issuing the PO approves it.' : 'The project supervisor approves the PO. Daily updates, which you fill in, and payments open after that.'} This site keeps template version {s.template.version}, even if the template changes later.</p>
         <div><button type="submit" className="vp-btn primary">{approves ? 'Issue PO' : 'Send for approval'}</button></div>

@@ -93,4 +93,4 @@ const after = (number) => number.replace(/\d+$/, (n) => Number(n) + 1);
 export const returnPo = (s, reason) => [() => ({ po: null, nextNumber: after(s.po.number), sentBack: { ...stamp(s), reason } }), `PO sent back: ${reason}`];
 // What was reported is kept for the next PO on the same dates (`kept`).
 export const deletePo = (s, reason) => [(x) => ({ po: null, nextNumber: after(s.po.number), sentBack: { ...stamp(s), reason, deleted: true }, kept: { siteType: x.siteType, template: x.po.template, reports: x.reports },
-  vendorIds: {}, executive: null, executiveId: null, reports: [], payments: {}, signoff: {}, notices: [] }), `${named(s.po)} deleted: ${reason}`];
+  vendorIds: {}, reports: [], payments: {}, signoff: {}, notices: [] }), `${named(s.po)} deleted: ${reason}`];

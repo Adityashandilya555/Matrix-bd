@@ -5,13 +5,13 @@ import React from 'react';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
 import { approvePayment, approvePo, approveStage, askPayment, deletePo, HELD, heldShare, overText, overTitle, payables, resendStage, returnPayment, returnPo, returnStage } from './approvals.js';
 import { check } from './DailyReport.jsx';
-import { addDays, daysBetween, daysLate, derive, lateText, localToday, named, payment, plural, schedule, vendorsOf, workOf } from './plan.js';
+import { addDays, daysBetween, daysLate, derive, lateText, localToday, named, payment, plural, schedule, SITE_TYPE, vendorsOf, workOf } from './plan.js';
 import { DEFAULTS, numbered } from './template.js';
 
 const KEY = 'zm:fitout-sample';
 // Raise this when the shape of the sample changes. It is kept inside the data, so a
 // tab that was open during the change cannot pass old data off as new.
-const VERSION = 11;
+const VERSION = 12;
 // Made up, like everything here: never put a real vendor's phone, email, GST number or PAN in this file.
 const vendor = (name, vendorCode, zone, contactName, n, address) => ({ id: `v${n}`, name, vendorCode, zone, contactName, contactPhone: `00000 0000${n}`, contactEmail: `vendor${n}@example.com`,
   gstin: `${zone === 'North' ? '07' : '29'}AAAAA000${n}A1Z${n}`, pan: `AAAAA000${n}A`, address });
@@ -123,11 +123,11 @@ function seed() {
       po: po ? { number, issuedOn: d(-po), issuedBy: executive, status, template: 1, ...(approved || {}) } : null };
   };
   const sites = [
-    // Before a PO
-    site({ id: 's8', caCode: 'S-211', name: 'Anna Nagar 2nd Avenue', city: 'Chennai', siteType: 'non_mall', budget: null, gfcOn: null, startDate: null, startStatus: 'pending' }),
-    site({ id: 's7', caCode: 'S-209', name: 'Powai Lakeside', city: 'Mumbai', siteType: 'non_mall', budget: 3350000, gfcOn: d(-3), startDate: d(9), startStatus: 'proposed' }),
-    site({ id: 's1', caCode: 'S-201', name: 'Baner Road', city: 'Pune', siteType: 'non_mall', budget: 2650000, gfcOn: d(-6), startDate: d(4) }),
-    site({ id: 's2', caCode: 'S-202', name: 'Whitefield Galleria', city: 'Bengaluru', siteType: 'mall', budget: 4120000, gfcOn: d(-9), startDate: d(7) }),
+    // Before a PO. The executive is the one the Project module gave the site to; whether it is a mall is not known yet.
+    site({ id: 's8', caCode: 'S-211', name: 'Anna Nagar 2nd Avenue', city: 'Chennai', budget: null, gfcOn: null, startDate: null, startStatus: 'pending' }),
+    site({ id: 's7', caCode: 'S-209', name: 'Powai Lakeside', city: 'Mumbai', executive: MEERA, budget: 3350000, gfcOn: d(-3), startDate: d(9), startStatus: 'proposed' }),
+    site({ id: 's1', caCode: 'S-201', name: 'Baner Road', city: 'Pune', executive: MEERA, budget: 2650000, gfcOn: d(-6), startDate: d(4) }),
+    site({ id: 's2', caCode: 'S-202', name: 'Whitefield Galleria', city: 'Bengaluru', brand: 'GOT', budget: 4120000, gfcOn: d(-9), startDate: d(7) }),
     // PO issued, work not started
     site({ id: 's6', caCode: 'S-205', name: 'Park Street', city: 'Kolkata', siteType: 'non_mall', budget: 2920000, gfcOn: d(-8), startDate: d(5),
       po: 1, status: 'pending', executive: KABIR, vendors: assign('Sample Interiors'), checks: ticks(2, d(-6)) }),
@@ -192,7 +192,9 @@ const STEPS = {
   approvePo,
   returnPo: (s, { reason }) => returnPo(s, reason),
   deletePo: (s, { reason }) => deletePo(s, reason),
-  setNumber: (s, { number }) => [(x) => ({ po: { ...x.po, number } }), `PO number changed from ${s.po.number} to ${number}`],
+  changePo: (s, { number, siteType, brand }) => [(x) => ({ siteType, brand, po: { ...x.po, number } }),
+    [['PO number', s.po.number, number], ['Site type', SITE_TYPE[s.siteType], SITE_TYPE[siteType]], ['Brand', s.brand, brand]].filter(([, was, now]) => was !== now)
+      .map(([what, was, now]) => `${what} changed from ${was} to ${now}`).join('. ')],
   setExecutive: (s, { executiveId }) => {
     const { name } = EXECUTIVES.find((e) => e.id === executiveId);
     return [() => ({ executiveId, executive: name }), `${name} now fills in the daily updates`];

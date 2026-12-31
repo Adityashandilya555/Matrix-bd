@@ -127,6 +127,7 @@ describe('fit-out tab', () => {
     await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
     await user.selectOptions(screen.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
     await user.selectOptions(screen.getByLabelText(/Vendor for stage 4/), 'Northline Fitouts');
+    await user.selectOptions(screen.getByLabelText('Site type'), 'Non-mall, 45 days');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^(Issue PO|Send for approval)$/ }));
   };
 
@@ -144,6 +145,17 @@ describe('fit-out tab', () => {
     page = renderAt();
     await user.click(screen.getByRole('button', { name: 'Review the PO for Baner Road' }));
     expect(screen.queryByRole('region', { name: 'Progress' })).toBeNull();
+    // They can put right what the executive chose before approving it.
+    await user.selectOptions(screen.getByLabelText('Executive who fills in the daily updates'), 'Meera Nair');
+    await user.click(screen.getByRole('button', { name: 'Change details' }));
+    const details = within(screen.getByRole('dialog', { name: 'Change PO details' }));
+    expect(details.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.selectOptions(details.getByLabelText('Site type'), 'Mall');
+    expect(details.getByText(/^Every date follows the site type\. Handover becomes /)).toBeInTheDocument();
+    await user.selectOptions(details.getByLabelText('Brand'), 'GOT');
+    await user.click(details.getByRole('button', { name: 'Save' }));
+    expect(screen.getByText('Site type changed from Non-mall to Mall. Brand changed from BTC to GOT.')).toBeInTheDocument();
+    expect(screen.getByText(/^Kaveri Contracts and Northline Fitouts\. Mall, 60 days from .*, GOT\. Sent by Kabir Sethi/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send back: PO S-201/1 for ₹26,50,000' }));
     await user.type(screen.getByLabelText('Reason'), 'Use one vendor');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Send back' }));
@@ -169,6 +181,12 @@ describe('fit-out tab', () => {
     const form = within(screen.getByRole('dialog'));
     expect(form.getByText('S-201')).toBeInTheDocument();
     expect(form.getByLabelText('PO number')).toHaveValue('S-201/1');
+    // Filled in from the site, all but whether it is a mall. That has to be chosen, and gives the dates.
+    expect([form.getByLabelText('Brand'), form.getByLabelText('Executive for the daily updates'), form.getByLabelText('Site type')].map((x) => x.selectedOptions[0].textContent)).toEqual(['BTC', 'Meera Nair', 'Choose']);
+    expect(form.getByLabelText('Site type')).toBeInvalid();
+    expect(form.getByText('Choose the site type to see the dates.')).toBeInTheDocument();
+    await user.selectOptions(form.getByLabelText('Site type'), 'Mall, 60 days');
+    expect(form.getByText(/^Handover/)).toBeInTheDocument();
     fireEvent.change(form.getByLabelText('PO number'), { target: { value: ' PO-9001 ' } });
     await user.selectOptions(form.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
     await user.selectOptions(form.getByLabelText('Executive for the daily updates'), 'Kabir Sethi');
@@ -182,9 +200,9 @@ describe('fit-out tab', () => {
     const po = () => within(screen.getByRole('region', { name: 'PO' }));
     expect(po().queryByRole('button', { name: 'Delete PO' })).toBeNull();
     expect(po().getByText(/^₹1,42,000 was paid on this PO, so it cannot be deleted/)).toBeInTheDocument();
-    await user.click(po().getByRole('button', { name: 'Change number' }));
+    await user.click(po().getByRole('button', { name: 'Change details' }));
     fireEvent.change(screen.getByLabelText('PO number'), { target: { value: 'BT/77' } });
-    await user.click(screen.getByRole('button', { name: 'Save number' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(po().getByRole('heading', { name: 'PO BT/77' })).toBeInTheDocument();
     page.unmount();
 
@@ -204,6 +222,20 @@ describe('fit-out tab', () => {
     await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
     expect(screen.getByLabelText('PO number')).toHaveValue('PO-9002');
     page.unmount();
+  });
+
+  it('says beforehand which dates another site type gives, with overdue work counted', async () => {
+    const user = userEvent.setup();
+    renderAt('?fitout=s4'); // demolition is past its date, but only on the shorter plan of a non-mall
+    for (const type of ['Mall', 'Non-mall']) {
+      await user.click(screen.getByRole('button', { name: 'Change details' }));
+      await user.selectOptions(screen.getByLabelText('Site type'), type);
+      const [, handover, launch] = screen.getByText(/^Every date follows/).textContent.match(/becomes (.+) and launch (.+)\.$/);
+      await user.click(screen.getByRole('button', { name: 'Save' }));
+      const dates = within(screen.getByRole('region', { name: 'Project dates' }));
+      expect(dates.getByText('Handover').nextElementSibling).toHaveTextContent(handover);
+      expect(dates.getByText('Launch').nextElementSibling).toHaveTextContent(launch);
+    }
   });
 
   it('changes the vendor of a stage that is finished and paid, and pays the new one inside the same limit', async () => {
@@ -492,7 +524,7 @@ describe('fit-out tab', () => {
     session = RIYA;
     renderAt();
     await user.click(screen.getByRole('button', { name: 'Issue PO for Baner Road' }));
-    expect(screen.getByRole('option', { name: 'Non-mall, 46 days' })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Site type'), 'Non-mall, 46 days');
     await user.selectOptions(screen.getByLabelText('Vendor for every stage'), 'Kaveri Contracts');
     await user.selectOptions(screen.getByLabelText('Executive for the daily updates'), 'Meera Nair');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Issue PO' }));

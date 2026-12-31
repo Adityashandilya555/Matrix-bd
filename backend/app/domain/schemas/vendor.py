@@ -204,10 +204,12 @@ class FitoutExecutiveIn(BaseModel):
     executive_id: UUID
 
 
-class FitoutNumberIn(BaseModel):
-    """The number of a PO."""
+class FitoutPoChangeIn(BaseModel):
+    """What the supervisor can change on a PO besides its vendors and executive."""
 
     number: str = Field(min_length=1, max_length=40)
+    site_type: Literal["mall", "non_mall"]
+    brand: Literal["BTC", "GOT"]
 
 
 class FitoutVendorIn(BaseModel):
