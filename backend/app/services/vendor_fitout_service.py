@@ -125,8 +125,12 @@ _SITES = """
             SELECT * FROM vendor_projects vp
              WHERE vp.site_id = s.id AND vp.tenant_id = s.tenant_id AND vp.template_version IS NOT NULL
              ORDER BY (vp.status = 'cancelled'), vp.created_at DESC LIMIT 1) p ON true
-      -- The executive on the PO. Before there is one, whoever the Project module gave the site to.
-      LEFT JOIN users ex ON ex.id = CASE WHEN p.status <> 'cancelled' THEN p.executive_id ELSE r.allocated_to END
+      -- The executive on the PO. Before there is one, whoever has the site in the Project module now
+      -- (project_reviews.allocated_to still names someone it was taken back from).
+      LEFT JOIN users ex ON ex.id = CASE WHEN p.status <> 'cancelled' THEN p.executive_id ELSE (
+                            SELECT g.delegate_user_id FROM site_delegations g
+                             WHERE g.site_id = s.id AND g.tenant_id = s.tenant_id AND g.module = 'project' AND g.revoked_at IS NULL
+                             ORDER BY g.granted_at DESC LIMIT 1) END
                         AND (p.status <> 'cancelled' OR (ex.role = 'executive' AND ex.is_active))
       LEFT JOIN users asker ON asker.id = p.created_by
       LEFT JOIN users ok ON ok.id = p.approved_by

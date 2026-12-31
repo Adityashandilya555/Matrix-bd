@@ -337,12 +337,17 @@ async def test_a_po_starts_with_what_the_site_already_says(engine, maker):  # no
 
         async def starts(model, person):
             await s.execute(text("update sites set model = :m where id = :s"), {"m": model, "s": w["sid"]})
-            await s.execute(text("update project_reviews set allocated_to = :p where site_id = :s"), {"p": person and person["sub"], "s": w["sid"]})
+            await s.execute(text("update site_delegations set revoked_at = now() where site_id = :s"), {"s": w["sid"]})
+            if person:
+                await s.execute(text("insert into site_delegations (tenant_id, site_id, module, delegate_user_id, granted_by) values (:t, :s, 'project', :p, :g)"),
+                                {"t": w["tid"], "s": w["sid"], "p": person["sub"], "g": f.sup["sub"]})
+                await s.execute(text("update project_reviews set allocated_to = :p where site_id = :s"), {"p": person["sub"], "s": w["sid"]})
             site = await f.site()
             return site["siteType"], site["brand"], site["executiveId"]
         assert await starts("GotTea", f.meera) == (None, "GOT", f.meera["sub"])            # mall or not is nowhere in the system
         assert await starts("BTC Cafe+", f.sup) == (None, "BTC", None)                     # kept by the supervisor
-        assert await starts("Others", None) == (None, None, None)
+        assert await starts("BTC Cafe", f.meera) == (None, "BTC", f.meera["sub"])
+        assert await starts("Others", None) == (None, None, None)                          # taken back from Meera
         # The supervisor's own choice counts from then on, and is there for the next PO.
         await starts("GotTea", f.meera)
         site = await f.issue(brand="BTC", site_type="mall")
