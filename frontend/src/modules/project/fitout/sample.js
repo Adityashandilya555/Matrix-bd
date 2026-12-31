@@ -1,29 +1,33 @@
-// Sample data for the localhost version of the fit-out tab, with a site at every
-// stage. Made-up names and amounts; edits stay in this browser. The real build
-// replaces this one hook with API calls (docs/15-vendor-platform/fitout-v3-plan.md).
+// Sample data for the fit-out screens in development (VITE_USE_MOCK), with a site at
+// every stage. Made-up names and amounts; edits stay in this browser. It answers the
+// same as the API: see useFitout.js.
 import React from 'react';
-import { inr } from '../../vendor-portal/format.js';
-import { HELD, heldShare, overText, overTitle } from './approvals.js';
-import { addDays, daysBetween, localToday, payment, schedule, vendorsOf, workOf } from './plan.js';
+import { fmtDate, inr } from '../../vendor-portal/format.js';
+import { approvePayment, approvePo, approveStage, askPayment, HELD, heldShare, overText, overTitle, payables, resendStage, returnPayment, returnPo, returnStage } from './approvals.js';
+import { check } from './DailyReport.jsx';
+import { addDays, daysBetween, daysLate, derive, lateText, localToday, payment, plural, schedule, vendorsOf, workOf } from './plan.js';
 import { DEFAULTS, numbered } from './template.js';
 
 const KEY = 'zm:fitout-sample';
 // Raise this when the shape of the sample changes. It is kept inside the data, so a
 // tab that was open during the change cannot pass old data off as new.
-const VERSION = 9;
+const VERSION = 10;
 // Made up, like everything here: never put a real vendor's phone, email, GST number or PAN in this file.
-const vendor = (name, vendorCode, zone, contactName, n, address) => ({ name, vendorCode, zone, contactName, contactPhone: `00000 0000${n}`, contactEmail: `vendor${n}@example.com`,
+const vendor = (name, vendorCode, zone, contactName, n, address) => ({ id: `v${n}`, name, vendorCode, zone, contactName, contactPhone: `00000 0000${n}`, contactEmail: `vendor${n}@example.com`,
   gstin: `${zone === 'North' ? '07' : '29'}AAAAA000${n}A1Z${n}`, pan: `AAAAA000${n}A`, address });
-const VENDORS = [
+// PURE lets a production build, which never uses the sample, leave these out.
+const VENDORS = /* @__PURE__ */ (() => [
   vendor('Sample Interiors', 'Vend/0001', 'North', 'Rohan Mehta', 1, '1 Sample Street, New Delhi 110001'),
   vendor('Northline Fitouts', 'Vend/0002', 'PAN India', 'Anita Desai', 2, '2 Sample Street, Bengaluru 560001'),
   vendor('Kaveri Contracts', 'Vend/0003', 'South', 'Suresh Kumar', 3, '3 Sample Street, Bengaluru 560001'),
-];
+])();
 const BY = 'Neha Rao'; // project supervisor
 const ADMIN = 'Business admin';
 // The supervisor puts one of them on each site. Signed in as an executive, you are the first.
-export const EXECUTIVES = ['Kabir Sethi', 'Meera Nair', 'Arjun Pillai'];
-const [KABIR, MEERA] = EXECUTIVES;
+const KABIR = 'Kabir Sethi';
+const MEERA = 'Meera Nair';
+const EXECUTIVES = [{ id: 'e1', name: KABIR }, { id: 'e2', name: MEERA }, { id: 'e3', name: 'Arjun Pillai' }];
+const idOf = (list, name) => list.find((x) => x.name === name)?.id;
 
 const ticks = (upTo, on) => Object.fromEntries(Array.from({ length: upTo }, (_, i) => [i + 1, { by: BY, on }]));
 const assign = (vendor, others = {}) => ({ ...Object.fromEntries(DEFAULTS.stages.map((s) => [s.id, vendor])), ...others });
@@ -86,10 +90,10 @@ function seed() {
   // last step, { note, at, back, closed }] }: `at` is who it waits for, `back` why it was
   // sent back, `closed` when the notification of an over-limit payment was closed.
   // `signed` is how many stages the supervisor approved, `returned` { stage: why }.
-  const site = ({ po, status = 'active', pay = {}, signed = 0, returned = {}, executive = null, ...s }) => {
+  const site = ({ po, status = 'active', pay = {}, signed = 0, returned = {}, executive = null, vendors = {}, ...s }) => {
     const [payments, notices, log] = [{}, [], []];
     const approved = po && status === 'active' && { approvedOn: d(-po), approvedBy: BY };
-    if (po) log.unshift({ on: d(-po), by: executive, text: `PO for ${vendorsOf(s.vendors).join(' and ')} sent for approval` });
+    if (po) log.unshift({ on: d(-po), by: executive, text: `PO for ${vendorsOf(vendors).join(' and ')} sent for approval` });
     if (approved) log.unshift({ on: d(-po), by: BY, text: 'PO approved' });
     Object.entries(pay).forEach(([id, [amount, ago, { note = '', at, back, closed } = {}]]) => {
       const step = (n, by) => ({ by, on: d(-ago - n) });
@@ -99,7 +103,7 @@ function seed() {
         ...(back ? { back: { ...step(0, ADMIN), reason: back } } : !at && { releasedOn: d(-ago), by: ADMIN }) };
       const { asked, checked, releasedOn } = payments[id];
       const what = held ? 'the amount held back' : `stage ${id}`;
-      if (over && checked) notices.unshift({ id: `pay-${id}-${amount}`, ...checked, title: overTitle(id, overBy), vendor: s.vendors[id], stage: Number(id), text: overText(id, amount, s.vendors[id], overBy, note), ...(closed && { closedOn: d(-closed) }) });
+      if (over && checked) notices.unshift({ id: `pay-${id}-${amount}`, ...checked, title: overTitle(id, overBy), vendor: vendors[id], stage: Number(id), text: overText(id, amount, vendors[id], overBy, note), ...(closed && { closedOn: d(-closed) }) });
       log.unshift({ ...asked, text: `${inr(amount)} asked for ${what}` });
       if (checked) log.unshift({ ...checked, text: `Payment of ${inr(amount)} for ${what} approved, now with the business admin` });
       if (releasedOn) log.unshift({ on: releasedOn, by: ADMIN, text: `Payment of ${inr(amount)} for ${what} approved and released` });
@@ -112,7 +116,8 @@ function seed() {
       log.unshift({ on: signoff[id].on, by: BY, text: returned[id] ? `Stage ${id} sent back: ${returned[id]}` : `Stage ${id} approved` });
     });
     log.sort((x, y) => (x.on < y.on ? 1 : x.on > y.on ? -1 : 0));
-    return { brand: 'BTC', startStatus: 'approved', vendors: {}, checks: {}, reports: [], ...s, executive, signoff, payments, notices, log,
+    return { brand: 'BTC', startStatus: 'approved', checks: {}, reports: [], ...s, executive, executiveId: idOf(EXECUTIVES, executive) || null,
+      vendorIds: Object.fromEntries(Object.entries(vendors).map(([stage, name]) => [stage, idOf(VENDORS, name)])), signoff, payments, notices, log,
       po: po ? { issuedOn: d(-po), issuedBy: executive, status, template: 1, ...(approved || {}) } : null };
   };
   const sites = [
@@ -170,7 +175,56 @@ function read() {
   } catch { return seed(); }
 }
 
-export function useSample(by) {
+// What each step changes, as [patch, text]. The server does the same (vendor_fitout_service.py).
+const payable = (s, id) => payables(s).find((p) => p.id === id);
+const STEPS = {
+  issuePo: (s, f, { me, vendors }) => {
+    const to = vendorsOf(f.vendorIds).map((id) => vendors.find((v) => v.id === id).name).join(' and ');
+    const approves = s.role === 'supervisor';
+    const who = EXECUTIVES.find((e) => e.id === (approves ? f.executiveId : me.id));
+    return [() => ({ siteType: f.siteType, brand: f.brand, vendorIds: f.vendorIds, sentBack: null, executive: who.name, executiveId: who.id,
+      po: { issuedOn: s.today, issuedBy: s.me, template: f.template, ...(approves ? { status: 'active', approvedOn: s.today, approvedBy: s.me } : { status: 'pending' }) } }),
+    approves ? `PO issued to ${to} and approved` : `PO for ${to} sent for approval`];
+  },
+  approvePo,
+  returnPo: (s, { reason }) => returnPo(s, reason),
+  setExecutive: (s, { executiveId }) => {
+    const { name } = EXECUTIVES.find((e) => e.id === executiveId);
+    return [() => ({ executiveId, executive: name }), `${name} now fills in the daily updates`];
+  },
+  setVendor: (s, { stage, vendorId }, { vendors }) => [(x) => ({ vendorIds: { ...x.vendorIds, [stage]: vendorId } }),
+    `Stage ${stage} vendor changed from ${s.vendors[stage]} to ${vendors.find((v) => v.id === vendorId).name}`],
+  approveStage: (s, { stage }) => approveStage(s, { id: stage }),
+  returnStage: (s, { stage, reason }) => returnStage(s, { id: stage }, reason),
+  resendStage: (s, { stage }) => resendStage(s, { id: stage }),
+  askPayment: (s, { id, amount, note }) => askPayment(s, payable(s, id), amount, note),
+  approvePayment: (s, { id }) => approvePayment(s, payable(s, id)),
+  returnPayment: (s, { id, reason }) => returnPayment(s, payable(s, id), reason),
+  tick: (s, { item, done }) => [(x) => {
+    const { [item]: _, ...checks } = x.checks;
+    return { checks: done ? { ...checks, [item]: { by: s.me, on: s.today } } : checks };
+  }, `Checklist ${item} ${done ? 'done' : 'reopened'}: ${s.template.checklist.flatMap((g) => g.items).find((i) => i.id === item).label}`],
+  report: (s, { on, tasks, answers }) => {
+    const { checked, now } = check(s, on, tasks.map((t) => ({ ...t, added: true, pct: String(t.pct) })));
+    const slow = checked.filter((r) => r.why);
+    const late = `The site is ${lateText(daysLate(now))}.`;
+    const what = slow.map(({ t, ask, extra, least, comment }) => `${t.id} ${t.name} ${ask ? `needs ${plural(Number(extra), 'more day', 'more days')}` : `finished ${plural(least - 1, 'day')} late`}: ${comment.trim().replace(/[.!?]?$/, '.')}`);
+    const id = `report-${on}`;
+    const text = `${what.join(' ')} ${late}`;
+    return [(x) => ({
+      reports: [{ on, filledOn: s.today, by: s.me, tasks, answers }, ...x.reports.filter((r) => r.on !== on)].sort((a, b) => (a.on < b.on ? 1 : -1)),
+      // One notice per report. Saving it again replaces the notice, and a closed
+      // one comes back only if it now says something else.
+      notices: what.length ? [{ id, on: s.today, by: s.me, title: daysLate(now) > 0 ? late.slice(0, -1) : 'Work slipped, launch not late', vendor: vendorsOf(slow.map(({ t }) => s.vendors[t.stage])).join(', '), stage: slow[0].t.stage, text, ...x.notices.find((n) => n.id === id && n.text === text) }, ...x.notices.filter((n) => n.id !== id)]
+        : x.notices.filter((n) => n.id !== id),
+    }), [`Daily update for ${fmtDate(on)} ${s.reports.some((r) => r.on === on) ? 'changed' : 'saved'}.`, ...what, daysBetween(s.plan.launch, now.launch) !== 0 && `Handover moved to ${fmtDate(now.handover, true)}. ${late}`].filter(Boolean).join(' ')];
+  },
+  closeNotice: (s, { id }) => [(x) => ({ notices: x.notices.map((n) => (n.id === id ? { ...n, closedOn: s.today } : n)) }), 'Read and closed a notification'],
+};
+
+// The sample signs both project roles in as one person, so an executive is played by the first one.
+export function useSample(role, user) {
+  const me = role === 'admin' ? { id: 'admin', name: ADMIN } : role === 'executive' ? EXECUTIVES[0] : { id: 'me', name: user?.name || 'You' };
   const [state, setState] = React.useState(read);
   React.useEffect(() => { try { window.localStorage.setItem(KEY, JSON.stringify(state)); } catch { /* private mode: edits last until reload */ } }, [state]);
   // The project team's page and the business admin's can be open side by side.
@@ -179,16 +233,22 @@ export function useSample(by) {
     window.addEventListener('storage', follow);
     return () => window.removeEventListener('storage', follow);
   }, []);
-  // `patch(site)` returns the fields to change; `text` is the activity entry.
-  const update = React.useCallback((id, patch, text) => setState((all) => ({ ...all, sites: all.sites.map((s) => (s.id !== id ? s
-    : { ...s, ...patch(s), log: text ? [{ on: localToday(), by, text }, ...s.log] : s.log })) })), [by]);
+  const today = localToday();
+  const data = { ...state, me, today, executives: EXECUTIVES };
+  // A vendor added gets the next number. A removed one keeps their details, and can be added back.
+  const keep = (v) => setState((all) => ({ ...all, vendors: v.id ? all.vendors.map((x) => (x.id === v.id ? { ...x, ...v } : x)) : [...all.vendors, { ...v, id: `v${all.vendors.length + 1}` }] }));
   return {
-    ...state, update, reset: () => setState(seed()),
-    // `was` is the vendor's name until now, empty for a new one. A new name goes to their sites too.
-    saveVendor: (v, was) => setState((all) => ({ ...all, vendors: was ? all.vendors.map((x) => (x.name === was ? v : x)) : [...all.vendors, v],
-      sites: all.sites.map((s) => ({ ...s, vendors: Object.fromEntries(Object.entries(s.vendors).map(([id, x]) => [id, x === was ? v.name : x])) })) })),
-    // A removed vendor keeps their details, and can be added back.
-    removeVendor: (name, removed = true) => setState((all) => ({ ...all, vendors: all.vendors.map((v) => (v.name === name ? { ...v, removed } : v)) })),
-    saveTemplate: (t) => setState((all) => ({ ...all, templates: [...all.templates, { ...numbered(t), version: all.templates.length + 1, savedOn: localToday(), by }] })),
+    ...data, sample: true, reset: () => setState(seed()),
+    act: (id, step, args, done) => {
+      const [patch, text] = STEPS[step](derive(state.sites.find((s) => s.id === id), data, role), args, data);
+      setState((all) => ({ ...all, sites: all.sites.map((s) => (s.id !== id ? s : { ...s, ...patch(s), log: [{ on: today, by: me.name, text }, ...s.log] })) }));
+      done?.(text);
+    },
+    saveVendor: (v, done) => { keep(v); done(); },
+    removeVendor: (id, removed, done) => { keep({ id, removed }); done(); },
+    saveTemplate: (t, done) => {
+      setState((all) => ({ ...all, templates: [...all.templates, { ...numbered(t), version: all.templates.length + 1, savedOn: today, by: me.name }] }));
+      done();
+    },
   };
 }

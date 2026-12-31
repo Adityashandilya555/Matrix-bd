@@ -1,6 +1,5 @@
 import React from 'react';
 import TeamDashboard, { REAL_FETCHERS } from '../TeamDashboard.jsx';
-import FitoutAdmin from '../../project/fitout/FitoutAdmin.jsx';
 import { mockFetchers } from './mockApprovalData.js';
 
 // Dev-only harness: renders the full Approval Center with mock data so the UI can
@@ -14,8 +13,7 @@ export default function ApprovalCenterPreview() {
     <TeamDashboard
       workspaceName="Blue Tokai Coffee"
       fetchers={live ? REAL_FETCHERS : mockFetchers}
-      initialTab={query.get('tab') || undefined}
-      vendorsTab={live ? undefined : FitoutAdmin}
+      initialTab={query.get('tab')}
       onLogout={() => console.log('[preview] sign out triggered')}
     />
   );

@@ -1,7 +1,8 @@
 // Who approves what. A PO and every finished stage go to the project supervisor.
 // A payment is asked for by the site's executive, checked by the project supervisor
 // and released by the business admin. Each of them can send it back with a reason.
-// Changes are returned as [patch, text], ready for the sample's `update`.
+// The server takes and checks these steps (vendor_fitout_service.py). The functions below
+// that change something, returned as [patch, text], are the sample's version of them.
 import { inr } from '../../vendor-portal/format.js';
 import { money, payment, sum } from './plan.js';
 

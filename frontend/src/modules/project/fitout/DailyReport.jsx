@@ -7,7 +7,7 @@
 import React from 'react';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
-import { addDays, answersOf, daysBetween, daysLate, doneOf, history, lateText, plural, schedule, vendorsOf, whole, workOf } from './plan.js';
+import { addDays, answersOf, daysBetween, daysLate, doneOf, history, lateText, plural, schedule, whole, workOf } from './plan.js';
 import { Answers } from './SiteParts.jsx';
 import { Drawer, Popup, StatusPill } from './ui.jsx';
 
@@ -16,7 +16,6 @@ import { Drawer, Popup, StatusPill } from './ui.jsx';
 // what follows it has not started and is left out, unless someone picked it
 // (`added`). `now` is where the site ends up with every other report counted.
 // The server checks a saved report the same way: check_report in backend/app/domain/fitout_plan.py.
-// eslint-disable-next-line react-refresh/only-export-components
 export function check(s, on, rows) {
   const before = s.reports.filter((r) => r.on < on);
   const after = s.reports.filter((r) => r.on > on);
@@ -83,13 +82,12 @@ function Form({ s, on, saved, onSave, onClose }) {
     return { id, added: Boolean(was), pct: was && String(was.pct), extra: was?.extra && String(was.extra), comment: was?.comment || '' };
   }));
   const [answers, setAnswers] = React.useState(saved?.answers || {});
-  const { checked, tasks, seen, now } = check(s, on, rows);
+  const { checked, tasks, seen } = check(s, on, rows);
   const others = seen.tasks.filter((t) => rows.some((r) => r.id === t.id) && !checked.some((r) => r.id === t.id));
   const setRow = (id) => (patch) => setRows((all) => all.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const save = (e) => {
     e.preventDefault();
-    onSave({ on, filledOn: s.today, by: s.me, tasks, answers: Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])) },
-      now, checked.filter((r) => r.why));
+    onSave({ on, tasks, answers: Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v])) });
   };
   return (
     <form className="fo-daily" onSubmit={save}>
@@ -110,23 +108,9 @@ function Form({ s, on, saved, onSave, onClose }) {
 }
 
 // `day` is the day to start on. Saving closes it.
-export function UpdatePopup({ s, day, update, onClose, onSaved }) {
+export function UpdatePopup({ s, day, act, onClose, onSaved }) {
   const [on, setOn] = React.useState(day);
   const saved = s.reports.find((r) => r.on === on);
-  const save = (report, now, slow) => {
-    const late = `The site is ${lateText(daysLate(now))}.`;
-    const what = slow.map(({ t, ask, extra, least, comment }) => `${t.id} ${t.name} ${ask ? `needs ${plural(Number(extra), 'more day', 'more days')}` : `finished ${plural(least - 1, 'day')} late`}: ${comment.trim().replace(/[.!?]?$/, '.')}`);
-    const id = `report-${on}`;
-    const text = [`Daily update for ${fmtDate(on)} ${saved ? 'changed' : 'saved'}.`, ...what, daysBetween(s.plan.launch, now.launch) !== 0 && `Handover moved to ${fmtDate(now.handover, true)}. ${late}`].filter(Boolean).join(' ');
-    update((x) => ({
-      reports: [report, ...x.reports.filter((r) => r.on !== on)].sort((a, b) => (a.on < b.on ? 1 : -1)),
-      // One notice per report. Saving it again replaces the notice, and a closed
-      // one comes back only if it now says something else.
-      notices: what.length ? [{ id, on: s.today, by: s.me, title: daysLate(now) > 0 ? late.slice(0, -1) : 'Work slipped, launch not late', vendor: vendorsOf(slow.map(({ t }) => s.vendors[t.stage])).join(', '), stage: slow[0].t.stage, text: `${what.join(' ')} ${late}`, ...x.notices.find((n) => n.id === id && n.text === `${what.join(' ')} ${late}`) }, ...x.notices.filter((n) => n.id !== id)]
-        : x.notices.filter((n) => n.id !== id),
-    }), text);
-    onSaved(text);
-  };
   return (
     <Popup title={saved ? 'Change daily update' : 'Add daily update'} onClose={onClose}>
       <p className="vp-muted"><b>{s.name}</b></p>
@@ -134,7 +118,7 @@ export function UpdatePopup({ s, day, update, onClose, onSaved }) {
         <input id="fo-on" type="date" className="vp-input" required min={s.startDate} max={s.today} value={on}
           onChange={(e) => { const v = e.target.value; if (v >= s.startDate && v <= s.today) setOn(v); }} /></label>
       <p className="vp-muted">Day {daysBetween(s.startDate, on) + 1}. {on !== s.today && !saved ? 'Fill this in as things stood on that day.' : 'Say how much of each activity is done so far.'}</p>
-      <Form key={on} s={s} on={on} saved={saved} onSave={save} onClose={onClose} />
+      <Form key={on} s={s} on={on} saved={saved} onSave={(report) => act('report', report, onSaved)} onClose={onClose} />
     </Popup>
   );
 }
@@ -167,7 +151,7 @@ export function Updates({ s, onFill, onClose }) {
         <li key={on}>{r ? <Entry s={s} r={r} done={at[on]} />
           : <div className="fo-missed"><span><b>{fmtDate(on)}</b><span className="vp-muted">Day {daysBetween(s.startDate, on) + 1}</span></span><StatusPill tone="warn">No update</StatusPill>
             {onFill && <button type="button" className="vp-btn" aria-label={`Fill in ${fmtDate(on)}`} onClick={() => onFill(on)}>Fill in</button>}</div>}
-        {r && onFill && r.by === s.me && <button type="button" className="fo-link" aria-label={`Change the update for ${fmtDate(on)}`} onClick={() => onFill(on)}>Change</button>}</li>))}</ul>
+        {r && onFill && <button type="button" className="fo-link" aria-label={`Change the update for ${fmtDate(on)}`} onClick={() => onFill(on)}>Change</button>}</li>))}</ul>
         : <p className="vp-muted">No daily update yet.</p>}
     </Drawer>
   );

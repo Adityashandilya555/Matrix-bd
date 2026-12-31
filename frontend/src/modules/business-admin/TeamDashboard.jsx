@@ -38,7 +38,7 @@ import LaunchApprovalTab, { LAUNCH_ACTIONABLE_STATUSES } from './launch/LaunchAp
 import { getLaunchQueue } from '../../services/api/launchApprovalApi.js';
 import FinancialClosureTab from './closure/FinancialClosureTab.jsx';
 import WorkspaceSwitcherPanel from './WorkspaceSwitcherPanel.jsx';
-import VendorsTab from './vendors/VendorsTab.jsx';
+import FitoutAdmin from '../project/fitout/FitoutAdmin.jsx';
 import IntegrationsTab from './integrations/IntegrationsTab.jsx';
 import LiveDashboard from '../shared/dashboard/LiveDashboard.jsx';
 
@@ -118,8 +118,9 @@ const QUIET_DASHBOARD = {
   getDashboardVersion: () => new Promise(() => {}),
 };
 
-// `initialTab` and `vendorsTab` are for the dev-only preview.
-export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, workspaceName, initialTab = 'overview', vendorsTab: Vendors = VendorsTab }) {
+// The page around it keeps the open tab in the address: `initialTab` is what it says
+// there, and `onTab` is told when another tab is chosen in the sidebar.
+export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, workspaceName, initialTab, onTab }) {
   const dashboardDeps = fetchers === REAL_FETCHERS
     ? undefined
     : (fetchers.getDashboardSummary ? { getDashboardSummary: fetchers.getDashboardSummary, getDashboardVersion: fetchers.getDashboardVersion } : QUIET_DASHBOARD);
@@ -128,7 +129,9 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
     return p.workspace_name || p.tenant_name || p.company || '';
   })();
 
-  const [tab, setTab] = React.useState(initialTab);
+  const named = TABS.some((t) => t.key === initialTab) ? initialTab : 'overview';
+  const [tab, setTab] = React.useState(named);
+  React.useEffect(() => setTab(named), [named]); // the browser's Back and Forward
   // A backend without the dashboard endpoints: open the Approval Center instead.
   const showApprovals = React.useCallback(() => setTab('approvals'), []);
   // Which Sites sub-tab to show; lets the KPI tiles deep-link (e.g. the
@@ -414,13 +417,13 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
   };
   const navItems = TABS.map((t) => (t.key in navCounts ? { ...t, count: navCounts[t.key] } : { ...t }));
 
-  // The fit-out sample brings its own title, so the portal's stays off that tab.
-  const ownHeader = tab === 'vendors' && Vendors !== VendorsTab;
+  // The vendor fit-out brings its own title, so the portal's stays off that tab.
+  const ownHeader = tab === 'vendors';
 
   return (
     <div className="ac-root" data-theme={theme}
       style={{ height: '100vh', background: 'var(--zm-bg)', color: 'var(--zm-fg)', display: 'flex', boxSizing: 'border-box' }}>
-      <Sidebar items={navItems} active={tab} onChange={setTab}
+      <Sidebar items={navItems} active={tab} onChange={(t) => { setTab(t); onTab?.(t); }}
         expanded={navExpanded} onToggleExpanded={toggleNav}
         theme={theme} onToggleTheme={toggleTheme} onLogout={onLogout} />
 
@@ -513,7 +516,7 @@ export default function TeamDashboard({ onLogout, fetchers = REAL_FETCHERS, work
                 filter={sitesFilter} onFilterChange={setSitesFilter} />
             )}
             {tab === 'workspace' && <WorkspaceSwitcherPanel />}
-            {tab === 'vendors' && <Vendors onDecided={() => loadVendorWaiting(true)} />}
+            {tab === 'vendors' && <FitoutAdmin onDecided={() => loadVendorWaiting(true)} />}
             {tab === 'integrations' && <IntegrationsTab />}
           </div>
         </div>

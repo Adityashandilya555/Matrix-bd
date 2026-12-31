@@ -9,7 +9,7 @@ import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
 import { UpdatePopup, Updates } from './DailyReport.jsx';
 import { history, plural, whole } from './plan.js';
-import { approved, Dates, Latest, Lead, Money, place, Stages, Status, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
+import { approved, Dates, Latest, Lead, Money, Options, place, Stages, Status, ToDo, useOpenStage, Vendors } from './SiteParts.jsx';
 import { Drawer, StatusPill } from './ui.jsx';
 
 // Work done against the plan, day by day. The range input on top of it is the
@@ -51,7 +51,7 @@ function WorkChart({ s }) {
 
 const Bar = ({ label, tone, value }) => (<><span>{label}</span><span className="fo-meter"><i className={tone} style={{ width: `${Math.min(100, value)}%` }} /></span><b>{whole(value)}%</b></>);
 
-function Progress({ s, executives, update, onUpdates, onAdd }) {
+function Progress({ s, executives, act, onUpdates, onAdd }) {
   const begun = s.day >= 1;
   const today = s.reports.some((r) => r.on === s.today);
   return (
@@ -60,20 +60,20 @@ function Progress({ s, executives, update, onUpdates, onAdd }) {
         {begun && <button type="button" className="vp-btn big" onClick={onUpdates}>Daily updates <StatusPill tone="info">{s.reports.length}</StatusPill></button>}
         {s.mine && begun && (s.running || today) && <button type="button" className="vp-btn primary big" onClick={() => onAdd(s.today)}>{!today && <Icon name="plus" size={18} />}{today ? 'Change today’s update' : 'Add daily update'}</button>}</div>
       <div className="fo-snapshot">
-        <Bar label="Work done" tone="done" value={s.actual} /><Bar label="Paid" tone="paid" value={(s.paid / s.budget) * 100} /><Bar label="Plan for today" tone="plan" value={s.planned} /></div>
+        <Bar label="Work done" tone="done" value={s.actual} /><Bar label="Paid" tone="paid" value={s.paidPct} /><Bar label="Plan for today" tone="plan" value={s.planned} /></div>
       {!begun ? <p className="vp-muted">Daily updates start on {fmtDate(s.startDate, true)}, the initiation date.</p> : (<>
         {s.reports.length > 0 && <div className="fo-part"><h4>Work done over time</h4><WorkChart s={s} /></div>}
         <div className="fo-part"><h4>Latest daily update{s.missing.length > 0 && <StatusPill tone="warn">{plural(s.missing.length, 'day')} missed</StatusPill>}</h4><Latest s={s} /></div></>)}
       <div className={s.role === 'supervisor' ? 'fo-part fo-allocate' : undefined}>{s.role === 'supervisor' ? (
         <label className="vp-field" htmlFor="fo-executive">Executive who fills in the daily updates
-          <select id="fo-executive" className="vp-input" value={s.executive || ''} onChange={(e) => { const v = e.target.value; update(() => ({ executive: v }), `${v} now fills in the daily updates`); }}>
-            {!s.executive && <option value="">Choose</option>}{executives.map((v) => <option key={v}>{v}</option>)}</select></label>)
+          <select id="fo-executive" className="vp-input" value={s.executiveId || ''} onChange={(e) => act('setExecutive', { executiveId: e.target.value })}>
+            <Options list={executives} now={s.executiveId ? { id: s.executiveId, name: s.executive } : { id: '', name: 'Choose' }} /></select></label>)
         : s.reports[0]?.by !== s.executive && <p><span className="vp-muted">Daily updates are filled in by</span> <b>{s.mine ? 'you' : s.executive}</b></p>}</div>
     </section>
   );
 }
 
-function Checklist({ s, update, onStage }) {
+function Checklist({ s, act, onStage }) {
   const canEdit = s.mine || s.role === 'supervisor';
   const [owner, setOwner] = React.useState('all');
   const [show, setShow] = React.useState('todo');
@@ -86,13 +86,8 @@ function Checklist({ s, update, onStage }) {
   const count = (fn) => s.template.checklist.flatMap((g) => g.items).filter(fn).length;
   const pick = (set, v) => { set(v); setRecent([]); };
   const toggle = (i) => {
-    const on = !isDone(i);
     setRecent((r) => [...r, i.id]);
-    update((x) => {
-      const checks = { ...x.checks };
-      if (on) checks[i.id] = { by: s.me, on: s.today }; else delete checks[i.id];
-      return { checks };
-    }, `Checklist ${i.id} ${on ? 'done' : 'reopened'}: ${i.label}`);
+    act('tick', { item: i.id, done: !isDone(i) });
   };
   const Chip = ({ on, set, v, children }) => <button type="button" aria-pressed={on === v} onClick={() => pick(set, v)}>{children}</button>;
   const groups = s.template.checklist.map((g) => ({ ...g, rows: g.items.filter(visible) })).filter((g) => g.rows.length);
@@ -119,7 +114,7 @@ const History = ({ s }) => (s.log.length
   ? <ul className="fo-log">{s.log.map((l, i) => <li key={`${l.on}-${s.log.length - i}`}><span className="vp-num vp-muted">{fmtDate(l.on, true)}</span><span>{l.text}<span className="vp-small vp-muted">{l.by}</span></span></li>)}</ul>
   : <p className="vp-muted">Nothing recorded yet.</p>);
 
-export default function FitoutSite({ s, vendors, executives, panel, onPanel, onBack, update }) {
+export default function FitoutSite({ s, vendors, executives, panel, onPanel, onBack, act }) {
   const [open, setOpen, toStage] = useOpenStage();
   const [adding, setAdding] = React.useState(null);
   const [said, setSaid] = React.useState('');
@@ -133,21 +128,21 @@ export default function FitoutSite({ s, vendors, executives, panel, onPanel, onB
       <div><button type="button" className="vp-btn big" onClick={onBack}><Icon name="arrow" size={17} style={{ transform: 'rotate(180deg)' }} />Back to sites</button></div>
       <header><Heading ref={heading} tabIndex={-1}>{s.name}</Heading><Status s={s} /><p className="vp-muted">{place(s)} · {s.brand} · Template version {s.template.version}</p><Lead s={s} /></header>
       <p role="status" className={said ? 'fo-said' : 'fo-sr'}>{said && <Icon name="check" size={16} stroke={2.4} />}{said}</p>
-      <ToDo s={s} update={update} onStage={toStage} />
+      <ToDo s={s} act={act} onStage={toStage} />
       {!approved(s) && s.role !== 'supervisor' && <p className="fo-note">This PO is with the project supervisor. Daily updates and payments open once it is approved.</p>}
-      {approved(s) && <Progress s={s} executives={executives} update={update} onUpdates={() => onPanel('report')} onAdd={(day) => { setSaid(''); setAdding(day); }} />}
+      {approved(s) && <Progress s={s} executives={executives} act={act} onUpdates={() => onPanel('report')} onAdd={(day) => { setSaid(''); setAdding(day); }} />}
       <section className="fo-panel" aria-label="Project dates"><div className="fo-panel-top"><h3><Icon name="calendar" size={19} />Project dates</h3></div><Dates s={s} />
         <p className="vp-muted">GFC and initiation dates come from the project&#39;s own records and cannot be changed here.</p></section>
       <section className="fo-panel" aria-label="Stages and payments"><Money s={s} />
         <div className="fo-panel-top"><h3>Construction stages</h3><StatusPill>{plural(s.plan.stages.length, 'stage')}</StatusPill></div>
-        <Stages s={s} vendors={vendors} update={update} open={open} setOpen={setOpen} />
+        <Stages s={s} vendors={vendors} act={act} open={open} setOpen={setOpen} />
         <div className="fo-part"><h4>{s.vendorNames.length > 1 ? 'Vendors' : 'Vendor'}</h4><Vendors s={s} /></div></section>
       <ul className="fo-more-rows">{[['checklist', 'Checklist', <StatusPill key="n" tone="info">{Object.keys(s.checks).length} of {items} done</StatusPill>], ['history', 'History', <StatusPill key="n">{plural(s.log.length, 'entry', 'entries')}</StatusPill>]].map(([k, l, note]) => (
         <li key={k}><button type="button" onClick={() => onPanel(k)}><b>{l}</b>{note}<Icon name="chevron" size={17} /></button></li>))}</ul>
       {panel === 'report' && approved(s) && <Updates s={s} onClose={close} onFill={s.mine ? (day) => { setSaid(''); setAdding(day); } : undefined} />}
-      {panel === 'checklist' && <Drawer title="Checklist" onClose={close}><Checklist s={s} update={update} onStage={(id) => { close(); toStage(id); }} /></Drawer>}
+      {panel === 'checklist' && <Drawer title="Checklist" onClose={close}><Checklist s={s} act={act} onStage={(id) => { close(); toStage(id); }} /></Drawer>}
       {panel === 'history' && <Drawer title="History" onClose={close}><History s={s} /></Drawer>}
-      {adding && <UpdatePopup s={s} day={adding} update={update} onClose={() => setAdding(null)} onSaved={(text) => { setAdding(null); setSaid(text); }} />}
+      {adding && <UpdatePopup s={s} day={adding} act={act} onClose={() => setAdding(null)} onSaved={(text) => { setAdding(null); setSaid(text); }} />}
     </div>
   );
 }

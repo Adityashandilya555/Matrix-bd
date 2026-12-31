@@ -6,10 +6,9 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import Icon from '../../shared/primitives/Icon.jsx';
 import { fmtDate } from '../../vendor-portal/format.js';
-import { localToday } from './plan.js';
 import { Popup, StatusPill } from './ui.jsx';
 
-export default function FitoutNotices({ sites, update }) {
+export default function FitoutNotices({ sites, act }) {
   const [closed, setClosed] = React.useState(false);
   const [reading, setReading] = React.useState(null);
   const [said, setSaid] = React.useState('');
@@ -18,11 +17,10 @@ export default function FitoutNotices({ sites, update }) {
   const inList = (done) => all.filter((n) => Boolean(n.closedOn) === done);
   const shown = inList(closed);
   const n = all.find((x) => x.key === reading);
-  const close = ({ s, id }) => {
-    update(s.id, (x) => ({ notices: x.notices.map((y) => (y.id === id ? { ...y, closedOn: localToday() } : y)) }), 'Read and closed a notification');
+  const close = ({ s, id }) => act(s.id, 'closeNotice', { id }, () => {
     setSaid(`Notification about ${s.name} closed.`);
-    status.current.focus({ preventScroll: true }); // its button is gone
-  };
+    status.current?.focus({ preventScroll: true }); // its button is gone
+  });
   return (
     <div className="vp-stack fo-admin fo-inbox">
       <div><div className="fo-segment" role="group" aria-label="Which notifications">{[[false, 'Open'], [true, 'Closed']].map(([k, l]) => (

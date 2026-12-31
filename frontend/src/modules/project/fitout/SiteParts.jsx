@@ -1,20 +1,21 @@
 // skipcq: JS-0833
 // What a site shows wherever it is opened: its money, dates and stages, and the
 // approvals waiting for whoever is looking. Used by the business admin's drawer
-// and by the site page. `s` is derived in plan.js; `update(patch, text)` saves.
+// and by the site page. `s` is derived in plan.js; `act(step, args, done)` saves
+// (useFitout.js), and `done` gets what was done in words.
 import React from 'react';
 import { useSearchParams } from 'react-router-dom';
 import Icon from '../../shared/primitives/Icon.jsx';
 import MoneyInput, { isTooSmall } from '../../shared/primitives/MoneyInput.jsx';
 import { fmtDate, inr } from '../../vendor-portal/format.js';
-import { allApproved, approvePayment, approvePo, approveStage, askPayment, HELD, mostFor, payables, resendStage, returnPayment, returnPo, returnStage, stageState, todo } from './approvals.js';
+import { allApproved, HELD, mostFor, payables, stageState, todo } from './approvals.js';
 import { answersOf, daysBetween, money, payment, plural, SITE_TYPE, whole } from './plan.js';
 import { Popup, StatusPill } from './ui.jsx';
 
 export const approved = (s) => s.po?.status === 'active';
 export const Status = ({ s }) => <StatusPill dot tone={s.status[0]}>{s.status[1]}</StatusPill>;
-export const place = (s) => [s.caCode, s.city, SITE_TYPE[s.siteType]].join(' · ');
-export const initials = (name) => name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+export const place = (s) => [s.caCode, s.city, SITE_TYPE[s.siteType]].filter(Boolean).join(' · ');
+export const initials = (name) => name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 // Who runs the site for Blue Tokai: the supervisor allocates them with the PO.
 export const Lead = ({ s }) => (
   <p className="fo-lead">{s.executive ? <><span className="fo-face" aria-hidden="true">{initials(s.executive)}</span><span><b>{s.executive}{s.mine && ' (you)'}</b><span className="vp-muted">Blue Tokai executive</span></span></>
@@ -27,18 +28,19 @@ export const Boxes = ({ items, className = '' }) => (
 
 export const Money = ({ s }) => (
   <Boxes className="money" items={[['Budget', s.budget ? money(s.budget) : 'Not set'],
-    ...(approved(s) ? [['Paid', s.paid ? money(s.paid) : 'Nothing yet', s.overBy > 0 && `${money(s.overBy)} over limit`, s.overBy > 0 ? 'over' : 'paid'], ['Left', money(s.budget - s.paid), null, 'left']] : [])]} />
+    ...(approved(s) ? [['Paid', s.paid ? money(s.paid) : 'Nothing yet', s.overBy > 0 && `${money(s.overBy)} over limit`, s.overBy > 0 ? 'over' : 'paid'], s.budget && ['Left', money(s.budget - s.paid), null, 'left']] : [])]} />
 );
 
 export function Dates({ s, moved = false }) {
   const { handover, launch, base } = s.expected || {};
+  const later = s.startDate ? 'Set with the PO' : 'After the initiation date'; // the site type decides them
   const from = (k) => s.expected && s.expected[k] !== base[k] && `Baseline ${fmtDate(base[k])}`;
   return (
     <Boxes className="dates" items={[
       !moved && ['GFC date', s.gfcOn ? fmtDate(s.gfcOn, true) : 'In review with Design'],
       !moved && ['Project initiation date', s.startDate ? fmtDate(s.startDate, true) : 'Not set', s.startDate && s.startStatus !== 'approved' && 'Proposed, not accepted'],
-      ['Handover', handover ? fmtDate(handover, true) : 'After the initiation date', from('handover')],
-      ['Launch', launch ? fmtDate(launch, true) : 'After the initiation date', from('launch')]]} />
+      ['Handover', handover ? fmtDate(handover, true) : later, from('handover')],
+      ['Launch', launch ? fmtDate(launch, true) : later, from('launch')]]} />
   );
 }
 
@@ -81,6 +83,10 @@ export function useOpenStage() {
   return [open, setOpen, toStage];
 }
 
+// What a list to choose from offers: vendors or people. `now` is the one chosen, who
+// may have left the list since.
+export const Options = ({ list, now }) => [...(!now || list.some((x) => x.id === now.id) ? [] : [now]), ...list].map((x) => <option key={x.id} value={x.id}>{x.name}</option>);
+
 // Who does which stages, or just the vendor when there is one.
 export const Vendors = ({ s }) => (
   <ul className="fo-who">{s.vendorNames.map((v) => {
@@ -109,25 +115,25 @@ function Reason({ title, text, onClose, onSend }) {
 // it does, and where it goes when it is sent back.
 function decision(s, { kind, stage, pay: p }) {
   const executive = s.executive;
-  if (kind === 'po') return { title: `PO for ${inr(s.budget)}`, text: `${s.vendorNames.join(' and ')}, ${plural(s.plan.days, 'day')} from ${fmtDate(s.startDate, true)}. Sent by ${s.po.issuedBy} on ${fmtDate(s.po.issuedOn)}.`,
-    yes: ['Approve PO', approvePo], no: ['Send the PO back', `${s.name} goes back to the sites ready for a PO, with your reason beside it.`, returnPo] };
+  if (kind === 'po') return { title: s.budget ? `PO for ${inr(s.budget)}` : 'PO, project budget not approved yet', text: `${s.vendorNames.join(' and ')}, ${plural(s.plan.days, 'day')} from ${fmtDate(s.startDate, true)}. Sent by ${s.po.issuedBy} on ${fmtDate(s.po.issuedOn)}.`,
+    yes: ['Approve PO', 'approvePo'], no: ['Send the PO back', `${s.name} goes back to the sites ready for a PO, with your reason beside it.`, 'returnPo'] };
   if (kind === 'stage') return s.role === 'executive'
-    ? { title: `Stage ${stage.id} was sent back`, bad: `${s.signoff[stage.id].by}: ${s.signoff[stage.id].reason}`, text: `${stage.name}. Send it again once this is put right.`, yes: ['Send again', (x) => resendStage(x, stage)] }
+    ? { title: `Stage ${stage.id} was sent back`, bad: `${s.signoff[stage.id].by}: ${s.signoff[stage.id].reason}`, text: `${stage.name}. Send it again once this is put right.`, args: { stage: stage.id }, yes: ['Send again', 'resendStage'] }
     : { title: `Stage ${stage.id} is finished`, text: `${stage.name}. ${plural(stage.tasks.length, 'activity is', 'activities are')} at 100%, finished ${fmtDate(stage.end)}.`, see: stage.id,
-      yes: ['Approve stage', (x) => approveStage(x, stage)], no: [`Send stage ${stage.id} back`, `${executive} sees your reason and sends the stage again.`, (x, why) => returnStage(x, stage, why)] };
+      args: { stage: stage.id }, yes: ['Approve stage', 'approveStage'], no: [`Send stage ${stage.id} back`, `${executive} sees your reason and sends the stage again.`, 'returnStage'] };
   const done = p.id === HELD ? '' : `, ${whole((s.progress[p.id] / p.limit) * 100)}% done`;
   if (s.role === 'executive') return { title: `${inr(p.amount)} for ${p.what} was sent back`, bad: `${p.back.by}: ${p.back.reason}`, text: 'Open the stage to change it and ask again.', stage: p.id };
   return { title: `${inr(p.amount)} for ${p.what}`, see: p.id, text: `To ${p.vendor}. ${p.name}${done}.`, who: `${p.id === HELD ? '' : `Stage limit ${money(p.limitAmount)}. `}Asked by ${p.asked.by}${p.checked ? `, approved by ${p.checked.by}` : ''}.`,
     bad: p.over && `${inr(p.overBy)} over the stage limit${p.note ? `: ${p.note}` : '.'}`, note: !p.over && p.note,
-    yes: [s.role === 'admin' ? 'Approve and release' : 'Approve', (x) => approvePayment(x, p)], no: ['Send the payment back', `${executive} sees your reason, changes it and asks again.`, (x, why) => returnPayment(x, p, why)] };
+    args: { id: p.id, amount: p.amount }, yes: [s.role === 'admin' ? 'Approve and release' : 'Approve', 'approvePayment'], no: ['Send the payment back', `${executive} sees your reason, changes it and asks again.`, 'returnPayment'] };
 }
 
 // Everything waiting for the person looking, with the buttons to decide it.
-export function ToDo({ s, update, onStage, title = 'Waiting for you' }) {
+export function ToDo({ s, act, onStage, title = 'Waiting for you' }) {
   const [returning, setReturning] = React.useState(null);
   const [said, setSaid] = React.useState('');
   const items = todo(s).map((t) => ({ key: t.key, ...decision(s, t) }));
-  const act = ([patch, text]) => { update(patch, text); setSaid(`${text}.`.replace(/([.!?])\.$/, '$1')); };
+  const say = (text) => setSaid(`${text}.`.replace(/([.!?])\.$/, '$1'));
   if (!items.length && !said) return null;
   return (
     <section className="fo-todo" aria-label={title}>
@@ -138,9 +144,9 @@ export function ToDo({ s, update, onStage, title = 'Waiting for you' }) {
             {d.see && <button type="button" className="fo-link" onClick={() => onStage(d.see)}>See {d.see === HELD ? 'the payment' : `stage ${d.see}`}</button>}</div>
           <span className="fo-todo-do">
             {d.no && <button type="button" className="vp-btn big" aria-label={`Send back: ${d.title}`} onClick={() => setReturning(d)}>Send back</button>}
-            {d.yes && <button type="button" className="vp-btn primary big" aria-label={`${d.yes[0]}: ${d.title}`} onClick={() => act(d.yes[1](s))}>{d.yes[0]}</button>}
+            {d.yes && <button type="button" className="vp-btn primary big" aria-label={`${d.yes[0]}: ${d.title}`} onClick={() => act(d.yes[1], d.args, say)}>{d.yes[0]}</button>}
             {d.stage && <button type="button" className="vp-btn big" onClick={() => onStage(d.stage)}>Open {d.stage === HELD ? 'the payment' : `stage ${d.stage}`}</button>}</span></li>))}</ul>}
-      {returning && <Reason title={returning.no[0]} text={returning.no[1]} onClose={() => setReturning(null)} onSend={(why) => { setReturning(null); act(returning.no[2](s, why)); }} />}
+      {returning && <Reason title={returning.no[0]} text={returning.no[1]} onClose={() => setReturning(null)} onSend={(reason) => act(returning.no[2], { ...returning.args, reason }, (text) => { setReturning(null); say(text); })} />}
     </section>
   );
 }
@@ -148,7 +154,7 @@ export function ToDo({ s, update, onStage, title = 'Waiting for you' }) {
 const KINDS = [['po', 'PO', 'POs'], ['stage', 'stage'], ['pay', 'payment']];
 
 // The same across all sites: a line with a button, and a popup to decide them in.
-export function Waiting({ sites, update, onOpen }) {
+export function Waiting({ sites, act, onOpen }) {
   const [open, setOpen] = React.useState(false);
   // Sites stay in the popup after their last decision, so its result can be read.
   const [listed, setListed] = React.useState([]);
@@ -162,7 +168,7 @@ export function Waiting({ sites, update, onOpen }) {
     {open && (
       <Popup title="Waiting for you" onClose={() => setOpen(false)}>
         <div className="vp-stack">{sites.filter((s) => listed.includes(s.id)).map((s) => (
-          <ToDo key={s.id} s={s} title={s.name} update={(...x) => update(s.id, ...x)} onStage={(stage) => { setOpen(false); onOpen(s.id, stage); }} />))}</div>
+          <ToDo key={s.id} s={s} title={s.name} act={(...x) => act(s.id, ...x)} onStage={(stage) => { setOpen(false); onOpen(s.id, stage); }} />))}</div>
       </Popup>)}
   </>);
 }
@@ -192,7 +198,7 @@ function Trail({ p, executive }) {
   );
 }
 
-function Ask({ s, p, update }) {
+function Ask({ s, p, act }) {
   const [amount, setAmount] = React.useState(String(p.amount || (p.id === HELD ? mostFor(s, HELD) : '')));
   const [note, setNote] = React.useState(p.note || '');
   const n = Number(amount) || 0;
@@ -202,7 +208,7 @@ function Ask({ s, p, update }) {
   const held = p.id === HELD;
   const id = `fo-pay-${p.id}`;
   return (
-    <form className="fo-ask" onSubmit={(e) => { e.preventDefault(); if (n && !tooMuch && !isTooSmall(n)) update(...askPayment(s, p, n, note.trim())); }}>
+    <form className="fo-ask" onSubmit={(e) => { e.preventDefault(); if (n && !tooMuch && !isTooSmall(n)) act('askPayment', { id: p.id, amount: n, note: note.trim() }); }}>
       <label className="vp-field" htmlFor={id}>Amount for {p.vendor}
         <span className={`fo-money zm-money-frame${pay.over || tooMuch ? ' over' : ''}`}><span aria-hidden="true">₹</span>
           <MoneyInput framed id={id} placeholder="Full amount in rupees" aria-describedby={`${id}-is`} value={amount} onChange={(e) => setAmount(e.target.value)} /></span></label>
@@ -220,15 +226,16 @@ function Ask({ s, p, update }) {
 }
 
 // What was paid or asked, and who has it. The executive of the site asks here.
-function Payment({ s, p, update }) {
-  const canAsk = s.mine && update && ['', 'back'].includes(p.state) && (p.id !== HELD || allApproved(s));
+function Payment({ s, p, act }) {
+  const canAsk = s.mine && act && ['', 'back'].includes(p.state) && (p.id !== HELD || allApproved(s));
   return (
     <section className="fo-part"><h4>Payment</h4>
       {p.state && <p><b className="fo-amount">{inr(p.amount)}</b> <span className="vp-muted">to {p.vendor}, {Number(p.pct.toFixed(1))}% of the budget</span></p>}
       {p.state && p.over && <p className="vp-late">{inr(p.overBy)} over the stage limit{p.note ? `: ${p.note}` : '.'}</p>}
       {p.state && !p.over && p.note && <p className="vp-muted">{p.note}</p>}
       {p.state && <Trail p={p} executive={s.executive} />}
-      {canAsk ? <Ask key={p.state} s={s} p={p} update={update} />
+      {canAsk && !s.budget ? <p className="vp-muted">The project budget is not approved yet, so nothing can be asked for.</p>
+        : canAsk ? <Ask key={p.state} s={s} p={p} act={act} />
         : !p.state && <p className="vp-muted">{p.id === HELD ? 'It can be asked for once every stage is approved.' : `Nothing asked for yet. ${s.executive || 'The executive'} asks for it.`}</p>}
     </section>
   );
@@ -258,7 +265,7 @@ function Activity({ s, t }) {
   );
 }
 
-function Stage({ s, stage, p, vendors, update, open, onToggle }) {
+function Stage({ s, stage, p, vendors, act, open, onToggle }) {
   const state = stageState(s, stage);
   const { by, on, reason } = s.signoff[stage.id] || {};
   const pct = whole((s.progress[stage.id] / stage.limit) * 100);
@@ -279,49 +286,49 @@ function Stage({ s, stage, p, vendors, update, open, onToggle }) {
           {past > 0 && <StatusPill tone="bad">{plural(past, 'day')} past its date</StatusPill>}
           {!begun && <StatusPill tone="info">{wait > 0 ? `Starts in ${plural(wait, 'day')}` : `Waiting for stage ${current.id}`}</StatusPill>}
           {approved(s) && <PayPill s={s} p={p} soon={!begun} />}
-          <StatusPill>{money(p.limitAmount)} limit</StatusPill></span>
+          <StatusPill>{s.budget ? money(p.limitAmount) : `${p.limit}%`} limit</StatusPill></span>
         <Icon name="chevronDown" size={18} />
       </button>
       {open && (
         <div id={`fo-body-${stage.id}`} className="fo-stage-more">
-          <Boxes items={[['Stage progress', `${pct}%`], ['Planned payment', money((s.budget * stage.planned) / 100), `${stage.planned}% of the budget${stage.planned > stage.limit ? `, above the ${stage.limit}% limit` : ''}`, stage.planned > stage.limit && 'warn'], ['Dates', span(stage.start, stage.end), (stage.start !== stage.base.start || stage.end !== stage.base.end) && `Baseline ${span(stage.base.start, stage.base.end)}`]]} />
+          <Boxes items={[['Stage progress', `${pct}%`], ['Planned payment', s.budget ? money((s.budget * stage.planned) / 100) : 'No budget yet', `${stage.planned}% of the budget${stage.planned > stage.limit ? `, above the ${stage.limit}% limit` : ''}`, stage.planned > stage.limit && 'warn'], ['Dates', span(stage.start, stage.end), (stage.start !== stage.base.start || stage.end !== stage.base.end) && `Baseline ${span(stage.base.start, stage.base.end)}`]]} />
           {state === 'approved' && <p className="fo-ok"><Icon name="check" size={16} stroke={2.4} />Approved by {by} on {fmtDate(on)}.</p>}
           {state === 'waiting' && <p>Finished. The project supervisor has to approve it.</p>}
           {state === 'back' && <p className="vp-late">Sent back by {by} on {fmtDate(on)}: {reason}</p>}
           <section className="fo-part"><h4>Stage activities</h4><ul className="fo-acts">{stage.tasks.map((t) => <Activity key={t.id} s={s} t={t} />)}</ul></section>
           {vendors && s.role === 'supervisor' && (
             <label className="vp-field fo-part" htmlFor={`fo-vendor-${stage.id}`}>Vendor for this stage
-              <select id={`fo-vendor-${stage.id}`} className="vp-input" disabled={stage.done || Boolean(p.state)} value={s.vendors[stage.id]}
-                onChange={(e) => { const v = e.target.value; update((x) => ({ vendors: { ...x.vendors, [stage.id]: v } }), `Stage ${stage.id} vendor changed from ${s.vendors[stage.id]} to ${v}`); }}>
-                {[...new Set([s.vendors[stage.id], ...vendors])].map((v) => <option key={v}>{v}</option>)}</select>
+              <select id={`fo-vendor-${stage.id}`} className="vp-input" disabled={stage.done || Boolean(p.state)} value={s.vendorIds[stage.id]}
+                onChange={(e) => act('setVendor', { stage: stage.id, vendorId: e.target.value })}>
+                <Options list={vendors} now={{ id: s.vendorIds[stage.id], name: s.vendors[stage.id] }} /></select>
               {(stage.done || p.state) && <span className="vp-muted">It cannot change once the stage is finished or a payment is asked for.</span>}</label>)}
-          {approved(s) && <Payment s={s} p={p} update={update} />}
+          {approved(s) && <Payment s={s} p={p} act={act} />}
         </div>)}
     </li>
   );
 }
 
-function Held({ s, p, update, open, onToggle }) {
+function Held({ s, p, act, open, onToggle }) {
   return (
     <li id={`fo-stage-${HELD}`} className={open ? 'open' : undefined}>
       <button type="button" className="fo-stage-top" aria-expanded={open} aria-controls="fo-body-held" onClick={onToggle}>
         <span className={`fo-chip ${p.state === 'paid' ? 'ok' : ''}`} aria-hidden="true"><Icon name={p.state === 'paid' ? 'check' : 'lock'} size={15} stroke={2} /></span>
         <span className="fo-stage-title">{p.name}</span>
-        <span className="fo-stage-pills">{p.state ? <PayPill s={s} p={p} /> : <StatusPill tone="info">{money(p.limitAmount)} held back</StatusPill>}<StatusPill>{p.limit}% of the budget</StatusPill></span>
+        <span className="fo-stage-pills">{p.state ? <PayPill s={s} p={p} /> : <StatusPill tone="info">{s.budget ? `${money(p.limitAmount)} held back` : 'Held back'}</StatusPill>}<StatusPill>{p.limit}% of the budget</StatusPill></span>
         <Icon name="chevronDown" size={18} /></button>
-      {open && <div id="fo-body-held" className="fo-stage-more"><Payment s={s} p={p} update={update} /></div>}
+      {open && <div id="fo-body-held" className="fo-stage-more"><Payment s={s} p={p} act={act} /></div>}
     </li>
   );
 }
 
-// `open` is the stage shown in full. `vendors` and `update` come with the site page;
+// `open` is the stage shown in full. `vendors` and `act` come with the site page;
 // without them the list is for reading.
-export function Stages({ s, vendors, update, open, setOpen }) {
+export function Stages({ s, vendors, act, open, setOpen }) {
   const all = payables(s);
   const toggle = (id) => () => setOpen(open === id ? null : id);
   return (
     <ol className="fo-stages">{all.map((p) => (p.id === HELD
-      ? approved(s) && <Held key={p.id} s={s} p={p} update={update} open={open === p.id} onToggle={toggle(p.id)} />
-      : <Stage key={p.id} s={s} p={p} stage={s.plan.stages.find((st) => st.id === p.id)} vendors={vendors} update={update} open={open === p.id} onToggle={toggle(p.id)} />))}</ol>
+      ? approved(s) && <Held key={p.id} s={s} p={p} act={act} open={open === p.id} onToggle={toggle(p.id)} />
+      : <Stage key={p.id} s={s} p={p} stage={s.plan.stages.find((st) => st.id === p.id)} vendors={vendors} act={act} open={open === p.id} onToggle={toggle(p.id)} />))}</ol>
   );
 }

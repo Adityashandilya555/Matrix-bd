@@ -9,7 +9,7 @@ import { money, paidTo, plural, sum } from './plan.js';
 import { initials } from './SiteParts.jsx';
 import { Confirm, Drawer, FormPopup, Menu, StatusPill } from './ui.jsx';
 
-const stagesOf = (s, v) => Object.keys(s.vendors).filter((id) => s.vendors[id] === v);
+const stagesOf = (s, id) => Object.keys(s.vendorIds).filter((stage) => s.vendorIds[stage] === id);
 
 const code = (x) => x.toUpperCase().replace(/\s/g, '');
 const GSTIN = String.raw`\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[\dA-Z]`;
@@ -49,52 +49,51 @@ export default function FitoutVendors({ vendors, saveVendor, removeVendor, deriv
   const [editing, setEditing] = React.useState(null);
   const [removing, setRemoving] = React.useState(null);
   const [said, setSaid] = React.useState('');
-  const all = vendors.map((v) => { const sites = derived.filter((s) => stagesOf(s, v.name).length); return { ...v, sites, paid: sum(sites, (s) => paidTo(s, v.name)) }; });
-  const open = all.find((v) => v.name === vendor);
+  const all = vendors.map((v) => { const sites = derived.filter((s) => stagesOf(s, v.id).length); return { ...v, sites, paid: sum(sites, (s) => paidTo(s, v.id)) }; });
+  const open = all.find((v) => v.id === vendor);
   const [listed, gone] = [all.filter((v) => !v.removed), all.filter((v) => v.removed)];
   // The last message goes once the next thing is started.
   const start = (set, x) => { setSaid(''); set(x); };
-  const edit = (name) => start(setEditing, vendors.find((v) => v.name === name));
-  const save = (v) => {
-    saveVendor(v, editing.name);
-    if (open) onVendor(v.name);
-    setSaid(editing.name ? `${v.name} updated.` : `${v.name} added. The project team can now choose them.`);
-  };
+  const edit = (id) => start(setEditing, vendors.find((v) => v.id === id));
+  const save = (v, close) => saveVendor(v, () => {
+    close();
+    setSaid(v.id ? `${v.name} updated.` : `${v.name} added. The project team can now choose them.`);
+  });
   return (
     <div className="vp-stack fo-admin">
       <div className="fo-section"><h2>Vendors</h2>
         <button type="button" className="vp-btn primary big" onClick={() => start(setEditing, BLANK)}><Icon name="plus" size={18} />Add vendor</button></div>
       <p role="status" className={said ? 'fo-said' : 'fo-sr'}>{said && <Icon name="check" size={16} stroke={2.4} />}{said}</p>
       {!listed.length && <p className="fo-none">No vendors in the list. The project team needs at least one to issue a PO.</p>}
-      <ul className="fo-cards fo-vendors">{listed.map(({ name, sites, paid }) => (
-        <li key={name} className="fo-card fo-vendor">
+      <ul className="fo-cards fo-vendors">{listed.map(({ id, name, sites, paid }) => (
+        <li key={id} className="fo-card fo-vendor">
           <span className="fo-chip" aria-hidden="true">{initials(name)}</span>
-          <Menu label={`Options for ${name}`} items={[{ label: 'Edit', onSelect: () => edit(name) }, { label: 'Remove', danger: true, onSelect: () => start(setRemoving, name) }]} />
-          <h3><button type="button" onClick={() => start(onVendor, name)}>{name}</button></h3>
+          <Menu label={`Options for ${name}`} items={[{ label: 'Edit', onSelect: () => edit(id) }, { label: 'Remove', danger: true, onSelect: () => start(setRemoving, { id, name }) }]} />
+          <h3><button type="button" onClick={() => start(onVendor, id)}>{name}</button></h3>
           <p>{sites.length ? <><StatusPill tone="info">{plural(sites.length, 'site')}</StatusPill><StatusPill tone="paid">{money(paid)} paid</StatusPill></> : <span className="vp-muted">Not on a site yet</span>}</p>
         </li>))}</ul>
       {gone.length > 0 && <section className="fo-part"><h3>Removed</h3>
-        <ul className="fo-table">{gone.map(({ name, sites, paid }) => (
-          <li key={name} className="fo-gone"><b>{name}</b><span className="vp-muted">{sites.length ? `${plural(sites.length, 'site')} · ${money(paid)} paid` : 'No sites'}</span>
-            <button type="button" className="vp-btn" aria-label={`Add back ${name}`} onClick={() => { removeVendor(name, false); setSaid(`${name} added back.`); }}>Add back</button></li>))}</ul></section>}
+        <ul className="fo-table">{gone.map(({ id, name, sites, paid }) => (
+          <li key={id} className="fo-gone"><b>{name}</b><span className="vp-muted">{sites.length ? `${plural(sites.length, 'site')} · ${money(paid)} paid` : 'No sites'}</span>
+            <button type="button" className="vp-btn" aria-label={`Add back ${name}`} onClick={() => removeVendor(id, false, () => setSaid(`${name} added back.`))}>Add back</button></li>))}</ul></section>}
       {open && (
         <Drawer title={open.name} onClose={() => onVendor(null)}>
           {open.sites.length ? (<>
             <p className="vp-row"><StatusPill tone="info">{plural(open.sites.length, 'site')}</StatusPill><StatusPill tone="paid">{money(open.paid)} paid</StatusPill></p>
             <ul className="fo-list-rows">{open.sites.map((s) => {
-              const [ids, paid] = [stagesOf(s, open.name), paidTo(s, open.name)];
+              const [ids, paid] = [stagesOf(s, open.id), paidTo(s, open.id)];
               return (
                 <li key={s.id}><button type="button" onClick={() => onOpen(s.id)}>
                   <span><b>{s.name}</b><span className="vp-muted">{ids.length === s.plan.stages.length ? 'Every stage' : `${ids.length > 1 ? 'Stages' : 'Stage'} ${ids.join(', ')}`} · {paid ? `${money(paid)} paid` : 'nothing paid yet'}</span></span>
                   <Icon name="chevron" size={17} /></button></li>);
             })}</ul></>)
             : <p className="vp-muted">Not on a site yet. The project team can choose them for any stage when they issue a PO.</p>}
-          <section className="fo-part line"><h3>Details<button type="button" className="fo-link" onClick={() => edit(open.name)}>Edit details</button></h3><Details v={open} /></section>
+          <section className="fo-part line"><h3>Details<button type="button" className="fo-link" onClick={() => edit(open.id)}>Edit details</button></h3><Details v={open} /></section>
         </Drawer>)}
-      {editing && <FormPopup title={editing.name ? 'Edit vendor' : 'Add vendor'} yes={editing.name && 'Save details'} fields={FIELDS} value={editing} onClose={() => setEditing(null)}
-        wrong={(v) => wrongIn(v, vendors.filter((x) => x !== editing))} onSave={save} />}
-      {removing && <Confirm title={`Remove ${removing}?`} text="Their current sites do not change. No new work can go to them until you add them back." yes="Remove vendor" onClose={() => setRemoving(null)}
-        onYes={() => { removeVendor(removing); setSaid(`${removing} removed.`); }} />}
+      {editing && <FormPopup title={editing.id ? 'Edit vendor' : 'Add vendor'} yes={editing.id && 'Save details'} fields={FIELDS} value={editing} onClose={() => setEditing(null)}
+        wrong={(v) => wrongIn(v, vendors.filter((x) => x.id !== editing.id))} onSave={save} />}
+      {removing && <Confirm title={`Remove ${removing.name}?`} text="Their current sites do not change. No new work can go to them until you add them back." yes="Remove vendor" onClose={() => setRemoving(null)}
+        onYes={(close) => removeVendor(removing.id, true, () => { close(); setSaid(`${removing.name} removed.`); })} />}
     </div>
   );
 }

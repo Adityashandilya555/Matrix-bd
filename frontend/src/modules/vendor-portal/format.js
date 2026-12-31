@@ -23,7 +23,7 @@ export const siteLabel = (p) => [p.caCode, p.name].filter(Boolean).join(' ');
 
 // What the business admin has to decide: every PO, and the people whose
 // admission is theirs (a vendor owner may approve their own staff).
-export const waitingOnAdmin = (d) => (d?.pos || []).length + (d?.pending || []).filter((u) => u.approver === 'admin').length;
+export const waitingOnAdmin = (d) => (d?.fitout || 0) + (d?.pos || []).length + (d?.pending || []).filter((u) => u.approver === 'admin').length;
 
 export function inr(v) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';

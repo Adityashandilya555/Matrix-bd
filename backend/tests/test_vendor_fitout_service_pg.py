@@ -336,7 +336,7 @@ async def test_other_workspaces_and_old_pos_are_out_of_reach(engine, maker):  # 
         assert len((await fitout.overview(s, tenant_id=other["tid"], user=stranger))["sites"]) == 1
         await projects.create_project(s, tenant_id=other["tid"], actor=other["sup"], body={"vendor_id": other["vid"], "site_id": str(other["sid"])})
         seen = await fitout.overview(s, tenant_id=other["tid"], user=stranger)
-        assert (seen["sites"], seen["earlier"]) == ([], 1)
+        assert (seen["sites"], seen["earlier"]) == ([], {"count": 1, "waiting": 1})
         await s.rollback()
 
 

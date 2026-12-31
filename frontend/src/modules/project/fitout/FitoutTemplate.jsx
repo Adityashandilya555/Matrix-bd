@@ -12,7 +12,9 @@ import { Confirm, FormPopup, Menu, StatusPill, Tip } from './ui.jsx';
 const fresh = () => `n${Date.now().toString(36)}`;
 const change = (list, i, patch) => list.map((x, j) => (j === i ? { ...x, ...patch } : x));
 const move = (list, from, to) => { const out = [...list]; out.splice(to, 0, ...out.splice(from, 1)); return out; };
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// The database answers the keys of an object in its own order, and leaves nothing out.
+const plain = (x) => JSON.stringify(x, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).filter(([, y]) => y !== null).sort()) : v));
+const same = (a, b) => plain(a) === plain(b);
 export const unsaved = (draft, saved) => PARTS.some(([, , key]) => !same(draft[key], saved[key]));
 
 // Rows that can be put in another order: dragged by the handle, or moved from the
@@ -235,7 +237,7 @@ export default function Template({ part, onPart, draft, setDraft, current, sites
   const [confirm, sure] = React.useState(null);
   const [savedAs, setSavedAs] = React.useState(null);
   const [view, , key, Part, defaults] = part;
-  const set = (patch) => { setSavedAs(null); setDraft((d) => ({ ...d, ...patch })); };
+  const set = (patch) => { setSavedAs(null); setDraft((d) => ({ ...(d || current), ...patch })); };
   const saved = savedAs === current.version;
   const changed = unsaved(draft, current);
   const wrong = changed ? problems(draft) : [];
@@ -254,11 +256,11 @@ export default function Template({ part, onPart, draft, setDraft, current, sites
       {changed && (
         <div className="fo-save">
           <p role="status"><b>Unsaved changes</b><span>{wrong[0] || `New POs will use version ${current.version + 1}. Sites under way keep theirs.`}{wrong.length > 1 && ` And ${wrong.length - 1} more to fix.`}</span></p>
-          <button type="button" className="vp-btn big" onClick={() => setDraft(current)}>Discard</button>
-          <button type="button" className="vp-btn primary big" disabled={wrong.length > 0} onClick={() => { onSave(draft); setSavedAs(current.version + 1); }}>Save</button>
+          <button type="button" className="vp-btn big" onClick={() => setDraft(null)}>Discard</button>
+          <button type="button" className="vp-btn primary big" disabled={wrong.length > 0} onClick={() => onSave(draft, () => { setDraft(null); setSavedAs(draft.version + 1); })}>Save</button>
         </div>)}
-      {form && <FormPopup {...form} onClose={() => ask(null)} />}
-      {confirm && <Confirm {...confirm} onClose={() => sure(null)} />}
+      {form && <FormPopup {...form} onSave={(v, close) => { form.onSave(v); close(); }} onClose={() => ask(null)} />}
+      {confirm && <Confirm {...confirm} onYes={(close) => { confirm.onYes(); close(); }} onClose={() => sure(null)} />}
     </div>
   );
 }

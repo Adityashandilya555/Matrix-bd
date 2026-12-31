@@ -1,7 +1,8 @@
 // skipcq: JS-0833
-// Business-admin portal → Vendors. Everything about the vendor platform a
-// workspace can customise lives here:
-//   Vendors    — vendor companies, their details, two join codes, owner invites
+// Business-admin portal → Vendors → Earlier POs and portal settings. The vendor
+// platform from before the fit-out template (project/fitout), for the POs issued then:
+//   Vendors    — vendor companies, their details, two join codes, owner invites;
+//                only while vendors can sign in (VENDOR_LOGIN_VISIBLE)
 //   Ongoing    — every allocated site with progress, late ones highlighted; who
 //                handles each (Allocation), changing its vendor, rolling a PO back
 //   Approvals  — POs waiting for the business admin, and people waiting to join
@@ -28,7 +29,7 @@ const SUB_TABS = [
   { key: 'approvals', label: 'Approvals', icon: Icon.check },
   { key: 'settings', label: 'Settings', icon: Icon.wrench },
   { key: 'templates', label: 'Templates', icon: Icon.layers },
-];
+].filter((t) => t.key !== 'vendors' || VENDOR_LOGIN_VISIBLE);
 
 const inputStyle = {
   width: '100%', boxSizing: 'border-box', height: 36, padding: '0 10px', borderRadius: 8,
@@ -451,17 +452,17 @@ function TemplatesPanel() {
 }
 
 export default function VendorsTab({ onDecided }) {
-  const [sub, setSub] = React.useState('vendors');
+  const [sub, setSub] = React.useState(SUB_TABS[0].key);
   const [waiting, loadWaiting] = useLoad(listVendorPending);
   // The count on the sub-tab, and the portal's own badge.
   const decided = () => { loadWaiting(); onDecided?.(); };
-  const count = waitingOnAdmin(waiting.data);
+  const count = waitingOnAdmin({ ...waiting.data, fitout: 0 });
   const tabs = SUB_TABS.map((t) => (t.key === 'approvals' && count ? { ...t, count } : t));
   return (
     <div style={{ display: 'grid', gap: 16 }}>
       <div>
-        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: T.text }}>Vendor platform</h1>
-        <p style={{ margin: '4px 0 0', fontSize: 13, color: T.textMuted }}>Fit-out vendor companies, who can join them, and how their portal works.</p>
+        <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: T.text }}>Earlier POs and portal settings</h1>
+        <p style={{ margin: '4px 0 0', fontSize: 13, color: T.textMuted }}>Sites given to one vendor before the template. They keep their own plan, templates and daily updates.</p>
       </div>
       <SegmentedNav tabs={tabs} active={sub} onChange={setSub} />
       {sub === 'vendors' && <VendorsPanel />}

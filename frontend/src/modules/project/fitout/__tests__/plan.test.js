@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { approvePayment, askPayment, mostFor, payables, returnPayment, stageState, todo } from '../approvals.js';
-import { addDays, answersOf, daysLate, derive, doneOf, forecast, history, movedOf, overdue, paidTo, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
+import { addDays, answersOf, daysLate, derive, doneOf, forecast, history, localToday, movedOf, overdue, paidTo, payment, plannedPct, schedule, sum, whole, workOf } from '../plan.js';
 import { DEFAULTS, numbered, problems, totalDays } from '../template.js';
 
 const START = '2026-12-01';
@@ -139,7 +139,7 @@ describe('baseline and moved dates', () => {
 describe('progress of a stage', () => {
   const tasks = (...pcts) => pcts.map((pct) => ({ pct, weight: 1 }));
   it('adds up what each vendor was paid, the amount held back going to the last stage’s', () => {
-    const s = { vendors: { 1: 'A', 2: 'B' }, payments: { 1: { amount: 5, releasedOn: START }, 2: { amount: 7 }, held: { amount: 3, releasedOn: START } } };
+    const s = { vendorIds: { 1: 'A', 2: 'B' }, payments: { 1: { amount: 5, releasedOn: START }, 2: { amount: 7 }, held: { amount: 3, releasedOn: START } } };
     expect([paidTo(s, 'A'), paidTo(s, 'B'), paidTo(s, 'C')]).toEqual([5, 3, 0]);
   });
   it('sets apart the answers the template warns about', () => {
@@ -167,11 +167,11 @@ describe('progress of a stage', () => {
 
 describe('payments: executive, then project supervisor, then business admin', () => {
   let saved;
-  const as = (role, me = role) => derive(saved, me, [{ ...DEFAULTS, version: 1 }], role);
+  const as = (role, me = role) => derive(saved, { me: { id: me, name: me }, today: localToday(), templates: [{ ...DEFAULTS, version: 1 }], vendors: [{ id: 'v1', name: 'Kaveri' }] }, role);
   const save = ([patch]) => { saved = { ...saved, ...patch(saved) }; };
   const stage = (s, id) => payables(s).find((p) => p.id === id);
-  const start = () => { saved = { gfcOn: START, startDate: START, startStatus: 'approved', siteType: 'non_mall', budget: 1000000, executive: 'Kabir', po: { status: 'active', template: 1 },
-    vendors: Object.fromEntries([1, 2, 3, 4, 5].map((id) => [id, 'Kaveri'])), payments: {}, signoff: {}, reports: [], notices: [], log: [] }; };
+  const start = () => { saved = { gfcOn: START, startDate: START, startStatus: 'approved', siteType: 'non_mall', budget: 1000000, executive: 'Kabir', executiveId: 'Kabir', po: { status: 'active', template: 1 },
+    vendorIds: Object.fromEntries([1, 2, 3, 4, 5].map((id) => [id, 'v1'])), payments: {}, signoff: {}, reports: [], notices: [], log: [] }; };
   const waiting = () => [as('executive', 'Kabir'), as('supervisor'), as('admin')].map((s) => todo(s).map((t) => t.key).join());
 
   it('is paid only after both approve it, and tells the business admin when it is over the limit', () => {

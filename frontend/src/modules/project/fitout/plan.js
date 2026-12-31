@@ -114,7 +114,7 @@ export const behind = (s) => whole(s.actual) < whole(s.planned);
 // The vendors of a site, each once, in stage order.
 export const vendorsOf = (vendors) => [...new Set(Object.values(vendors || {}))].filter(Boolean);
 // What a vendor was paid on a site. The amount held back goes to whoever does the last stage.
-export const paidTo = ({ vendors, payments }, vendor) => sum(Object.entries(payments), ([id, p]) => (p.releasedOn && (vendors[id] || Object.values(vendors).at(-1)) === vendor ? p.amount : 0));
+export const paidTo = ({ vendorIds, payments }, vendor) => sum(Object.entries(payments), ([id, p]) => (p.releasedOn && (vendorIds[id] || Object.values(vendorIds).at(-1)) === vendor ? p.amount : 0));
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 // How much of the project the baseline expects done by the end of `day`.
@@ -167,12 +167,13 @@ function missingDays(site, plan, today) {
 
 // Everything the screens show about a site, worked out from what was entered.
 // A site follows the template version its PO was issued with; before that, the latest.
-// `role` is who is looking: executive, supervisor or admin.
-export function derive(saved, me, templates, role) {
-  const site = { ...saved, template: templates[(saved.po?.template || templates.length) - 1] };
-  const today = localToday();
+// Its site type comes with the PO, so before that there may be no dates to work out.
+// `data` is what useFitout.js answers. `role` is who is looking: executive, supervisor or admin.
+export function derive(saved, { me, today, templates, vendors }, role) {
+  const site = { ...saved, template: templates.find((t) => t.version === saved.po?.template) || templates.at(-1),
+    vendors: Object.fromEntries(Object.entries(saved.vendorIds).map(([stage, id]) => [stage, vendors.find((v) => v.id === id)?.name])) };
   const work = workOf(site.reports);
-  const plan = site.startDate ? schedule(site, work) : null;
+  const plan = site.startDate && site.siteType ? schedule(site, work) : null;
   const progress = plan ? Object.fromEntries(plan.stages.map((s) => [s.id, s.limit * doneOf(s)])) : {};
   const actual = plan?.stages.every((s) => s.done) ? 100 : sum(Object.values(progress), (x) => x);
   const released = plan ? plan.stages.filter((s) => site.payments[s.id]?.releasedOn)
@@ -182,13 +183,15 @@ export function derive(saved, me, templates, role) {
   const running = begun && actual < 100;
   const expected = begun ? forecast(site, work, today) : plan;
   const late = begun ? daysLate(expected) : 0;
+  const paid = sum(Object.values(site.payments), (p) => (p.releasedOn ? p.amount : 0));
   return {
-    ...site, me, role, mine: role === 'executive' && site.executive === me, today, plan, expected, progress, actual, day, released, running, late,
+    ...site, me: me.name, role, mine: role === 'executive' && site.executiveId === me.id, today, plan, expected, progress, actual, day, released, running, late,
     lost: expected?.lost || 0, saved: expected?.saved || 0, vendorNames: vendorsOf(site.vendors),
     overdue: running ? overdue(plan, today) : [],
     missing: begun ? missingDays(site, plan, today) : [],
-    paid: sum(Object.values(site.payments), (p) => (p.releasedOn ? p.amount : 0)),
+    paid,
     overBy: sum(released, (p) => p.overBy),
+    paidPct: site.budget ? (paid / site.budget) * 100 : 0,
     planned: plan ? plannedPct(plan, day) : 0,
     status: statusOf(site, plan, actual, late, today),
     canIssue: !site.po && Boolean(site.gfcOn) && site.startStatus === 'approved',

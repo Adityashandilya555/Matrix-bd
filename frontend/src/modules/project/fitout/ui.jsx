@@ -38,19 +38,21 @@ export function Popup({ title, side = false, wide = false, onClose, children }) 
 
 export const Drawer = (props) => <Popup side {...props} />;
 
-// Asks before doing something. `yes` names what the button does.
+// Asks before doing something. `yes` names what the button does. `onYes` gets the
+// function that closes it, to call once it is done.
 export const Confirm = ({ title, text, yes, onYes, onClose }) => (
   <Popup title={title} onClose={onClose}>
     <p className="vp-muted">{text}</p>
     <div className="fo-pop-foot"><button type="button" className="vp-btn big" onClick={onClose}>Cancel</button>
-      <button type="button" className="vp-btn primary big" onClick={() => { onYes(); onClose(); }}>{yes}</button></div>
+      <button type="button" className="vp-btn primary big" onClick={() => onYes(onClose)}>{yes}</button></div>
   </Popup>
 );
 
 // Adding or changing one thing. `fields` is [{ key, label, type, half, ... }]: `half`
 // puts two on a line, 'wide' not on a phone; `clean` tidies what is typed and `fills`
 // gives other fields to fill in with it. `hint` and `wrong` get what is typed so far;
-// `wrong` answers [field, why], and until it is put right nothing can be saved.
+// `wrong` answers [field, why], and until it is put right nothing can be saved. `onSave`
+// gets the values and the function that closes it, to call once they are saved.
 export function FormPopup({ title, yes, fields, value, hint, wrong, onSave, onClose }) {
   const [v, setV] = React.useState(value);
   const set = (key, x) => setV((was) => ({ ...was, [key]: x, ...fields.find((f) => f.key === key).fills?.(x) }));
@@ -63,7 +65,7 @@ export function FormPopup({ title, yes, fields, value, hint, wrong, onSave, onCl
   React.useEffect(() => { if (first) document.getElementById(first)?.focus(); }, [first]);
   return (
     <Popup title={title} onClose={onClose}>
-      <form className="fo-form" onSubmit={(e) => { e.preventDefault(); onSave(trimmed()); onClose(); }}>
+      <form className="fo-form" onSubmit={(e) => { e.preventDefault(); onSave(trimmed(), onClose); }}>
         {fields.filter((f) => f.type !== 'tick').map(({ key, label, type, half, options, clean = (x) => x, fills: _fills, ...rest }) => {
           const props = { id: `fo-f-${key}`, className: 'vp-input', ...rest, ...(bad === key && { 'aria-invalid': true, 'aria-describedby': `fo-f-${key}-why` }) };
           return (
@@ -166,3 +168,15 @@ export function StageBar({ parts, late }) {
     </div>
   );
 }
+
+// The frame of both fit-out pages: what it says while everything loads or when that
+// failed, and why something was not saved. `store` is what useFitout.js answers.
+export const Frame = ({ store, children }) => (
+  <div className="vp-root vp-embedded fo" aria-busy={Boolean(store.busy)}><div className="vp-stack fo-page fo-shell">
+    {store.sites ? children : store.error
+      ? <div className="fo-none" role="alert"><p>The sites could not be loaded. {store.error}</p><button type="button" className="vp-btn big" onClick={store.reload}>Try again</button></div>
+      : <p className="fo-none" role="status">Loading the sites</p>}
+    {store.problem && <Popup title="Not saved" onClose={store.dismiss}><p>{store.problem}</p>
+      <div className="fo-pop-foot"><button type="button" className="vp-btn primary big" onClick={store.dismiss}>OK</button></div></Popup>}
+  </div></div>
+);

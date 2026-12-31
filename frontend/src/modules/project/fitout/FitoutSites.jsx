@@ -47,11 +47,11 @@ function Figures({ all, group, setGroup, onMoney }) {
 }
 
 const Done = ({ s, word = ' done' }) => <StatusPill tone={s.actual > 0 ? 'ok' : 'muted'}>{whole(s.actual)}%{word}</StatusPill>;
-const paidPct = (s) => Math.round((s.paid / s.budget) * 100);
+const paidPct = (s) => Math.round(s.paidPct);
 const Paid = ({ s, word = ' paid' }) => <StatusPill tone={s.overBy > 0 ? 'bad' : s.paid > 0 ? 'paid' : 'muted'}>{paidPct(s)}%{word}</StatusPill>;
 const Over = ({ s }) => s.overBy > 0 && <StatusPill tone="bad">{money(s.overBy)} over limit</StatusPill>;
 // Before a PO there is nothing done or paid, only what the site may cost.
-const Budget = ({ s }) => !approved(s) && s.budget && <StatusPill tone="paid">{money(s.budget)} budget</StatusPill>;
+const Budget = ({ s }) => !approved(s) && s.budget > 0 && <StatusPill tone="paid">{money(s.budget)} budget</StatusPill>;
 
 // What has to happen before the work, in order: GFC drawings, initiation date, PO.
 function Steps({ s }) {
@@ -68,7 +68,7 @@ function SiteCard({ s, onOpen }) {
   return (
     <li className="fo-card">
       <div className="fo-card-top"><h3><button type="button" onClick={() => onOpen(s.id)}>{s.name}</button></h3><Status s={s} /><Icon name="chevron" size={16} /></div>
-      <div className="fo-card-foot"><p className="fo-place"><Icon name="pin" size={15} />{s.city} · {SITE_TYPE[s.siteType]}</p><Budget s={s} /></div>
+      <div className="fo-card-foot"><p className="fo-place"><Icon name="pin" size={15} />{[s.city, SITE_TYPE[s.siteType]].filter(Boolean).join(' · ')}</p><Budget s={s} /></div>
       <Lead s={s} />
       {approved(s) ? (<>
         <StageBar late={s.late > 0} parts={s.plan.stages.map((st) => s.progress[st.id] / st.limit)} />
@@ -142,7 +142,7 @@ function MoneyPopup({ kind, all, onOpen, onClose }) {
         : <section className="fo-part line"><h3>By site</h3>
           <ul className="fo-list-rows">{[...sites].sort((a, b) => (b.budget - b.paid) - (a.budget - a.paid)).map((s) => (
             <li key={s.id}><button type="button" onClick={() => onOpen(s.id)}>
-              <span><b>{s.name}</b><span className="vp-muted">{s.paid ? `${inr(s.paid)} paid` : 'Nothing paid yet'} of {inr(s.budget)}</span>{s.overBy > 0 && <span className="vp-late">{money(s.overBy)} over stage limits</span>}<Bar tone={s.overBy > 0 ? 'over' : 'paid'} value={paidPct(s)} /></span>
+              <span><b>{s.name}</b><span className="vp-muted">{s.paid ? `${inr(s.paid)} paid` : 'Nothing paid yet'} of {s.budget ? inr(s.budget) : 'a budget that is not approved yet'}</span>{s.overBy > 0 && <span className="vp-late">{money(s.overBy)} over stage limits</span>}<Bar tone={s.overBy > 0 ? 'over' : 'paid'} value={paidPct(s)} /></span>
               <StatusPill tone="ok">{inr(s.budget - s.paid)} left</StatusPill><Icon name="chevron" size={17} /></button></li>))}</ul></section>}
     </Popup>
   );
@@ -164,7 +164,7 @@ export function Before({ s }) {
 }
 
 // `from` is the vendor it was opened from.
-export function SiteDrawer({ s, from, update, onClose }) {
+export function SiteDrawer({ s, from, act, onClose }) {
   const [open, setOpen, toStage] = useOpenStage();
   return (
     <Drawer title={s.name} onClose={onClose}>
@@ -172,7 +172,7 @@ export function SiteDrawer({ s, from, update, onClose }) {
       {s.po && <div><Link className={`vp-btn big${todo(s).length ? '' : ' primary'}`} to={`?tab=vendors&view=site&site=${s.id}`}>Open site<Icon name="arrow" size={18} /></Link></div>}
       <p className="vp-row"><Status s={s} /><span className="vp-muted">{place(s)}</span></p>
       <Lead s={s} />
-      <ToDo s={s} update={update} onStage={toStage} />
+      <ToDo s={s} act={act} onStage={toStage} />
       <Money s={s} />
       <section className="fo-part line"><h3><Icon name="calendar" size={17} />Project dates</h3><Dates s={s} /></section>
       {s.po ? <section className="fo-part"><h3>Construction stages<StatusPill>{plural(s.plan.stages.length, 'stage')}</StatusPill></h3><Stages s={s} open={open} setOpen={setOpen} /></section>
@@ -185,7 +185,7 @@ export function SiteDrawer({ s, from, update, onClose }) {
 
 const LAYOUTS = [['cards', 'Cards', 'grid'], ['table', 'Table', 'table']];
 
-export default function FitoutSites({ derived, onOpen, update }) {
+export default function FitoutSites({ derived, onOpen, act }) {
   const [group, setGroup] = React.useState('all');
   const [q, setQ] = React.useState('');
   const [layout, setLayout] = React.useState('cards');
@@ -196,7 +196,7 @@ export default function FitoutSites({ derived, onOpen, update }) {
   return (
     <div className="vp-stack fo-admin">
       <Figures all={derived} group={group} setGroup={setGroup} onMoney={setFigure} />
-      <Waiting sites={derived} update={update} onOpen={onOpen} />
+      <Waiting sites={derived} act={act} onOpen={onOpen} />
       <div className="fo-section">
         <h2>Sites</h2><StatusPill>{plural(shown.length, 'site')}</StatusPill>
         {group === 'over' && <button type="button" className="fo-clear" aria-label="Over stage limits, clear this filter" onClick={() => setGroup('all')}>Over stage limits<Icon name="x" size={15} stroke={2} /></button>}
@@ -209,7 +209,8 @@ export default function FitoutSites({ derived, onOpen, update }) {
         <div className="fo-segment" role="group" aria-label="Show sites as">{LAYOUTS.map(([k, l, icon]) => (
           <button key={k} type="button" aria-label={l} title={l} aria-pressed={layout === k} onClick={() => setLayout(k)}><Icon name={icon} size={18} /></button>))}</div>
       </div>
-      {!shown.length ? <p className="fo-none">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setGroup('all'); }}>Show all sites</button></p>
+      {!derived.length ? <p className="fo-none">No sites yet. A site is listed here once its GFC drawings are in review with Design.</p>
+        : !shown.length ? <p className="fo-none">No site matches. <button type="button" className="fo-link" onClick={() => { setQ(''); setGroup('all'); }}>Show all sites</button></p>
         : layout === 'table' ? <SiteTable sites={shown} onOpen={onOpen} />
           : <ul className="fo-cards">{shown.map((s) => <SiteCard key={s.id} s={s} onOpen={onOpen} />)}</ul>}
       {figure && <MoneyPopup kind={figure} all={derived} onClose={() => setFigure(null)} onOpen={(id, stage) => { setFigure(null); onOpen(id, stage); }} />}

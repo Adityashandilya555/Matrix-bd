@@ -265,12 +265,16 @@ async def _executives(session: AsyncSession, tenant_id: str | UUID) -> list[dict
 
 
 async def overview(session: AsyncSession, *, tenant_id: str | UUID, user: dict) -> dict:
-    """Everything the fit-out screens show. ``earlier`` counts the POs from before the template."""
+    """Everything the fit-out screens show. ``earlier`` counts the POs from before
+    the template, and those of them that wait for the business admin."""
     zone = await _zone(session, tenant_id)
-    earlier = await _rows(session, "SELECT count(*) AS n FROM vendor_projects WHERE tenant_id = :tid AND template_version IS NULL", tid=tenant_id)
+    earlier = await _rows(session, """
+        SELECT count(*) AS count, count(*) FILTER (WHERE status = 'pending') AS waiting FROM vendor_projects
+         WHERE tenant_id = :tid AND template_version IS NULL
+    """, tid=tenant_id)
     return {
         "me": {"id": str(user["sub"]), "name": user.get("name") or user.get("email") or "You"},
-        "today": datetime.now(zone).date(), "earlier": earlier[0]["n"],
+        "today": datetime.now(zone).date(), "earlier": dict(earlier[0]),
         "sites": await _sites(session, tenant_id, zone), "templates": await _templates(session, tenant_id, zone),
         "vendors": await _vendors(session, tenant_id, details=actor_is_business_admin(user)),
         "executives": await _executives(session, tenant_id),

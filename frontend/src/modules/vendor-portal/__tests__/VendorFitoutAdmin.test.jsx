@@ -1,7 +1,6 @@
 // skipcq: JS-0833
-// Fit-out v2 on the Blue Tokai side: accepting a start date while allocating a
-// site, the list surviving a slow response, and forms that keep their input
-// when saving fails.
+// The vendor platform from before the fit-out template, on the Blue Tokai side: the
+// list surviving a slow response, and forms that keep their input when saving fails.
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
@@ -14,67 +13,26 @@ const api = vi.hoisted(() => Object.fromEntries([
   'listSiteAllocations', 'allocateToSite', 'removeFromSite', 'setHandlerChoice', 'listMyVendorSites',
   'approvePo', 'closePo', 'changePoVendor',
 ].map((name) => [name, vi.fn()])));
-const respondInitialization = vi.hoisted(() => vi.fn());
 vi.mock('../../../services/api/vendorAdminApi.js', () => api);
-vi.mock('../../../services/api/projectApi.js', () => ({ respondInitialization }));
+// The vendor list with its codes is part of this page only while vendors can sign in.
+const login = vi.hoisted(() => ({ visible: true }));
+vi.mock('../../../router/routes.js', async (original) => Object.defineProperty({ ...(await original()) }, 'VENDOR_LOGIN_VISIBLE', { get: () => login.visible, enumerable: true }));
 vi.mock('../../../state/SessionContext.jsx', () => ({ useSession: () => ({ role: 'supervisor' }) }));
 
-const { default: VendorFitoutPage } = await import('../../project/VendorFitoutPage.jsx');
 const { default: FitoutBoard } = await import('../FitoutBoard.jsx');
 const { default: SiteAllocations } = await import('../SiteAllocations.jsx');
 const { default: VendorSitesBell } = await import('../../shared/chrome/VendorSitesBell.jsx');
 const { default: VendorsTab } = await import('../../business-admin/vendors/VendorsTab.jsx');
 
-const SITE = { siteId: 's1', caCode: 'CA-201', name: 'Indiranagar', city: 'Bengaluru', model: 'Kiosk', inPipeline: true,
-  startDate: '2026-12-20', startStatus: 'proposed', budget: null, openProjects: 0 };
 const project = (name) => ({ id: name, name, siteType: 'mall', scheduleStatus: 'ontrack', day: 1, duration: 70, actualPct: 0, plannedPct: 0 });
 
 beforeEach(() => {
+  login.visible = true;
   Object.values(api).forEach((f) => f.mockReset());
-  respondInitialization.mockReset();
   api.listVendors.mockResolvedValue({ vendors: [{ id: 'v1', name: 'Shreeji', status: 'active' }] });
   api.listVendorProjects.mockResolvedValue({ projects: [] });
   api.listSiteAllocations.mockResolvedValue({ people: [], vendors: [] });
   api.listVendorPending.mockResolvedValue({ pending: [], pos: [] });
-});
-
-const pickSite = async (site) => {
-  api.listSiteOptions.mockResolvedValue({ sites: [site] });
-  render(<VendorFitoutPage />);
-  fireEvent.focus(screen.getByLabelText(/Search sites by CA code/));
-  fireEvent.click(await screen.findByRole('option', { name: /Indiranagar/ }));
-};
-
-describe('allocating a site', () => {
-  it('unlocks the form from the accept response, without searching again', async () => {
-    respondInitialization.mockResolvedValue({ initializationStatus: 'approved', initializationDate: '2026-12-20' });
-    await pickSite(SITE);
-    const searches = api.listSiteOptions.mock.calls.length;
-    api.listSiteOptions.mockRejectedValue(new Error('offline'));
-    fireEvent.click(screen.getByRole('button', { name: /Accept start date/ }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Allocate site' })).toBeEnabled());
-    expect(screen.getByLabelText('Planned start')).toHaveValue('2026-12-20');
-    expect(api.listSiteOptions).toHaveBeenCalledTimes(searches);
-  });
-
-  it('offers Accept only for a proposed date, the one state the API accepts', async () => {
-    await pickSite({ ...SITE, startStatus: 'submitted' });
-    expect(await screen.findByText('No accepted project start date.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Accept start date/ })).toBeNull();
-  });
-
-  it('says the business admin has to approve it first', async () => {
-    await pickSite({ ...SITE, startStatus: 'approved' });
-    fireEvent.change(screen.getByLabelText('Vendor'), { target: { value: 'v1' } });
-    api.createVendorProject.mockResolvedValue({ id: 'p1', status: 'pending' });
-    fireEvent.click(screen.getByRole('button', { name: 'Allocate site' }));
-    expect(await screen.findByText(/Indiranagar sent to the business admin for approval/)).toBeInTheDocument();
-  });
-
-  it('keeps the search within the 80 characters the API allows', () => {
-    render(<VendorFitoutPage />);
-    expect(screen.getByLabelText(/Search sites by CA code/)).toHaveAttribute('maxlength', '80');
-  });
 });
 
 it('ignores a slow earlier list that arrives after a newer one', async () => {
@@ -307,6 +265,7 @@ describe('the bell in the Matrix header', () => {
   });
 
   it('says where each site stands without asking anyone to file, and refreshes when the person comes back', async () => {
+    login.visible = false;
     api.listMyVendorSites.mockResolvedValue({ items: mine });
     render(<VendorSitesBell />);
     fireEvent.click(await screen.findByRole('button', { name: 'My vendor sites' }));

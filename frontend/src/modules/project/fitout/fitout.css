@@ -350,3 +350,7 @@ button.fo-figure { cursor: pointer; transition: box-shadow .15s ease; } button.f
   .fo-template .fo-trow .fo-dots { margin-block: 0; } .fo-items .fo-titem { min-height: 60px; } .fo-titem, .fo-items .fo-titem { display: grid; grid-template-columns: minmax(0, 1fr) 44px; align-content: center; gap: 0 8px; padding: 10px 4px 10px 16px; } .fo-titem > .fo-dots { grid-area: 1 / 2 / span 2; } .fo-titem > .fo-tpills { grid-area: 2 / 1; justify-content: flex-start; margin-top: 6px; }
   .fo-items-top { padding-right: 4px; } .fo-sections button { padding-left: 10px; } .fo-split { grid-template-columns: minmax(0, 1fr); } .fo-save { flex-wrap: wrap; padding: 12px; } .fo-save p { flex: 1 0 100%; } .fo-save .vp-btn { flex: 1; }
 }
+
+/* While something is being saved. Pressing again does nothing until it is answered. */
+.fo[aria-busy="true"] { cursor: progress; }
+.fo[aria-busy="true"] .vp-btn.primary { opacity: .65; cursor: progress; }

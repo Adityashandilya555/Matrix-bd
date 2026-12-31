@@ -11,6 +11,7 @@ const RIYA = { role: 'supervisor', user: { name: 'Riya Sharma' } };
 const KABIR = { role: 'exec', user: { name: 'Kabir Sethi' } };
 let session;
 vi.mock('../../../../state/SessionContext.jsx', () => ({ useSession: () => session }));
+vi.stubEnv('VITE_USE_MOCK', 'true'); // the sample
 const { default: FitoutTab } = await import('../FitoutTab.jsx');
 const { default: FitoutAdmin } = await import('../FitoutAdmin.jsx');
 
@@ -33,7 +34,7 @@ describe('fit-out tab', () => {
       await user.click(within(screen.getByRole('dialog', { name: 'Send the payment back' })).getByRole('button', { name: 'Send back' }));
     };
     session = KABIR;
-    let page = renderAt('?site=s4'); // budget ₹31,00,000, stage 2 limit 40% = ₹12,40,000
+    let page = renderAt('?fitout=s4'); // budget ₹31,00,000, stage 2 limit 40% = ₹12,40,000
     await user.click(stageButton(/Civil and MEP first fix/));
     const amount = screen.getByLabelText(/Amount for Kaveri/);
     fireEvent.change(amount, { target: { value: '1900000' } }); // 90% of the budget less ₹9,30,000 already paid
@@ -51,7 +52,7 @@ describe('fit-out tab', () => {
     page.unmount();
 
     session = RIYA;
-    page = renderAt('?site=s4');
+    page = renderAt('?fitout=s4');
     await user.click(screen.getByRole('button', { name: 'Approve: ₹13,00,000 for stage 2' }));
     expect(screen.getByText(/approved, now with the business admin/, { selector: '[role=status]' })).toBeInTheDocument();
     page.unmount();
@@ -63,14 +64,14 @@ describe('fit-out tab', () => {
     page.unmount();
 
     session = KABIR;
-    page = renderAt('?site=s4');
+    page = renderAt('?fitout=s4');
     expect(screen.getByText('Business admin: Share the new rate card')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Open stage 2' }));
     expect(screen.getByLabelText(/Amount for Kaveri/)).toHaveValue('1300000');
     await user.click(screen.getByRole('button', { name: 'Ask for ₹13,00,000' }));
     page.unmount();
     session = RIYA;
-    page = renderAt('?site=s4');
+    page = renderAt('?fitout=s4');
     await user.click(screen.getByRole('button', { name: 'Approve: ₹13,00,000 for stage 2' }));
     page.unmount();
 
@@ -93,7 +94,7 @@ describe('fit-out tab', () => {
 
   it('lets the supervisor approve a finished stage or send it back, and choose the executive', async () => {
     const user = userEvent.setup();
-    let page = renderAt('?site=s10'); // stage 3 is finished
+    let page = renderAt('?fitout=s10'); // stage 3 is finished
     await user.click(screen.getByRole('button', { name: 'Send back: Stage 3 is finished' }));
     await user.type(screen.getByLabelText('Reason'), 'Second coat is patchy');
     await user.click(within(screen.getByRole('dialog', { name: 'Send stage 3 back' })).getByRole('button', { name: 'Send back' }));
@@ -101,21 +102,21 @@ describe('fit-out tab', () => {
     page.unmount();
 
     session = KABIR; // Meera Nair is on this site
-    page = renderAt('?site=s10');
+    page = renderAt('?fitout=s10');
     expect(screen.queryByRole('button', { name: 'Add daily update' })).toBeNull();
     expect(screen.queryByText('Riya Sharma: Second coat is patchy')).toBeNull();
     page.unmount();
     session = RIYA;
-    page = renderAt('?site=s10');
+    page = renderAt('?fitout=s10');
     await user.selectOptions(screen.getByLabelText('Executive who fills in the daily updates'), 'Kabir Sethi');
     page.unmount();
     session = KABIR;
-    page = renderAt('?site=s10');
+    page = renderAt('?fitout=s10');
     expect(screen.getByRole('button', { name: 'Add daily update' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Send again: Stage 3 was sent back' }));
     page.unmount();
     session = RIYA;
-    renderAt('?site=s10');
+    renderAt('?fitout=s10');
     await user.click(screen.getByRole('button', { name: 'Approve stage: Stage 3 is finished' }));
     await user.click(stageButton(/Interior finishes and carpentry/));
     expect(screen.getByText(/^Approved by Riya Sharma on/, { selector: '.fo-ok' })).toBeInTheDocument();
@@ -153,11 +154,11 @@ describe('fit-out tab', () => {
     await issuePo(user);
     page.unmount();
     session = RIYA;
-    renderAt('?site=s1');
+    renderAt('?fitout=s1');
     await user.click(screen.getByRole('button', { name: 'Approve PO: PO for ₹26,50,000' }));
-    expect(screen.getByLabelText('Executive who fills in the daily updates')).toHaveValue('Kabir Sethi');
+    expect(screen.getByLabelText('Executive who fills in the daily updates')).toHaveDisplayValue('Kabir Sethi');
     await user.click(stageButton(/Equipment, fixtures/));
-    expect(screen.getByLabelText('Vendor for this stage')).toHaveValue('Northline Fitouts');
+    expect(screen.getByLabelText('Vendor for this stage')).toHaveDisplayValue('Northline Fitouts');
   });
 
   it('shows the business admin the figures of all sites, filters by them, and opens a site', async () => {
@@ -206,7 +207,7 @@ describe('fit-out tab', () => {
   it('records how much of each activity is done, asks for extra days when due work is not finished, and tells the business admin', async () => {
     const user = userEvent.setup();
     session = KABIR;
-    const page = renderAt('?site=s3'); // day 17: 1.2 saved a day, 2.2 lost one, 2.4 ends today
+    const page = renderAt('?fitout=s3'); // day 17: 1.2 saved a day, 2.2 lost one, 2.4 ends today
     expect(screen.getByText('On time')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add daily update' }));
     const row = within(screen.getByText('Flooring tile works and sub-base prep', { selector: 'b' }).closest('li'));
@@ -267,7 +268,7 @@ describe('fit-out tab', () => {
   it('fills in a missed day as things stood then, and pulls later work forward when it finished early', async () => {
     const user = userEvent.setup();
     session = KABIR;
-    renderAt('?site=s4&tab=report'); // day 5: 1.2 was due yesterday, and yesterday has no update
+    renderAt('?fitout=s4&tab=report'); // day 5: 1.2 was due yesterday, and yesterday has no update
     expect(screen.getByText('Late · 1 day')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /^Fill in/ }));
     await user.click(screen.getByRole('button', { name: /^Mark finished: Demolition/ }));
@@ -284,7 +285,7 @@ describe('fit-out tab', () => {
   it('lists only work that can have started, and lets someone report later work early', async () => {
     const user = userEvent.setup();
     session = KABIR;
-    renderAt('?site=s4'); // 1.2 was due yesterday and nobody said it is finished
+    renderAt('?fitout=s4'); // 1.2 was due yesterday and nobody said it is finished
     await user.click(screen.getByRole('button', { name: 'Add daily update' }));
     const listed = () => screen.getAllByRole('slider', { name: /^How much of/ }).map((x) => x.getAttribute('aria-label'));
     expect(listed()).toEqual(['How much of Demolition and malba removal is done']);
@@ -304,7 +305,7 @@ describe('fit-out tab', () => {
 
   it('shows NSO items in the checklist and lets Projects tick them', async () => {
     const user = userEvent.setup();
-    renderAt('?site=s3&tab=checklist');
+    renderAt('?fitout=s3&tab=checklist');
     await user.click(screen.getByRole('button', { name: 'NSO' }));
     await user.click(screen.getByRole('checkbox', { name: /Google Maps onboarding/ }));
     expect(screen.getByRole('checkbox', { name: /Google Maps onboarding.*by Riya Sharma/ })).toBeChecked();
@@ -403,7 +404,7 @@ describe('fit-out tab', () => {
     admin.unmount();
 
     session = KABIR;
-    const old = renderAt('?site=s3');
+    const old = renderAt('?fitout=s3');
     await user.click(screen.getByRole('button', { name: 'Add daily update' }));
     expect(screen.queryByLabelText('Weather')).toBeNull();
     expect(screen.getByText(/Template version 1/)).toBeInTheDocument();
