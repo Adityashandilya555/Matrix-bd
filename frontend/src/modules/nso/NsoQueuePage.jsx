@@ -7,8 +7,9 @@ import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { getNsoQueue } from '../../services/api/nsoApi.js';
 import { nsoSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const STATUS_LABELS = {
   pending: 'Pending',
@@ -101,16 +102,17 @@ export default function NsoQueuePage() {
   // "View more" batch pager — `total` is the server COUNT(*) of the whole NSO
   // queue (drives the headline "In NSO" tile); `items` are the rows loaded so
   // far. Per-stage tiles count over the loaded rows.
-  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getNsoQueue({ limit, offset }));
   // 'all' | 'property' | 'licenses' | 'complete' — KPI tile filter.
   const [filter, setFilter] = React.useState('all');
-  // Search + filter bar above the table. Client-side over the loaded rows, the
-  // same way the KPI tiles and the other modules' filter bars work.
+  // Search + filter bar above the table. Client-side, so using any of it loads
+  // the remaining batches and it covers the whole queue.
   const [query, setQuery] = React.useState('');
   const [cityFilter, setCityFilter] = React.useState('all');
   const [projectFilter, setProjectFilter] = React.useState('all');
   const [stageFilter, setStageFilter] = React.useState('all');
+  const filtersActive = Boolean(query.trim()) || cityFilter !== 'all' || projectFilter !== 'all' || stageFilter !== 'all';
+  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
+    usePagedList(({ limit, offset }) => getNsoQueue({ limit, offset }), { loadAll: filtersActive || filter !== 'all' });
   const focusId = useFocusSite();
 
   // HashRouter: query params live in the hash — always read via useLocation.
@@ -168,8 +170,6 @@ export default function NsoQueuePage() {
     [items],
   );
 
-  const needle = query.trim().toLowerCase();
-  const filtersActive = Boolean(needle) || cityFilter !== 'all' || projectFilter !== 'all' || stageFilter !== 'all';
   const clearFilters = () => {
     setQuery(''); setCityFilter('all'); setProjectFilter('all'); setStageFilter('all');
   };
@@ -182,9 +182,8 @@ export default function NsoQueuePage() {
     if (cityFilter !== 'all' && item.city !== cityFilter) return false;
     if (projectFilter !== 'all' && item.projectStatus !== projectFilter) return false;
     if (stageFilter !== 'all' && stageOf(item) !== stageFilter) return false;
-    if (!needle) return true;
-    return `${item.siteCode || ''} ${item.siteName || ''} ${item.city || ''}`.toLowerCase().includes(needle);
-  }), [items, filter, cityFilter, projectFilter, stageFilter, needle]);
+    return matchesSearch(query, [item.siteCode, item.siteName, item.city]);
+  }), [items, filter, cityFilter, projectFilter, stageFilter, query]);
   const COLS = '120px minmax(220px, 1fr) 130px 150px 160px 110px';
 
   return (
@@ -360,7 +359,7 @@ export default function NsoQueuePage() {
             ))}
             {visibleItems.length === 0 && (
               <div style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-body)', fontSize: 13 }}>
-                No NSO sites match this filter.
+                {emptySearchText('No NSO sites match this filter.', { hasMore, error })}
               </div>
             )}
           </div>

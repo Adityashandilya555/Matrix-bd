@@ -5,7 +5,7 @@ import Avatar from '../shared/primitives/Avatar.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useLaunchSites } from '../../hooks/useLaunchSites.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useSession } from '../../state/SessionContext.jsx';
 import { filterByScope } from '../../rbac/scope.js';
 import { getLaunchQueue } from '../../services/api/launchApprovalApi.js';
@@ -17,6 +17,7 @@ import LaunchReviewModal from './LaunchReviewModal.jsx';
 import ClosureDetailsDrawer from './ClosureDetailsDrawer.jsx';
 import { keyActivate } from '../../lib/a11y.js';
 import { displayCode } from '../../lib/displayCode.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // LaunchPage — BD-facing page for the post-NSO validation loop.
 //
@@ -100,6 +101,8 @@ export default function LaunchPage() {
   const [range, setRange] = React.useState({ from: '', to: '' });
   const [tab, setTab] = React.useState('nso');
   const selectTab = (key) => { setTab(key); setQ(''); };
+  // Searching a paged tab loads its remaining batches, so it covers every site.
+  const needle = q.trim().toLowerCase();
 
   // Launch-approval rows (Review + Launched tabs) — "View more" batch pager.
   // `total` is the server COUNT(*) of all launch-approval rows; the creator /
@@ -113,7 +116,7 @@ export default function LaunchPage() {
     loadingMore: approvalLoadingMore,
     loadMore: loadMoreApprovals,
     reload: loadApprovals,
-  } = usePagedList(({ limit, offset }) => getLaunchQueue({ limit, offset }));
+  } = usePagedList(({ limit, offset }) => getLaunchQueue({ limit, offset }), { loadAll: tab === 'launched' && Boolean(needle) });
   const approvalLoading = approvalStatus === 'loading';
 
   // Financial closure is a supervisor concern on this page; executives do not see
@@ -130,6 +133,7 @@ export default function LaunchPage() {
     items: fcItems,
     total: fcTotal,
     status: fcStatus,
+    error: fcError,
     hasMore: fcHasMore,
     loadingMore: fcLoadingMore,
     loadMore: loadMoreFc,
@@ -142,20 +146,16 @@ export default function LaunchPage() {
     return r;
   // Refetch when the role resolves after mount, and when the filter changes —
   // it is a server filter now, not a client-side split.
-  }, { deps: [isSupervisor, fcFilter] });
+  }, { deps: [isSupervisor, fcFilter], loadAll: tab === 'closure' && Boolean(needle) });
 
   const [review, setReview] = React.useState(null); // { siteId, role: 'exec' | 'supervisor' }
   const [closureDetail, setClosureDetail] = React.useState(null); // site_id
 
   // Scope filter for exec view (NSO sites tab)
   const rows = isExec ? filterByScope(allRows, role, user) : allRows;
-  const needle = q.trim().toLowerCase();
   const filtered = rows.filter((site) => {
-    if (needle) {
-      const owner = site.createdBy?.name || site.createdBy || '';
-      const hay = `${site.caCode || ''} ${site.code || ''} ${site.name || ''} ${site.city || ''} ${owner}`.toLowerCase();
-      if (!hay.includes(needle)) return false;
-    }
+    const owner = site.createdBy?.name || site.createdBy;
+    if (!matchesSearch(q, [site.caCode, site.code, site.name, site.city, owner])) return false;
     return inRange(site.updatedAt, range.from, range.to);
   });
   const dateActive = !!(range.from || range.to);
@@ -179,17 +179,14 @@ export default function LaunchPage() {
   // Shared by both queue tables. The launch queue is a raw snake_case
   // pass-through while the closure queue is camelCased by its adapter, so each
   // field is read under either spelling.
-  const matchesQuery = (row, extra = '') => {
-    if (!needle) return true;
-    const code = row.ca_code || row.caCode || row.site_code || row.siteCode || '';
-    const name = row.site_name || row.siteName || '';
-    return `${code} ${name} ${row.city || ''} ${extra}`.toLowerCase().includes(needle);
-  };
+  const matchesQuery = (row, extra) => matchesSearch(q, [
+    row.ca_code || row.caCode || row.site_code || row.siteCode, row.site_name || row.siteName, row.city, extra,
+  ]);
 
   const launchedFiltered = launchedItems.filter((i) => matchesQuery(i));
 
   // Already the right bucket — the server filtered it — so only the search box
-  // narrows further, and it reaches the loaded rows only (see the empty state).
+  // narrows further.
   const fcFiltered = fcItems.filter((r) => matchesQuery(r, pendingWith(r)));
 
   const showReview = isExec || isSupervisor;
@@ -373,7 +370,9 @@ export default function LaunchPage() {
             ))}
             {!approvalLoading && launchedFiltered.length === 0 && (
               <div style={{ padding: 48, textAlign: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-body)', fontSize: 13 }}>
-                {needle ? 'No launched sites match your search.' : 'No sites have been launched yet.'}
+                {needle
+                  ? emptySearchText('No launched sites match your search.', { hasMore: approvalHasMore, error: approvalError })
+                  : 'No sites have been launched yet.'}
               </div>
             )}
             {/* Pager loads more of all launch-approval rows; the launched bucket
@@ -451,11 +450,7 @@ export default function LaunchPage() {
               {fcStatus === 'ready' && fcFiltered.length === 0 && (
                 <div style={{ padding: 48, textAlign: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-body)', fontSize: 13 }}>
                   {needle
-                    // Search runs over the loaded rows only, so say so rather than
-                    // report an absence that has not been established.
-                    ? (fcHasMore
-                      ? `No match in the ${fcItems.length} loaded — use “View more” to search the rest.`
-                      : 'No closures match your search.')
+                    ? emptySearchText('No closures match your search.', { hasMore: fcHasMore, error: fcError })
                     : fcFilter === 'closed' ? 'No closed sites yet.' : 'No sites are in financial closure.'}
                 </div>
               )}

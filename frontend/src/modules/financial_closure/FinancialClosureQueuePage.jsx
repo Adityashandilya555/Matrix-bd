@@ -2,15 +2,17 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import SubFilterPill from '../shared/primitives/SubFilterPill.jsx';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useSession } from '../../state/SessionContext.jsx';
 import { getFCQueue } from '../../services/api/financialClosureApi.js';
 import { projectFinancialClosureSiteRoute } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 import { formatINR, formatVariation, variationTone } from '../../lib/budgetMetrics.js';
 import { TABULAR } from '../business-admin/ui/kit.jsx';
 import {
@@ -44,10 +46,13 @@ export default function FinancialClosureQueuePage() {
   const navigate = useNavigate();
   const { role } = useSession();
   // "View more" batch pager — `total` is the server COUNT(*) of the whole queue;
-  // `items` are the rows loaded so far (client status filter operates over these).
-  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getFCQueue({ limit, offset }));
+  // `items` are the rows loaded so far. Search and the status filter run over
+  // these, so using either loads the remaining batches.
   const [statusFilter, setStatusFilter] = React.useState('all');
+  const [search, setSearch] = React.useState('');
+  const narrowed = Boolean(search.trim()) || statusFilter !== 'all';
+  const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
+    usePagedList(({ limit, offset }) => getFCQueue({ limit, offset }), { loadAll: narrowed });
 
   useFocusSite();
 
@@ -63,13 +68,14 @@ export default function FinancialClosureQueuePage() {
   const COLS = '110px minmax(180px, 1fr) 110px 120px 120px 120px 130px';
   const MIN_TABLE_W = 890 + 6 * 12 + 32;
 
+  const found = items.filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city, row.allocatedToName]));
   const statusCounts = STATUS_FILTERS.reduce((acc, f) => {
-    acc[f.key] = items.filter((row) => row.financialClosureStatus === f.key).length;
+    acc[f.key] = found.filter((row) => row.financialClosureStatus === f.key).length;
     return acc;
   }, {});
   const visibleItems = statusFilter === 'all'
-    ? items
-    : items.filter((row) => row.financialClosureStatus === statusFilter);
+    ? found
+    : found.filter((row) => row.financialClosureStatus === statusFilter);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, height: 'calc(100vh - 152px)', minHeight: 400 }}>
@@ -93,11 +99,15 @@ export default function FinancialClosureQueuePage() {
 
         {status === 'ready' && items.length > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {STATUS_FILTERS.filter((f) => statusCounts[f.key] > 0 || f.key === statusFilter).map((f) => (
+            <SearchBox value={search} onChange={setSearch} placeholder="Search code, site, city, person…"/>
+            {/* A status nobody has loaded yet still gets its pill while more batches remain. */}
+            {STATUS_FILTERS.filter((f) => (
+              hasMore || f.key === statusFilter || items.some((row) => row.financialClosureStatus === f.key)
+            )).map((f) => (
               <SubFilterPill
                 key={f.key}
                 label={f.label}
-                count={statusCounts[f.key]}
+                count={statusCounts[f.key] || (hasMore ? undefined : 0)}
                 color={f.color}
                 active={statusFilter === f.key}
                 onClick={() => setStatusFilter((s) => (s === f.key ? 'all' : f.key))}
@@ -110,8 +120,8 @@ export default function FinancialClosureQueuePage() {
           <div className="zm-glass" style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)' }}>
             <Icon name="box" size={20}/>
             <p style={{ margin: '12px 0 0' }}>
-              {statusFilter !== 'all' && items.length > 0
-                ? 'No sites match the current status filter.'
+              {narrowed && items.length > 0
+                ? emptySearchText(search.trim() ? `No sites match “${search.trim()}”.` : 'No sites match the current status filter.', { hasMore, error })
                 : 'No launched sites are waiting for Financial Closure right now.'}
             </p>
           </div>

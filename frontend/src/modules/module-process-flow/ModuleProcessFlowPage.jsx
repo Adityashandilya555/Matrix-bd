@@ -2,6 +2,8 @@ import React from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SubFilterPill from '../shared/primitives/SubFilterPill.jsx';
+import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import {
   listLegalHistory,
 } from '../../services/api/legalApi.js';
@@ -16,8 +18,10 @@ import {
   projectProcessFlowSiteRoute,
   nsoProcessFlowSiteRoute,
 } from '../../router/routes.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const CONFIG = {
   legal: {
@@ -301,36 +305,16 @@ function StageDiagram({ stages }) {
   );
 }
 
-function FlowLegend() {
-  return (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      {[
-        ['complete', 'Complete'],
-        ['active', 'Active / pending'],
-        ['queued', 'Queued'],
-      ].map(([state, label]) => {
-        const colors = stageStyle(state);
-        return (
-          <span key={state} style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            height: 26,
-            padding: '0 9px',
-            borderRadius: 999,
-            border: `1px solid ${colors.border}`,
-            background: colors.background,
-            color: 'var(--zm-fg-2)',
-            fontSize: 11,
-            fontWeight: 800,
-          }}>
-            <span style={{ width: 8, height: 8, borderRadius: 999, background: colors.color }} />
-            {label}
-          </span>
-        );
-      })}
-    </div>
-  );
+// Filters on this module's own node, so a row lands in the group its diagram shows.
+const STATE_FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'complete', label: 'Complete' },
+  { key: 'active', label: 'Active / pending' },
+  { key: 'queued', label: 'Queued' },
+];
+
+function moduleState(moduleKey, item) {
+  return buildStages(item).find((stage) => stage.id === moduleKey)?.state;
 }
 
 function StatusChip({ value }) {
@@ -369,24 +353,18 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
   useFocusSite();
 
   const [query, setQuery] = React.useState('');
-  const [listState, setListState] = React.useState({ status: 'loading', items: [], error: null });
+  const [stateFilter, setStateFilter] = React.useState('all');
   const [detailState, setDetailState] = React.useState({ status: 'idle', detail: null, error: null });
-  const listRequestRef = React.useRef(0);
 
-  const loadList = React.useCallback(() => {
-    const requestId = listRequestRef.current + 1;
-    listRequestRef.current = requestId;
-    setListState((prev) => ({ ...prev, status: 'loading', error: null }));
-    config.list('all')
-      .then((data) => {
-        if (requestId !== listRequestRef.current) return;
-        setListState({ status: 'ready', items: data.items || [], error: null });
-      })
-      .catch((err) => {
-        if (requestId !== listRequestRef.current) return;
-        setListState({ status: 'error', items: [], error: err?.detail || err?.message || 'Process flow failed to load.' });
-      });
-  }, [config]);
+  // Search and the state filter run in the browser over loaded rows, so using
+  // either loads the remaining batches and covers every site in the module.
+  const narrowed = Boolean(query.trim()) || stateFilter !== 'all';
+  const {
+    items, total, status, error, hasMore, loadingMore, loadMore, reload: loadList,
+  } = usePagedList(
+    ({ limit, offset }) => config.list('all', { limit, offset }),
+    { deps: [config], loadAll: narrowed },
+  );
 
   const loadDetail = React.useCallback(() => {
     if (!siteId) {
@@ -399,19 +377,16 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
       .catch((err) => setDetailState({ status: 'error', detail: null, error: err?.detail || err?.message || 'Could not load this process flow.' }));
   }, [siteId]);
 
-  React.useEffect(() => { loadList(); }, [loadList]);
   React.useEffect(() => { loadDetail(); }, [loadDetail]);
   useSiteDataRefresh(loadList);
   useSiteDataRefresh(loadDetail, { enabled: Boolean(siteId), siteId });
 
-  const filtered = listState.items.filter((item) => {
-    const needle = query.trim().toLowerCase();
-    if (!needle) return true;
-    return [item.siteCode, item.caCode, item.siteName, item.city, item.submittedByName]
-      .filter(Boolean)
-      .some((value) => String(value).toLowerCase().includes(needle));
+  const filtered = items.filter((item) => {
+    if (stateFilter !== 'all' && moduleState(moduleKey, item) !== stateFilter) return false;
+    return matchesSearch(query, [item.siteCode, item.caCode, item.siteName, item.city, item.submittedByName]);
   });
 
+  const count = narrowed ? filtered.length : total;
   const stages = buildStages(detailState.detail);
 
   return (
@@ -433,6 +408,7 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search site, code, city, or owner..."
+            aria-label="Search site, code, city, or owner"
             style={{
               width: '100%',
               boxSizing: 'border-box',
@@ -445,7 +421,15 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
             }}
           />
         </div>
-        <FlowLegend />
+        {STATE_FILTERS.map(({ key, label }) => (
+          <SubFilterPill
+            key={key}
+            label={label}
+            color={STAGE_COPY[key]?.color}
+            active={stateFilter === key}
+            onClick={() => setStateFilter(key)}
+          />
+        ))}
       </div>
 
       <div style={{
@@ -458,21 +442,26 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
           <div style={{ padding: 16, borderBottom: '1px solid var(--zm-line)' }}>
             <h2 style={{ margin: 0, fontSize: 16 }}>Sites</h2>
             <p style={{ margin: '4px 0 0', color: 'var(--zm-fg-3)', fontSize: 12.5 }}>
-              {listState.status === 'loading' ? 'Loading process flow...' : `${filtered.length} site${filtered.length === 1 ? '' : 's'} in this module`}
+              {status === 'loading'
+                ? 'Loading process flow...'
+                : `${count} site${count === 1 ? '' : 's'} ${narrowed ? 'found' : 'in this module'}`}
             </p>
           </div>
-          {listState.error && (
+          {error && (
             <div style={{ padding: 16, color: 'var(--zm-danger)' }}>
-              {listState.error}
+              {error}
               <button type="button" onClick={loadList} style={{ marginLeft: 12 }}>Retry</button>
             </div>
           )}
-          {!listState.error && filtered.length === 0 && (
+          {status === 'ready' && filtered.length === 0 && (
             <div style={{ padding: 24, color: 'var(--zm-fg-3)' }}>
-              No sites have entered this module yet.
+              {narrowed
+                ? emptySearchText('No sites match this filter.', { hasMore, error })
+                : 'No sites have entered this module yet.'}
             </div>
           )}
-          {!listState.error && filtered.map((item) => {
+          {/* A failed later batch leaves the loaded rows and "View more" in place. */}
+          {status !== 'error' && filtered.map((item) => {
             const active = item.siteId === siteId;
             return (
               <button
@@ -504,6 +493,17 @@ export default function ModuleProcessFlowPage({ moduleKey }) {
               </button>
             );
           })}
+          {status === 'ready' && (
+            <div style={{ padding: '12px 16px' }}>
+              <ViewMoreButton
+                hasMore={hasMore}
+                loadingMore={loadingMore}
+                loaded={items.length}
+                total={total}
+                onClick={loadMore}
+              />
+            </div>
+          )}
         </section>
 
         <section className="zm-glass" style={{ borderRadius: 12, padding: 18, minHeight: 260 }}>

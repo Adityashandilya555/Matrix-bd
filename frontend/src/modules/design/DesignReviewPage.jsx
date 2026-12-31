@@ -305,7 +305,9 @@ export default function DesignReviewPage() {
   const [busy, setBusy] = React.useState(false);
 
   const [team, setTeam] = React.useState([]);
-  const [allocation, setAllocation] = React.useState(null);
+  // undefined = not loaded (or failed to load), null = nobody allocated. The picker
+  // only shows on null, so a failed load can't add a second executive by mistake.
+  const [allocation, setAllocation] = React.useState(undefined);
   const [chosenExec, setChosenExec] = React.useState('');
   // Non-blocking action errors (replaces window.alert, which froze the tab) (#138)
   const [actionError, setActionError] = React.useState(null);
@@ -462,6 +464,10 @@ export default function DesignReviewPage() {
     && r.designStatus !== 'gfc_pending'
     && r.designStatus !== 'approved';
   const canRequestGfc = isSupervisor && readyToSendGfc;
+  // A supervisor uploads when nobody is allocated, or when the site is allocated
+  // to them ("Delegate to self") — only someone else's allocation takes it away.
+  const canSelfUpload = isSupervisor
+    && (!allocation || String(allocation.delegateUserId) === String(myUserId));
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -495,7 +501,9 @@ export default function DesignReviewPage() {
               <Badge label={`Allocated · ${allocation.delegateName || allocation.delegateEmail}`} color="var(--zm-accent)"/>
               <button type="button" disabled={busy} onClick={onRevoke} className="zm-btn-fx" style={{ ...btn('var(--zm-danger)'), opacity: busy ? 0.6 : 1 }}>Revoke</button>
             </div>
-          ) : r.designStatus === 'pending' || r.designStatus === 'allocated' ? (
+          ) : allocation === undefined ? (
+            !teamError && <span style={{ fontSize: 12, color: 'var(--zm-fg-3)' }}>Loading allocation…</span>
+          ) : r.designStatus !== 'approved' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                 <select value={chosenExec} onChange={(e) => setChosenExec(e.target.value)} style={{ ...input, width: 240 }}>
@@ -510,9 +518,11 @@ export default function DesignReviewPage() {
                   <span style={{ fontSize: 12, color: 'var(--zm-fg-3)' }}>No design executives on your team yet.</span>
                 )}
               </div>
-              <span style={{ fontSize: 12, color: 'var(--zm-fg-3)' }}>
-                — or just upload the deliverables below to handle this site yourself (only the admin's GFC approval is then required).
-              </span>
+              {KINDS_BEFORE_GFC.includes(r.currentStage || 'recce') && (
+                <span style={{ fontSize: 12, color: 'var(--zm-fg-3)' }}>
+                  — or just upload the deliverables below to handle this site yourself (only the admin's GFC approval is then required).
+                </span>
+              )}
             </div>
           ) : (
             <Badge label="Handling directly · no executive" color="var(--zm-accent)"/>
@@ -530,7 +540,7 @@ export default function DesignReviewPage() {
             isActive={r.currentStage === kind}
             isExecutive={isExecutive}
             isSupervisor={isSupervisor}
-            canSelfUpload={isSupervisor && !allocation}
+            canSelfUpload={canSelfUpload}
             busy={busy}
             onSubmit={onSubmit}
             onUpload={onUpload}
@@ -602,7 +612,7 @@ export default function DesignReviewPage() {
             isActive={r.currentStage === kind}
             isExecutive={isExecutive}
             isSupervisor={isSupervisor}
-            canSelfUpload={isSupervisor && !allocation}
+            canSelfUpload={canSelfUpload}
             busy={busy}
             onSubmit={onSubmit}
             onUpload={onUpload}

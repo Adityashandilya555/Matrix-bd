@@ -151,6 +151,23 @@ async def test_legal_rejected_sites_batches_lookups(make_session, fake_result):
     assert len(sess.executed) == 3        # was 1 + 2N
 
 
+async def test_legal_queue_batches_lookups_and_names_the_delegate(make_session, fake_result):
+    # The Legal Sites page used to ask for the delegate one request per site.
+    from app.services import legal_service
+
+    sites = [_fake_site(i) for i in range(3)]
+    sess = make_session(
+        fake_result(scalar=3),            # COUNT(*)
+        fake_result(scalars_list=sites),  # outer
+        fake_result(all_rows=[("s0", "Newest", "n@x"), ("s0", "Older", "o@x"), ("s1", None, "mail@x")]),
+        fake_result(scalars_list=[]),     # batched DD
+        fake_result(all_rows=[]),         # batched names
+    )
+    out = await legal_service.svc_legal_queue(sess, tenant_id="t1")
+    assert [i.allocated_to_name for i in out.items] == ["Newest", "mail@x", None]
+    assert len(sess.executed) == 5        # count + outer + delegates + DD + names, regardless of N
+
+
 async def test_legal_history_batches_lookups(make_session, fake_result):
     from app.services import legal_service
 

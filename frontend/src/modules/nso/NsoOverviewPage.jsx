@@ -11,6 +11,7 @@ import OverviewFilterBar from '../shared/primitives/OverviewFilterBar.jsx';
 import { getNsoQueue } from '../../services/api/nsoApi.js';
 import { ROUTES } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // NSO module overview — four drill-down KPIs over the opening-readiness queue:
 //   Ⅰ In NSO            — everything in the queue (finance / CA ready).
@@ -219,10 +220,7 @@ export default function NsoOverviewPage() {
       : (selectedKpi?.stages
         ? items.filter((row) => selectedKpi.stages.includes(stageOf(row)))
         : items);
-    const needle = search.trim().toLowerCase();
-    return baseRows
-      .filter((row) => !needle || [row.siteCode, row.siteName, row.city, row.caCode]
-        .filter(Boolean).join(' ').toLowerCase().includes(needle));
+    return baseRows.filter((row) => matchesSearch(search, [row.siteCode, row.siteName, row.city, row.caCode]));
   }, [items, stageFilter, selectedKpi, search, view]);
 
   const total = state.total || items.length;

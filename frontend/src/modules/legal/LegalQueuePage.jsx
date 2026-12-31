@@ -2,17 +2,18 @@ import React from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import PageHeader, { HeaderTag } from '../shared/page-header/PageHeader.jsx';
 import Icon from '../shared/primitives/Icon.jsx';
+import SearchBox from '../shared/primitives/SearchBox.jsx';
 import SubFilterPill from '../shared/primitives/SubFilterPill.jsx';
 import ViewMoreButton from '../shared/primitives/ViewMoreButton.jsx';
 import { useFocusSite } from '../../hooks/useFocusSite.js';
 import { useSession } from '../../state/SessionContext.jsx';
 import { getLegalQueue } from '../../services/api/legalApi.js';
-import { listLegalDelegationsForSite } from '../../services/api/legalDelegationApi.js';
 import { legalSiteAgreementRoute, legalSiteDdrRoute, legalSiteLicensingRoute } from '../../router/routes.js';
 import { agreementAllowsLicensing, normalizeAgreementStatus } from '../../lib/agreementStatus.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
-import { usePagedList } from '../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../hooks/usePagedList.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 const STATUS_LABELS = {
   pending:   { label: 'Awaiting review',    tone: 'var(--zm-fg-3)' },
@@ -87,44 +88,14 @@ export default function LegalQueuePage() {
   }, [filterParam]);
   // "View more" batch pager — loads a page at a time and appends; `total` is the
   // server COUNT(*) of the whole queue (headline count), `items` the rows loaded
-  // so far (client filters operate over these).
+  // so far. Search and the DD filter run over these, so using either loads the
+  // remaining batches.
+  const [search, setSearch] = React.useState('');
+  const narrowed = Boolean(search.trim()) || ddFilter !== 'all';
   const { items, total, status, error, hasMore, loadingMore, loadMore, reload } =
-    usePagedList(({ limit, offset }) => getLegalQueue({ limit, offset }));
-  // siteId -> delegate name string (supervisor view only)
-  const [delegateNames, setDelegateNames] = React.useState({});
+    usePagedList(({ limit, offset }) => getLegalQueue({ limit, offset }), { loadAll: narrowed });
 
   useSiteDataRefresh(reload);
-
-  // Supervisor view: best-effort hydration of delegate names per visible row.
-  // Failures degrade silently — the row just won't show a delegated badge.
-  // Keyed on a stable id signature (items is a new array identity on
-  // every refresh) and skips already-hydrated ids, so a tab refocus doesn't
-  // re-issue N delegation requests for unchanged rows.
-  const itemIdKey = items.map((r) => r.siteId).join('|');
-  const delegateNamesRef = React.useRef(delegateNames);
-  delegateNamesRef.current = delegateNames;
-  React.useEffect(() => {
-    if (!isSupervisor || !itemIdKey) return;
-    const pendingIds = itemIdKey.split('|').filter((id) => !(id in delegateNamesRef.current));
-    if (pendingIds.length === 0) return;
-    let cancelled = false;
-    (async () => {
-      const updates = {};
-      await Promise.all(pendingIds.map(async (siteId) => {
-        try {
-          const r = await listLegalDelegationsForSite(siteId);
-          // Cache negative results too (null) so unchanged rows are never re-queried.
-          updates[siteId] = r.items?.length
-            ? (r.items[0].delegateName || r.items[0].delegateEmail)
-            : null;
-        } catch { /* silent */ }
-      }));
-      if (!cancelled && Object.keys(updates).length) {
-        setDelegateNames((prev) => ({ ...prev, ...updates }));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [isSupervisor, itemIdKey]);
 
   const open = (row) => {
     const agreementStatus = normalizeAgreementStatus(row.agreementStatus);
@@ -141,17 +112,18 @@ export default function LegalQueuePage() {
     return agreementAllowsLicensing(row.agreementStatus) ? 'Open licensing' : 'Open agreement';
   };
 
-  const filterCounts = React.useMemo(() => {
-    const counts = { pending: 0, in_review: 0, positive: 0, negative: 0 };
-    for (const row of items) {
-      if (counts[row.legalDdStatus] != null) counts[row.legalDdStatus] += 1;
-    }
-    return counts;
-  }, [items]);
+  // Search runs before the DD pills, so their counts show where the matches are.
+  const found = items.filter((row) => matchesSearch(search, [
+    row.siteCode, row.siteName, row.city, isSupervisor && row.allocatedToName,
+  ]));
+  const filterCounts = { pending: 0, in_review: 0, positive: 0, negative: 0 };
+  for (const row of found) {
+    if (filterCounts[row.legalDdStatus] != null) filterCounts[row.legalDdStatus] += 1;
+  }
 
   const visibleItems = ddFilter === 'all'
-    ? items
-    : items.filter((row) => row.legalDdStatus === ddFilter);
+    ? found
+    : found.filter((row) => row.legalDdStatus === ddFilter);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18, height: 'calc(100vh - 152px)', minHeight: 400 }}>
@@ -187,11 +159,12 @@ export default function LegalQueuePage() {
 
       {status === 'ready' && items.length > 0 && (
         <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <SearchBox value={search} onChange={setSearch} placeholder={isSupervisor ? 'Search code, site, city, person…' : undefined}/>
           {DD_FILTERS.map((filterKey) => (
             <SubFilterPill
               key={filterKey}
               label={FILTER_PILLS[filterKey].label}
-              count={filterCounts[filterKey]}
+              count={filterCounts[filterKey] || (hasMore ? undefined : 0)}
               color={FILTER_PILLS[filterKey].color}
               active={ddFilter === filterKey}
               onClick={() => setDdFilter((f) => (f === filterKey ? 'all' : filterKey))}
@@ -245,7 +218,7 @@ export default function LegalQueuePage() {
               <span style={{ fontFamily: 'var(--zm-font-body)', fontSize: 13.5, fontWeight: 700, color: 'var(--zm-fg)' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <span>{row.siteName}</span>
-                  {isSupervisor && delegateNames[row.siteId] && (
+                  {isSupervisor && row.allocatedToName && (
                     <span style={{
                       display: 'inline-flex', alignItems: 'center',
                       height: 18, padding: '0 8px', borderRadius: 4,
@@ -253,7 +226,7 @@ export default function LegalQueuePage() {
                       fontFamily: 'var(--zm-font-body)', fontWeight: 700, fontSize: 9.5,
                       letterSpacing: '0.12em', textTransform: 'uppercase',
                     }}>
-                      Delegated · {delegateNames[row.siteId]}
+                      Delegated · {row.allocatedToName}
                     </span>
                   )}
                 </span>
@@ -285,7 +258,7 @@ export default function LegalQueuePage() {
           ))}
             {visibleItems.length === 0 && (
               <div style={{ padding: 32, textAlign: 'center', color: 'var(--zm-fg-3)', fontFamily: 'var(--zm-font-body)', fontSize: 13 }}>
-                No sites match this DD status filter.
+                {emptySearchText(search.trim() ? `No sites match “${search.trim()}”.` : 'No sites match this DD status filter.', { hasMore, error })}
               </div>
             )}
             

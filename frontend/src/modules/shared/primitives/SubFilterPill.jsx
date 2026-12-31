@@ -9,6 +9,7 @@ export default function SubFilterPill({ label, count, color, active, onClick }) 
     <button
       type="button"
       onClick={onClick}
+      aria-pressed={Boolean(active)}
       className="zm-pill"
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 8, height: 30, padding: '0 12px',

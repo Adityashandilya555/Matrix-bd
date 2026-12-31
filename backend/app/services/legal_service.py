@@ -336,11 +336,24 @@ async def svc_legal_queue(
     total = await count_rows(session, stmt)
     sites = (await session.execute(stmt.limit(limit).offset(offset))).scalars().all()
 
-    # Batch the per-site lookups: 2 queries total instead of 2 per site.
+    # Batch the per-site lookups: 3 queries total instead of 3 per site.
     site_ids = [site.id for site in sites]
     dd_by_site: dict = {}
+    delegates: dict = {}
     names: dict = {}
     if site_ids:
+        for sid, uname, uemail in (await session.execute(
+            select(models.SiteDelegation.site_id, models.User.name, models.User.email)
+            .join(models.User, models.User.id == models.SiteDelegation.delegate_user_id)
+            .where(
+                models.SiteDelegation.site_id.in_(site_ids),
+                models.SiteDelegation.tenant_id == tenant_id,
+                models.SiteDelegation.module == "legal",
+                models.SiteDelegation.revoked_at.is_(None),
+            )
+            .order_by(models.SiteDelegation.granted_at.desc())
+        )).all():
+            delegates.setdefault(sid, uname or uemail)
         dd_by_site = {d.site_id: d for d in (await session.execute(
             select(models.LegalDdChecklist).where(models.LegalDdChecklist.site_id.in_(site_ids))
         )).scalars()}
@@ -367,6 +380,7 @@ async def svc_legal_queue(
             dd_stage=_row_stage(dd) if dd else "published",
             legal_review_at=site.legal_review_at,
             submitted_by_name=submitted_by_name,
+            allocated_to_name=delegates.get(site.id),
         ))
 
     return LegalQueueResponse(items=items, total=total)
@@ -514,6 +528,7 @@ async def svc_legal_history(
         desc(models.Site.legal_approved_at).nulls_last(),
         desc(models.Site.legal_review_at).nulls_last(),
         desc(models.Site.updated_at),
+        models.Site.id,  # deterministic tie-breaker for stable offset paging
     )
     total = await count_rows(session, stmt)
     sites = (await session.execute(stmt.limit(limit).offset(offset))).scalars().all()

@@ -18,7 +18,7 @@ import React from 'react';
 import {
   T, Icon, Card, SectionHeader, EmptyState, ErrorState, Skeleton, TABULAR,
 } from '../ui/kit.jsx';
-import { usePagedList } from '../../../hooks/usePagedList.js';
+import { emptySearchText, usePagedList } from '../../../hooks/usePagedList.js';
 import ViewMoreButton from '../../shared/primitives/ViewMoreButton.jsx';
 import {
   CLOSURE_BUDGET_LABELS, CLOSURE_BUDGET_TONES, pendingWith,
@@ -27,6 +27,7 @@ import { getFCQueue, getFCAdminDetail } from '../../../services/api/financialClo
 import { getAdminSiteDocuments } from '../../../services/api/businessAdminApi.js';
 import ClosureDetailsDrawer from '../../launch/ClosureDetailsDrawer.jsx';
 import { displayCode } from '../../../lib/displayCode.js';
+import { matchesSearch } from '../../../lib/siteSearch.js';
 
 const COLS = '0.8fr 1.5fr 0.9fr 1.3fr 0.9fr 0.6fr';
 
@@ -37,6 +38,9 @@ export default function FinancialClosureTab() {
   const [counts, setCounts] = React.useState({ pending: 0, closed: 0 });
   const filterRef = React.useRef(filter);
   filterRef.current = filter;
+  // Searching loads the remaining batches, so it covers the whole bucket.
+  const [query, setQuery] = React.useState('');
+  const needle = query.trim().toLowerCase();
   const {
     items, total, status, error, hasMore, loadingMore, loadMore, reload,
   } = usePagedList(async ({ limit, offset }) => {
@@ -45,21 +49,13 @@ export default function FinancialClosureTab() {
     // superseded response overwrites the current totals with older ones.
     if (filterRef.current === filter) setCounts({ pending: r.pendingTotal, closed: r.closedTotal });
     return r;
-  }, { deps: [filter] });
+  }, { deps: [filter], loadAll: Boolean(needle) });
 
-  const [query, setQuery] = React.useState('');
   const [detailSiteId, setDetailSiteId] = React.useState(null);
 
-  const needle = query.trim().toLowerCase();
-  const matches = (row) => {
-    if (!needle) return true;
-    return `${row.siteCode || ''} ${row.siteName || ''} ${row.city || ''} ${pendingWith(row)}`
-      .toLowerCase().includes(needle);
-  };
-
   // Already the right bucket — the server filtered it — so only the search box
-  // narrows further, and it reaches the loaded rows only (see the empty state).
-  const rows = items.filter(matches);
+  // narrows further.
+  const rows = items.filter((row) => matchesSearch(query, [row.siteCode, row.siteName, row.city, pendingWith(row)]));
 
   return (
     <div>
@@ -128,11 +124,7 @@ export default function FinancialClosureTab() {
           <div style={{ padding: '36px 24px' }}>
             <EmptyState icon={Icon.rupee} title="Nothing to show"
               hint={needle
-                // Search runs over the loaded rows only, so say so rather than
-                // report an absence that has not been established.
-                ? (hasMore
-                  ? `No match in the ${items.length} loaded — use “View more” to search the rest.`
-                  : 'No closures match your search.')
+                ? emptySearchText('No closures match your search.', { hasMore, error })
                 : filter === 'closed' ? 'No sites have completed closure yet.' : 'No sites are in financial closure.'} />
           </div>
         )}

@@ -109,4 +109,46 @@ describe('usePagedList', () => {
     await waitFor(() => expect(result.current.status).toBe('error'));
     expect(result.current.error).toBe('boom');
   });
+
+  describe('loadAll', () => {
+    it('loads the remaining batches one at a time, only while it is on', async () => {
+      let inFlight = 0;
+      let most = 0;
+      const page = makeFetchPage(130);
+      const fetchPage = vi.fn(async (p) => {
+        inFlight += 1; most = Math.max(most, inFlight);
+        await new Promise((r) => { setTimeout(r, 5); });
+        inFlight -= 1;
+        return page(p);
+      });
+      const { result, rerender } = renderHook(
+        ({ loadAll }) => usePagedList(fetchPage, { loadAll }), { initialProps: { loadAll: false } },
+      );
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      expect(fetchPage).toHaveBeenCalledTimes(1);
+
+      rerender({ loadAll: true });
+      await waitFor(() => expect(result.current.items).toHaveLength(130));
+      expect(fetchPage).toHaveBeenCalledTimes(3);
+      expect(most).toBe(1);
+    });
+
+    it('stops after a failed batch instead of retrying in a loop', async () => {
+      const fetchPage = makeFetchPage(130, { failOnOffset: 50 });
+      const { result } = renderHook(() => usePagedList(fetchPage, { loadAll: true }));
+      await waitFor(() => expect(result.current.error).toBe('boom'));
+      await act(async () => { await new Promise((r) => { setTimeout(r, 30); }); });
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+      expect(result.current.items).toHaveLength(50);
+    });
+
+    it('stops at an empty batch even if the server count says there is more', async () => {
+      const fetchPage = vi.fn(({ offset }) => Promise.resolve({ items: offset ? [] : [{ id: 'a' }], total: 9 }));
+      const { result } = renderHook(() => usePagedList(fetchPage, { loadAll: true }));
+      await waitFor(() => expect(result.current.hasMore).toBe(false));
+      await waitFor(() => expect(result.current.status).toBe('ready'));
+      await act(async () => { await new Promise((r) => { setTimeout(r, 30); }); });
+      expect(fetchPage).toHaveBeenCalledTimes(2);
+    });
+  });
 });

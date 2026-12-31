@@ -11,6 +11,7 @@ import { getProjectQueue } from '../../services/api/projectApi.js';
 import { ROUTES } from '../../router/routes.js';
 import { useSiteDataRefresh } from '../../hooks/useSiteDataRefresh.js';
 import { keyActivate } from '../../lib/a11y.js';
+import { matchesSearch } from '../../lib/siteSearch.js';
 
 // Project module overview — four drill-down KPIs over the project queue:
 //   Ⅰ In Project    — every site in the queue (Pipeline + Sites).
@@ -243,10 +244,9 @@ export default function ProjectOverviewPage() {
     acc[f.key] = baseRows.filter((r) => r.projectStatus === f.key).length;
     return acc;
   }, {});
-  const needle = search.trim().toLowerCase();
   const filteredRows = baseRows
     .filter((r) => (subFilter === 'all' ? true : r.projectStatus === subFilter))
-    .filter((r) => !needle || [r.siteCode, r.siteName, r.city, r.allocatedToName].filter(Boolean).join(' ').toLowerCase().includes(needle));
+    .filter((r) => matchesSearch(search, [r.siteCode, r.siteName, r.city, r.allocatedToName]));
 
   const selectKpi = (key) => {
     if (key === 'audit') { navigate(ROUTES.PROJECT_SITES); return; }
